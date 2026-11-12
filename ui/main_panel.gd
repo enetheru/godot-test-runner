@@ -405,17 +405,13 @@ func _add_count( count:int, one:String, many:String, tint:Color, separator:bool 
 	_stats_counter.pop()
 
 
-func create_info( file_item:TreeItem ) -> Control:
-	var test_def:TestDef = file_item.get_metadata(0)
-	var file_name:String = file_item.get_text(0)
-
+func create_info( title:String ) -> InfoBox:
 	var info_box:InfoBox = INFO_BOX.instantiate()
 	_info_items.add_child(info_box)
 	info_box.show()
 	if not info_box.is_node_ready(): await info_box.ready
 
-	info_box.set_title( "/".join([test_def.name, file_name]) )
-
+	info_box.set_title( title )
 	return info_box
 
 
@@ -534,9 +530,9 @@ func _checked_run_ids() -> Array[int]:
 func process_test( file_item:TreeItem ) -> void:
 	if not _tests_tree.is_file_item( file_item ):
 		return
-	var info_box:InfoBox = await create_info( file_item )
 	var test_def:TestDef = file_item.get_metadata(0)
 	var script_file:String = file_item.get_text(0)
+	var info_box:InfoBox = await create_info( "/".join([test_def.name, script_file]) )
 	var script_path:String = "/".join([test_def.folder_path, script_file])
 	info_box.set_description( _script_description( script_path ) )
 	var info_text := ""
@@ -958,12 +954,7 @@ func _card_for_case(
 		var named:TestDef = item.get_metadata( 0 )
 		script_title = "/".join( [named.name, item.get_text( 0 )] )
 
-	var info_box:InfoBox = INFO_BOX.instantiate()
-	_info_items.add_child( info_box )
-	info_box.show()
-	if not info_box.is_node_ready():
-		await info_box.ready
-	info_box.set_title( "%s  %s" % [kind_name, script_title] )
+	var info_box:InfoBox = await create_info( "%s  %s" % [kind_name, script_title] )
 	info_box.set_description( _script_description( path ) )
 	var word:String = "OK" if passed else "FAILED"
 	var info_text:String = ""
