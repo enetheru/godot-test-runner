@@ -26,6 +26,9 @@ const Log = preload( "uid://br7jtx5cntuan" )
 const TEST_FAILED:int = 0
 const TEST_OK:int = 1
 
+# Lines kept from one case. The dock and the batch share this cap.
+const MAX_OUTPUT_LINES:int = 200
+
 ## Names for [enum Variant.Operator]. [method TEST_OP] reads the comparison rows.
 const op_string:PackedStringArray = [
 	"==", #  0: OP_EQUAL
@@ -458,6 +461,60 @@ func refuse( why:String, script_path:String = "" ) -> void:
 	_close()
 
 
+## One editor run. [code]ok[/code] is false when the case never started.
+## [code]status[/code] is OK, FAILED, or TIMEOUT.
+static func run_editor(
+		script:GDScript,
+		scene_tree:SceneTree,
+		run_host:Host = Host.EDITOR,
+		path:String = ""
+		) -> Dictionary:
+	var session:TR_CaseSession = new()
+	session.host = run_host
+	var where:String = path if path != "" else "case"
+	if scene_tree == null:
+		return _editor_stop( "No SceneTree for %s" % where )
+
+	session.attach_tree( scene_tree )
+	var body:TR_Case = session.instantiate( script )
+	if body == null:
+		return _editor_stop( "Not a case: %s" % where )
+
+	await session.run_await( body )
+	var label:String = "OK" if session.runcode == TEST_OK else "FAILED"
+	if session.status == "timeout":
+		label = "TIMEOUT"
+	var lines:Array = []
+	for row:String in session.line().split( "\n" ):
+		lines.append( row )
+	return {
+		"ok": true,
+		"retcode": session.runcode,
+		"status": label,
+		"output": _cap_lines( lines ),
+	}
+
+
+static func _editor_stop( why:String ) -> Dictionary:
+	return {
+		"ok": false,
+		"retcode": TEST_FAILED,
+		"status": "FAILED",
+		"output": [ why ],
+	}
+
+
+static func _cap_lines( lines:Array ) -> Array:
+	if lines.size() <= MAX_OUTPUT_LINES:
+		return lines.duplicate()
+
+	var skip:int = lines.size() - MAX_OUTPUT_LINES
+	var capped:Array = [ "… (%d earlier lines omitted)" % skip ]
+	for i:int in range( skip, lines.size() ):
+		capped.append( lines[ i ] )
+	return capped
+
+
 func run_sync( case:TR_Case ) -> void:
 	if not _open( case ):
 		return
@@ -481,6 +538,10 @@ func run_sync( case:TR_Case ) -> void:
 		_finish_sync()
 		return
 
+	if status == "timeout":
+		_finish_sync()
+		return
+
 	if whole( setup_v ) != OK:
 		status = "setup failed"
 		runcode = TEST_FAILED
@@ -493,6 +554,10 @@ func run_sync( case:TR_Case ) -> void:
 	run_s = _elapsed( body_t )
 	if typeof( body_v ) != TYPE_INT:
 		_awaited()
+		_finish_sync()
+		return
+
+	if status == "timeout":
 		_finish_sync()
 		return
 

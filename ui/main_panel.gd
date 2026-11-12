@@ -70,8 +70,6 @@ var _max_scan_depth:int = TestScan.DEFAULT_MAX_SCAN_DEPTH
 # Inclusive log ceiling for the next run.
 var _test_lvl:int = Log.Level.DEFAULT
 
-# True when the next run should install Tracy.
-
 # bind_service assigns this after _ready.
 var _service:Node = null
 
@@ -575,33 +573,25 @@ func _join_lines( rows:Array ) -> String:
 ## Editor host while this dock is in the editor. Play host while a game is running.
 func run_case( script:GDScript, result:TestResult ) -> void:
 	_apply_opts()
-	var session := TR_CaseSession.new()
-	session.host = TR_CaseSession.Host.EDITOR if Engine.is_editor_hint() else TR_CaseSession.Host.PLAY
-	var scene_tree:SceneTree = get_tree()
-	if scene_tree == null:
-		result.retcode = TR_CaseSession.TEST_FAILED
-		result.output = ["No SceneTree for case"]
-		return
-	session.attach_tree( scene_tree )
-	var body:TR_Case = session.instantiate( script )
-	if body == null:
-		result.retcode = TR_CaseSession.TEST_FAILED
-		result.output = ["Not a case"]
-		return
-	await session.run_await( body )
-	result.retcode = session.runcode
-	var rows:PackedStringArray = PackedStringArray()
-	for row:String in session.line().split( "\n" ):
-		if row == "":
-			continue
-		if rows.append( row ):
-			push_error( "main_panel.run_case: append failed" )
+	var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR if Engine.is_editor_hint() else TR_CaseSession.Host.PLAY
+	var ran:Dictionary = await TR_CaseSession.run_editor( script, get_tree(), host )
+	var code_v:Variant = ran.get( "retcode", TR_CaseSession.TEST_FAILED )
+	result.retcode = code_v if code_v is int else TR_CaseSession.TEST_FAILED
+	result.status = str( ran.get( "status", "FAILED" ) )
+	var lines:PackedStringArray = PackedStringArray()
+	var raw:Variant = ran.get( "output", [] )
+	if raw is Array:
+		var rows:Array = raw
+		for row:Variant in rows:
+			if lines.append( str( row ) ):
+				push_error( "main_panel.run_case: append failed" )
+				break
 	result.output = []
-	if session.runcode == TR_CaseSession.TEST_OK:
-		for row:String in rows:
+	if result.retcode == TR_CaseSession.TEST_OK:
+		for row:String in lines:
 			result.output.append( row )
 	else:
-		result.output.append( _failure_reason( rows ) )
+		result.output.append( _failure_reason( lines ) )
 
 
 ## Clear InfoBoxes and tree status. The rows, the filter, and which folders are open stay.
@@ -1048,6 +1038,8 @@ func _finish_editor(
 			mark = TestTree.Mark.OK
 			status = TestTree.Status.OK
 	var label := _tests_tree.status_text( status )
+	if result.status == "TIMEOUT":
+		label = "TIMEOUT"
 	_tests_tree.remember( path, TR_CaseSession.Launch.EDITORSCRIPT, mark )
 	_tests_tree.paint_kind( item, TR_CaseSession.Launch.EDITORSCRIPT )
 	_tests_tree.set_status( item, status )

@@ -22,11 +22,14 @@ class TestResult extends RefCounted:
 	## Panel widget for this run.
 	var latest:InfoBox
 	var retcode:int = 0
+	## OK, FAILED, or TIMEOUT. Empty until the run returns.
+	var status:String = ""
 	var output:Array
 
 	func _to_string() -> String:
 		return JSON.stringify( {
 			"latest": latest,
 			"retcode": retcode,
+			"status": status,
 			"output": output,
 		}, "  ", false )

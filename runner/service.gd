@@ -6,8 +6,7 @@ extends Node
 ## A [TR_Case] script runs through [TR_CaseSession] in this editor. The batch
 ## runner owns each script.
 ## UI (main_panel) remains the Tree view; this object owns agent-facing state.
-## Default batch is sequential; [code]opts.parallel[/code] matches the UI
-## (launch every suite without awaiting the previous).
+## Default batch is sequential. The batch reads [code]opts.parallel[/code] when it starts.
 
 const TestScan = preload( "uid://dk7mscanwalk1" )
 const Log = preload( "uid://br7jtx5cntuan" )
@@ -188,8 +187,7 @@ func get_last_results() -> Dictionary:
 
 
 ## Start a batch. Completes via [param on_done](results:Dictionary).
-## [param opts.parallel]: if true, launch all suites like the TestRunner UI
-## (no await between starts); otherwise sequential.
+## The batch reads [code]opts.parallel[/code] when it starts.
 ## Never use bare await from CommandServerCommand — call this instead.
 func begin_run(
 		paths:PackedStringArray,

@@ -6,9 +6,6 @@ extends Node
 
 const TR_Service = preload( "uid://dmaf85hvsuhon" )
 
-const MAX_OUTPUT_LINES:int = 200
-const _TRACY_HOOK:String = "res://addons/enetheru.test-runner/runner/hooks/TracyCapture.gd"
-
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
@@ -54,14 +51,10 @@ func start(
 		"tests": [],
 	}
 
-	var tracy_mode:int = -1
-	if opts.has( "tracy" ):
-		tracy_mode = 1 if opts.get( "tracy", false ) else 0
-	results["tracy"] = tracy_mode == 1
 	if use_parallel:
-		_run_parallel( paths, use_lvl, tracy_mode, results, run_id, on_done )
+		_run_parallel( paths, use_lvl, results, run_id, on_done )
 	else:
-		await _run_sequential( paths, use_lvl, tracy_mode, results, run_id )
+		await _run_sequential( paths, use_lvl, results, run_id )
 		_finish( results, on_done )
 
 
@@ -75,14 +68,13 @@ func                        ________INTERNAL_________              ()->void:pass
 func _run_sequential(
 			paths:PackedStringArray,
 			use_lvl:int,
-			tracy_mode:int,
 			results:Dictionary,
 			run_id:String ) -> void:
 	var total:int = paths.size()
 	var i:int = 0
 	for path:String in paths:
 		i += 1
-		var entry:Dictionary = await _run_one( path, use_lvl, tracy_mode )
+		var entry:Dictionary = await _run_one( path, use_lvl )
 		var tests_arr:Array = results["tests"]
 		tests_arr.append( entry )
 		results["ran"] = results["ran"] + 1
@@ -102,7 +94,6 @@ func _run_sequential(
 func _run_parallel(
 			paths:PackedStringArray,
 			use_lvl:int,
-			tracy_mode:int,
 			results:Dictionary,
 			run_id:String,
 			on_done:Callable ) -> void:
@@ -128,7 +119,6 @@ func _run_parallel(
 				i,
 				total,
 				use_lvl,
-				tracy_mode,
 				results,
 				run_id,
 				left,
@@ -141,12 +131,11 @@ func _run_slot(
 			index:int,
 			total:int,
 			use_lvl:int,
-			tracy_mode:int,
 			results:Dictionary,
 			run_id:String,
 			left:Array,
 			on_done:Callable ) -> void:
-	var entry:Dictionary = await _run_one( path, use_lvl, tracy_mode )
+	var entry:Dictionary = await _run_one( path, use_lvl )
 	var tests_arr:Array = results["tests"]
 	tests_arr[index] = entry
 
@@ -175,22 +164,7 @@ func _finish( results:Dictionary, on_done:Callable ) -> void:
 		on_done.call( results )
 
 
-## [param tracy_mode] [code]1[/code] forces the Tracy hook on. [code]0[/code] drops it from the options list.
-func _apply_tracy_mode( target:Object, tracy_mode:int ) -> void:
-	if target == null or tracy_mode < 0:
-		return
-	var prop:StringName = &"hook_paths" if tracy_mode == 1 else &"hook_skip"
-	var raw:Variant = target.get( prop )
-	var paths:PackedStringArray = raw if raw is PackedStringArray else PackedStringArray()
-	if paths.has( _TRACY_HOOK ):
-		return
-	if paths.append( _TRACY_HOOK ):
-		push_error( "batch: hook path append failed" )
-		return
-	target.set( prop, paths )
-
-
-func _run_one( script_path:String, _use_lvl:int, tracy_mode:int = -1 ) -> Dictionary:
+func _run_one( script_path:String, _use_lvl:int ) -> Dictionary:
 	var group_name:String = _group_for_path( script_path )
 	var entry:Dictionary = {
 		"path": script_path,
@@ -219,52 +193,32 @@ func _run_one( script_path:String, _use_lvl:int, tracy_mode:int = -1 ) -> Dictio
 		return entry
 
 	if TR_CaseSession.is_case_script( script ):
-		return await _run_case( script, entry, tracy_mode )
+		return await _run_case( script, entry )
 
 	entry["output"] = ["Not a case: %s" % script_path]
 	return entry
 
 
-## Editor host. [param tracy_mode] [code]1[/code] adds the Tracy hook, [code]0[/code] skips the options-list copy, and [code]-1[/code] leaves the list alone.
-func _run_case( script:GDScript, entry:Dictionary, tracy_mode:int ) -> Dictionary:
-	var session := TR_CaseSession.new()
-	session.host = TR_CaseSession.Host.EDITOR
-	_apply_tracy_mode( session, tracy_mode )
+func _run_case( script:GDScript, entry:Dictionary ) -> Dictionary:
 	var scene_tree:SceneTree = get_tree()
 	if scene_tree == null:
 		var loop:MainLoop = Engine.get_main_loop()
 		if loop is SceneTree:
 			scene_tree = loop
-	if scene_tree == null:
-		entry["output"] = ["No SceneTree for case: %s" % str( entry.get( "path", "" ) )]
+	var path:String = str( entry.get( "path", "" ) )
+	var ran:Dictionary = await TR_CaseSession.run_editor(
+			script,
+			scene_tree,
+			TR_CaseSession.Host.EDITOR,
+			path
+	)
+	if not ran.get( "ok", false ):
+		entry["output"] = ran.get( "output", [] )
 		return entry
-	session.attach_tree( scene_tree )
-	var body:TR_Case = session.instantiate( script )
-	if body == null:
-		entry["output"] = ["Not a case: %s" % str( entry.get( "path", "" ) )]
-		return entry
-	await session.run_await( body )
-	var code:int = session.runcode
-	entry["retcode"] = code
-	var label:String = "OK" if code == TR_CaseSession.TEST_OK else "FAILED"
-	if session.status == "timeout":
-		label = "TIMEOUT"
-	entry["status"] = label
-	var lines:Array = []
-	for row:String in session.line().split( "\n" ):
-		lines.append( row )
-	entry["output"] = _cap_output( lines )
+	entry["retcode"] = ran["retcode"]
+	entry["status"] = ran["status"]
+	entry["output"] = ran["output"]
 	return entry
-
-
-func _cap_output( lines:Array ) -> Array:
-	if lines.size() <= MAX_OUTPUT_LINES:
-		return lines.duplicate()
-	var skip:int = lines.size() - MAX_OUTPUT_LINES
-	var capped:Array = ["… (%d earlier lines omitted)" % skip]
-	for i:int in range( skip, lines.size() ):
-		capped.append( lines[i] )
-	return capped
 
 
 func _group_for_path( script_path:String ) -> String:
