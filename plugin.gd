@@ -297,21 +297,32 @@ func _begin_headless_tests() -> void:
 		push_error( "GDFB_HEADLESS_TESTS: no tests" )
 		get_tree().quit( 1 )
 		return
-	_service.call( &"begin_run", paths, {}, _headless_tests_done )
+	if _filesystem_menu == null:
+		push_error( "GDFB_HEADLESS_TESTS: case menu is missing" )
+		get_tree().quit( 1 )
+		return
+	# Deferred so this coroutine outlives the caller, same as a menu launch.
+	Callable( self, &"_headless_editor_script" ).call_deferred( paths )
 
 
-func _headless_tests_done( results:Dictionary ) -> void:
-	var ran:int = results.get( "ran", 0 )
-	var failed:int = results.get( "failed", 0 )
+func _headless_editor_script( paths:PackedStringArray ) -> void:
+	await _filesystem_menu.launch( TR_CaseSession.Launch.EDITORSCRIPT, paths )
+	var ran:int = 0
+	var failed:int = 0
+	var text:String = FileAccess.get_file_as_string( TR_CaseSession.report_file() )
+	for raw:String in text.split( "\n" ):
+		var line:String = raw.strip_edges()
+		if not line.begins_with( "case status=" ):
+			continue
+		ran += 1
+		if not line.begins_with( "case status=pass" ):
+			failed += 1
 	print( "GDFB_HEADLESS_TESTS: ran %d failed %d" % [ran, failed] )
-	var err := str( results.get( "error", "" ) )
-	if not err.is_empty() or ran == 0:
-		if not err.is_empty():
-			push_error( err )
+	if ran == 0:
 		get_tree().quit( 1 )
 		return
 	# Individual failures stay in the log. Exit 0 means the editor finished
-	# the batch. The runner's zone check is the capture assertion.
+	# the launch. The runner's zone check is the capture assertion.
 	get_tree().quit( 0 )
 
 

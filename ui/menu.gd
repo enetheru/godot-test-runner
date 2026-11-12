@@ -28,8 +28,8 @@ func                        ________PROPERTIES_______              ()->void:pass
 ## Context slot. FileSystem unless the plugin assigns another.
 var slot: EditorContextMenuPlugin.ContextMenuSlot = EditorContextMenuPlugin.CONTEXT_SLOT_FILESYSTEM
 
-## EditorScript row calls this instead of the case walk.
-## The argument is the picked case paths.
+## EditorScript starter. [method launch] calls this when the panel owns the rows.
+## The argument is the picked case paths. Empty means [method _run_editor].
 var editor_runner: Callable
 
 ## Called with true while at least one set is walking.
@@ -62,29 +62,13 @@ var _live: TR_CaseSession
 #             ███████   ████   ███████ ██   ████    ██    ███████              #
 func                        __________EVENTS_________              ()->void:pass
 
+# Hide already queue_frees this popup. Awaiting here ends the walk early.
 func _on_method( id: int ) -> void:
-	var paths := _picked.duplicate()
-	match id:
-		TR_CaseSession.Launch.EDITORSCRIPT:
-			# Hide already queue_frees this popup. Awaiting in this callback
-			# ends that walk when the first script returns.
-			if editor_runner.is_valid():
-				editor_runner.call_deferred( paths )
-			else:
-				Callable( self, &"_run_editor" ).call_deferred( paths )
-		TR_CaseSession.Launch.HEADLESS:
-			_run_script_host( paths )
+	launch.call_deferred( id, _picked.duplicate() )
 
 
 func _on_play( id: int ) -> void:
-	var paths := _picked.duplicate()
-	match id:
-		TR_CaseSession.Launch.PLAY_EDITOR:
-			_run_play( paths )
-		TR_CaseSession.Launch.PLAY_DEBUG:
-			_run_template( paths, true )
-		TR_CaseSession.Launch.PLAY_RELEASE:
-			_run_template( paths, false )
+	launch.call_deferred( id, _picked.duplicate() )
 
 
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
@@ -179,12 +163,16 @@ func run_script( scr: Script ) -> void:
 	_report()
 
 
-## Play targets and Headless. The panel walks EditorScript itself.
+## Every [enum TR_CaseSession.Launch] id starts here.
+## True when EditorScript stopped before the last path. The other ids return false.
 ## The report file receives each case, including the lines under it.
-func launch( id: int, paths: PackedStringArray ) -> void:
+func launch( id: int, paths: PackedStringArray ) -> bool:
 	CaseSessionScript.clear_report()
 	OS.set_environment( CaseSessionScript.REPORT_ENV, CaseSessionScript.report_file() )
+	var stopped := false
 	match id:
+		TR_CaseSession.Launch.EDITORSCRIPT:
+			stopped = await _start_editor( paths )
 		TR_CaseSession.Launch.PLAY_EDITOR:
 			_run_play( paths )
 		TR_CaseSession.Launch.PLAY_DEBUG:
@@ -194,6 +182,7 @@ func launch( id: int, paths: PackedStringArray ) -> void:
 		TR_CaseSession.Launch.HEADLESS:
 			_run_script_host( paths )
 	OS.unset_environment( CaseSessionScript.REPORT_ENV )
+	return stopped
 
 
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
@@ -215,13 +204,24 @@ func _editor_item_menu( title: String ) -> PopupMenu:
 	return popup
 
 
-func _run_editor( paths: PackedStringArray ) -> void:
+func _start_editor( paths: PackedStringArray ) -> bool:
+	if editor_runner.is_valid():
+		var walked: Variant = await editor_runner.call( paths )
+		if walked is bool:
+			return walked
+		return false
+	return await _run_editor( paths )
+
+
+func _run_editor( paths: PackedStringArray ) -> bool:
 	begin_set()
 	for path: String in paths:
 		if halt_set:
 			break
 		await run_path( path )
+	var stopped := halt_set
 	end_set()
+	return stopped
 
 
 static func _emit_set_changed() -> void:
@@ -363,7 +363,7 @@ func _take_case( cases: PackedStringArray, path: String ) -> PackedStringArray:
 
 func _report() -> void:
 	var text := _live.line()
-	print( text )
+	CaseSessionScript.report( text )
 	_toast( text )
 
 

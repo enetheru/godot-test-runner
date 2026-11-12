@@ -415,10 +415,11 @@ func create_info( title:String ) -> InfoBox:
 	return info_box
 
 
-func _run_rows_as_editor( _paths:PackedStringArray ) -> void:
+## EditorScript starter for [method CaseMenu.launch]. The rows were stored on the panel.
+func _run_rows_as_editor( _paths:PackedStringArray ) -> bool:
 	var rows:Array[TreeItem] = []
 	rows.assign( _pending_rows )
-	await _walk_rows( rows )
+	return await _walk_rows( rows )
 
 
 func process_selection() -> void:
@@ -812,18 +813,19 @@ func _run_kind_on_row( item:TreeItem, kind_id:int ) -> void:
 	await _launch_kind( kind_id, files )
 
 
-## True when Cancel stopped this kind. EditorScript walks. Other kinds read the case report.
+## True when Cancel stopped this kind. Every id starts in [method CaseMenu.launch].
 func _launch_kind( kind_id:int, files:Array[TreeItem] ) -> bool:
+	if _run_menu == null:
+		_run_menu = CaseMenu.new()
 	if kind_id == TR_CaseSession.Launch.EDITORSCRIPT:
 		_pending_rows = files
-		return await _walk_rows( files )
+		_run_menu.editor_runner = _run_rows_as_editor
+		return await _run_menu.launch( kind_id, PackedStringArray() )
 	var paths:PackedStringArray = _tests_tree.paths_for_kind( kind_id, files )
 	if paths.is_empty():
 		return false
 	_walks += 1
 	_apply_run_button()
-	if _run_menu == null:
-		_run_menu = CaseMenu.new()
 	var play_each:bool = kind_id == TR_CaseSession.Launch.PLAY_EDITOR \
 			or kind_id == TR_CaseSession.Launch.PLAY_DEBUG \
 			or kind_id == TR_CaseSession.Launch.PLAY_RELEASE
@@ -845,7 +847,9 @@ func _launch_kind( kind_id:int, files:Array[TreeItem] ) -> bool:
 					continue
 				_tests_tree.remember( path, kind_id, TestTree.Mark.RUN )
 				_tests_tree.paint_kind( file_item, kind_id )
-			_run_menu.launch( kind_id, one )
+			var launched:bool = await _run_menu.launch( kind_id, one )
+			if launched:
+				stopped = true
 			if kind_id == TR_CaseSession.Launch.PLAY_EDITOR:
 				await _wait_for_play()
 			await _apply_report( kind_id, one )
@@ -854,9 +858,9 @@ func _launch_kind( kind_id:int, files:Array[TreeItem] ) -> bool:
 			if is_instance_valid( file_item ) and _tests_tree.kind_allows( kind_id, file_item ):
 				_tests_tree.remember( _tests_tree.row_path( file_item ), kind_id, TestTree.Mark.RUN )
 				_tests_tree.paint_kind( file_item, kind_id )
-		_run_menu.launch( kind_id, paths )
+		var launched:bool = await _run_menu.launch( kind_id, paths )
 		await _apply_report( kind_id, paths )
-		stopped = _halt_walk
+		stopped = launched or _halt_walk
 	_walks = maxi( _walks - 1, 0 )
 	if _walks == 0:
 		_halt_walk = false
