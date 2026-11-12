@@ -264,9 +264,6 @@ func rebuild( defs:Array ) -> void:
 
 
 func is_file_item( item:TreeItem ) -> bool:
-	if item == null:
-		return false
-
 	var meta:Variant = item.get_metadata( 0 )
 	return meta is TestDef and str( item.get_text( 0 ) ).ends_with( ".gd" )
 
@@ -285,8 +282,7 @@ func row_path( item:TreeItem ) -> String:
 
 func files_under( item:TreeItem ) -> Array[TreeItem]:
 	var out:Array[TreeItem] = []
-	if item == null \
-	or not item.visible:
+	if not item.visible:
 		return out
 
 	if is_file_item( item ):
@@ -333,7 +329,11 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 	if host == TR_CaseSession.Host.EDITOR:
 		return true
 
-	var flags:int = _row_flags( row_path( item ) )
+	var path:String = row_path( item )
+	if path.is_empty():
+		return false
+
+	var flags:int = _row_flags( path )
 	if ( flags & RowKind.CASE ) == 0:
 		return false
 
@@ -395,7 +395,10 @@ func                        __Marks__________________              ()->void:pass
 
 func clear_marks() -> void:
 	_kind_mark.clear()
-	_repaint_files( get_root() )
+	var root:TreeItem = get_root()
+	if root == null:
+		return
+	_repaint_files( root )
 
 
 func remember( path:String, host_id:int, mark:Mark ) -> void:
@@ -695,7 +698,10 @@ func _show_edit_samples() -> void:
 	folder.test_scripts = [ "one.gd", "two.gd" ]
 	rebuild( [ folder ] )
 
-	var files:Array[TreeItem] = files_under( get_root() )
+	var root:TreeItem = get_root()
+	if root == null:
+		return
+	var files:Array[TreeItem] = files_under( root )
 	if not files.is_empty():
 		var first:TreeItem = files[0]
 		remember( row_path( first ), TR_CaseSession.Launch.EDITORSCRIPT, Mark.OK )
@@ -786,9 +792,6 @@ func _live_selection() -> Array[TreeItem]:
 
 
 func _row_flags( path:String ) -> int:
-	if path.is_empty():
-		return 0
-
 	if _row_kind.has( path ):
 		return _row_kind[path]
 
@@ -950,9 +953,6 @@ func apply_folded( paths:PackedStringArray ) -> void:
 
 
 func _fold_key( item:TreeItem ) -> String:
-	if item == null:
-		return ""
-
 	if item == get_root():
 		return item.get_text( 0 )
 
@@ -1022,8 +1022,6 @@ func                        __Results________________              ()->void:pass
 # ╰───────────────────────────
 
 func _repaint_files( item:TreeItem ) -> void:
-	if item == null:
-		return
 	if is_file_item( item ):
 		_paint_run_cells( item )
 	for child:TreeItem in item.get_children():

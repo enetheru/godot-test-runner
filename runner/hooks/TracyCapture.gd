@@ -917,8 +917,8 @@ func _install_cropped(tight:String) -> Error:
 
 ## Remove a crop temp when it is still on disk.
 func _drop_file(path:String) -> void:
-	# A script that failed before writing leaves no file.
-	if path.is_empty() or not FileAccess.file_exists(path):
+	# A crop step can fail before the temp is written.
+	if not FileAccess.file_exists(path):
 		return
 	var removed:Error = DirAccess.remove_absolute(path)
 	if removed != OK:

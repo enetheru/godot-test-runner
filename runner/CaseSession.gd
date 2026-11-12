@@ -827,25 +827,24 @@ func                        __Open___________________              ()->void:pass
 # ╰──────|_|──────────────
 
 func _open( case:TR_Case ) -> bool:
-	var scr:Script = _case_script( case )
-	var script_path:String = ""
-	if scr != null:
-		script_path = scr.resource_path
+	var scr:GDScript = case.get_script()
+	var script_path:String = scr.resource_path
 	_prepare( script_path )
 	case.session = self
-	if scr == null:
-		return _deny( "not a script" )
 
 	if clock == null:
 		return _deny( "no clock" )
 
-	if script_flag( scr, "EDITOR_ONLY" ) and host != Host.EDITOR:
+	if script_flag( scr, "EDITOR_ONLY" ) \
+	and host != Host.EDITOR:
 		return _deny( "editor_only" )
 
-	if script_flag( scr, "NEEDS_MAIN_SCENE" ) and not main_scene_started:
+	if script_flag( scr, "NEEDS_MAIN_SCENE" ) \
+	and not main_scene_started:
 		return _deny( "needs_main_scene" )
 
-	if script_flag( scr, "NEEDS_TREE" ) and tree == null:
+	if script_flag( scr, "NEEDS_TREE" ) \
+	and tree == null:
 		return _deny( "needs_tree" )
 
 	budget_s = script_seconds( scr, "BUDGET_S", 5.0 )
@@ -897,22 +896,18 @@ func _install_hooks() -> bool:
 ## Load [param script_path]. An empty string means the hook declined.
 ## Any other string is why it failed. A [TR_Hook] is the instance.
 func _spawn_hook( script_path:String, forced:bool ) -> Variant:
-	if script_path.is_empty():
-		return "missing"
-
 	var gd:GDScript = TR_Opts.script_for( script_path )
 	if gd != null:
 		return _hook_from_script( gd, forced )
 	if not forced:
+		return "missing"
+	if not ResourceLoader.exists( script_path ):
 		return "missing"
 	return _spawn_outside( script_path )
 
 
 ## A case constant names a script the scan did not keep.
 func _spawn_outside( script_path:String ) -> Variant:
-	if not ResourceLoader.exists( script_path ):
-		return "missing"
-
 	var loaded:Resource = load( script_path )
 	if not loaded is GDScript:
 		return "not a script"
@@ -1160,15 +1155,6 @@ func _note_main_scene() -> void:
 			started = ResourceUID.uid_to_path( started )
 
 	main_scene_started = tree.current_scene.scene_file_path == started
-
-
-func _case_script( case:TR_Case ) -> Script:
-	var found:Variant = case.get_script()
-	if found is Script:
-		var scr:Script = found
-		return scr
-
-	return null
 
 
 func _read_flavour() -> String:

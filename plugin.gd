@@ -98,6 +98,8 @@ func _on_command_server_reloaded() -> void:
 
 
 func _on_test_running( running:bool ) -> void:
+	if not is_instance_valid( _cs_plugin ):
+		return
 	_set_command_server_paused( running )
 
 
@@ -417,14 +419,13 @@ func _unregister_from_command_server() -> void:
 
 
 func _apply_run_pause() -> void:
+	if not is_instance_valid( _cs_plugin ):
+		return
 	var gate:TR_Gate = TR_Gate.shared()
 	_set_command_server_paused( gate.is_running() )
 
 
 func _set_command_server_paused( paused:bool ) -> void:
-	if not is_instance_valid( _cs_plugin ):
-		return
-
 	if not _cs_plugin.has_method( &"set_processing_paused" ):
 		if paused and not _cs_pause_warned:
 			_cs_pause_warned = true
@@ -457,9 +458,6 @@ func _find_command_server() -> EditorPlugin:
 
 
 func _find_cs_in_tree( n:Node ) -> EditorPlugin:
-	if not is_instance_valid( n ):
-		return null
-
 	if n is EditorPlugin:
 		var p:EditorPlugin = n
 		var scr:Script = p.get_script()

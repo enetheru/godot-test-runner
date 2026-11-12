@@ -116,8 +116,6 @@ class Bound extends RefCounted:
 	## Point at [param p_source] and bind [code]trace[/code], [code]lvl[/code],
 	## and [code]rich[/code] when those methods exist.
 	func bind( p_source:Object ) -> void:
-		if not is_instance_valid( p_source ):
-			return
 		_source = p_source
 		if p_source.has_method( &"trace" ):
 			_fn_trace = Callable( p_source, &"trace" )
@@ -234,10 +232,11 @@ static func is_disabled() -> bool:
 	return _session().disabled
 
 
-## Bind [param new_backend] (or fall back to print if it is invalid).
+## Bind [param new_backend]. An invalid object keeps the print fallback.
 static func set_backend( new_backend:Object ) -> void:
 	_bound = Bound.new()
-	_bound.bind( new_backend )
+	if is_instance_valid( new_backend ):
+		_bound.bind( new_backend )
 
 
 ## Drop the backend and return to print fallbacks.
