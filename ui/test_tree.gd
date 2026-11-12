@@ -750,13 +750,13 @@ func _lock_result_columns( item:TreeItem ) -> void:
 
 
 func _file_by_path( path:String ) -> TreeItem:
-	return _file_by_path_under( get_root(), path )
+	var root:TreeItem = get_root()
+	if root == null:
+		return null
+	return _file_by_path_under( root, path )
 
 
 func _file_by_path_under( item:TreeItem, path:String ) -> TreeItem:
-	if item == null:
-		return null
-
 	if is_file_item( item ) and row_path( item ) == path:
 		return item
 

@@ -185,13 +185,13 @@ class Bound extends RefCounted:
 			push_warning( body )
 		else:
 			print_rich( body )
-		_collect( object, labeled )
+
+		if is_instance_valid( object ):
+			_collect( object, labeled )
 
 
 	## A test keeps its lines on [code]output[/code]. Other objects are left alone.
 	func _collect( object:Object, msg:String ) -> void:
-		if not is_instance_valid( object ):
-			return
 		var slot:Variant = object.get( &"output" )
 		if slot is Array:
 			var lines:Array = slot

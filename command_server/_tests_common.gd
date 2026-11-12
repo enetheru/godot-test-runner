@@ -19,8 +19,6 @@ static func find_test_runner_plugin() -> EditorPlugin:
 
 
 static func _find_plugin( n:Node ) -> EditorPlugin:
-	if not is_instance_valid( n ):
-		return null
 	if n is EditorPlugin:
 		var p:EditorPlugin = n as EditorPlugin
 		var scr:Script = p.get_script()
@@ -29,14 +27,17 @@ static func _find_plugin( n:Node ) -> EditorPlugin:
 			if path.ends_with( "enetheru.test-runner/plugin.gd" ) \
 			or path.ends_with( "test-runner/plugin.gd" ):
 				return p
+
 		if p.has_method( &"_get_plugin_name" ):
 			var pname:Variant = p.call( &"_get_plugin_name" )
 			if str( pname ) == "TestRunner":
 				return p
+
 	for c:Node in n.get_children():
 		var found:EditorPlugin = _find_plugin( c )
 		if is_instance_valid( found ):
 			return found
+
 	return null
 
 

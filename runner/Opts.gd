@@ -294,22 +294,12 @@ func                        __Scripts________________              ()->void:pass
 # │|___/\__|_| |_| .__/\__/__/
 # ╰──────────────|_|───────────
 
-static func _load_gd( script_path:String ) -> GDScript:
-	if script_path.is_empty() \
-	or not ResourceLoader.exists( script_path ):
-		return null
-
-	var loaded:Resource = load( script_path )
-	if loaded is GDScript:
-		return loaded
-	return null
-
-
 static func _extends_script( scr:Script, base:Script ) -> bool:
 	var current:Script = scr
 	while current != null:
 		if current == base:
 			return true
+
 		current = current.get_base_script()
 	return false
 
@@ -363,12 +353,18 @@ static func _scan_hook_dir( folder_path:String, depth:int, visited:Dictionary ) 
 
 
 static func _consider_hook( script_path:String ) -> void:
-	var gd:GDScript = _load_gd( script_path )
+	if script_path.is_empty() \
+	or not ResourceLoader.exists( script_path ):
+		return
+
+	var gd:GDScript = load( script_path )
 	if gd == null:
 		push_error( "TR_Opts.scan_hooks: not a script %s" % script_path )
 		return
+
 	if not _extends_script( gd, Hook ):
 		return
+
 	if not gd.can_instantiate():
 		push_error( "TR_Opts.scan_hooks: cannot instantiate %s" % script_path )
 		return
