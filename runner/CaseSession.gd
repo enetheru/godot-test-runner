@@ -12,10 +12,10 @@ extends RefCounted
 ##
 ## Pass is 1 and fail is 0. A missing return
 ## stays a failure. This record owns the hooks. It loads the scripts named
-## by the options list and by the case constants [code]HOOK[/code] and
-## [code]HOOKS[/code], then calls [method TR_Hook.pre] and waits on
-## [signal TR_Hook.settled]. [method TR_Case._configure] runs after that
-## load and may append another hook. The clock starts after _pre, using
+## by the options list and by [member hook_paths], then calls
+## [method TR_Hook.pre] and waits on [signal TR_Hook.settled].
+## [method TR_Case._configure] runs after that load and may append another
+## hook. The clock starts after _pre, using
 ## [member budget_s]. [method check] and the [code]TEST_[/code] functions
 ## record a miss on this run.
 
@@ -122,10 +122,10 @@ var run_kind:String = ""
 var budget_s:float = 5.0
 
 ## Hooks for this run. Empty skips [method TR_Hook.pre] and [method TR_Hook.post].
-## The options list and the case constants fill it. [method TR_Case._configure] may append.
+## The options list and [member hook_paths] fill it. [method TR_Case._configure] may append.
 var hooks:Array[TR_Hook] = []
 
-## Extra hook scripts for this run, beside the options list and the case constants.
+## Extra hook scripts for this run, beside the options list. Loaded before [method TR_Case._configure].
 var hook_paths:PackedStringArray = PackedStringArray()
 
 ## Options-list scripts left out of this run.
@@ -462,7 +462,7 @@ func run_sync( case:TR_Case ) -> void:
 	if not _open( case ):
 		return
 
-	if not _install_hooks( case ):
+	if not _install_hooks():
 		return
 
 	_configure_case( case )
@@ -518,7 +518,7 @@ func run_await( case:TR_Case ) -> void:
 	if not _open( case ):
 		return
 
-	if not _install_hooks( case ):
+	if not _install_hooks():
 		return
 
 	_configure_case( case )
@@ -806,15 +806,8 @@ func _configure_case( case:TR_Case ) -> void:
 	case._configure()
 
 
-func _install_hooks( case:TR_Case ) -> bool:
+func _install_hooks() -> bool:
 	var forced:PackedStringArray = hook_paths.duplicate()
-	for path:String in TR_Hook.const_paths( _case_script( case ) ):
-		if forced.has( path ):
-			continue
-		if forced.append( path ):
-			push_error( "TR_CaseSession._install_hooks: append failed" )
-			break
-
 	var optional:PackedStringArray = TR_Opts.hook_paths()
 	var seen:Dictionary = {}
 	for hook:TR_Hook in hooks:

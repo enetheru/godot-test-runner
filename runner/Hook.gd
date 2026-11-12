@@ -15,8 +15,8 @@ extends RefCounted
 ## [signal settled]. It does not name the subclass. [method _message] is a
 ## timeline mark and does nothing until a subclass writes it.
 ## [method _hook_opts] names the options script, or returns null.
-## A case constant [code]HOOK[/code] or [code]HOOKS[/code] names
-## extra scripts for that run alone.
+## [member TR_CaseSession.hook_paths] names extra scripts for that run.
+## [method TR_Case._configure] may append another hook before pre.
 
 
 #            ███████ ██  ██████  ███    ██  █████  ██      ███████             #
@@ -60,7 +60,7 @@ var _on_settled:Callable = Callable()
 #              ████   ██ ██   ██    ██     ██████  ██   ██ ███████             #
 func                        _________VIRTUAL_________              ()->void:pass
 
-## False leaves this script out of the options list. A case constant still runs it.
+## False leaves this script out of the options list. [member TR_CaseSession.hook_paths] still runs it.
 func _accept() -> bool:
 	return true
 
@@ -140,35 +140,6 @@ func release() -> void:
 	_host = null
 
 
-#                 ███████ ████████  █████  ████████ ██  ██████                 #
-#                 ██         ██    ██   ██    ██    ██ ██                      #
-#                 ███████    ██    ███████    ██    ██ ██                      #
-#                      ██    ██    ██   ██    ██    ██ ██                      #
-#                 ███████    ██    ██   ██    ██    ██  ██████                 #
-func                        __________STATIC_________              ()->void:pass
-
-## [code]HOOK[/code] and [code]HOOKS[/code] on [param scr].
-static func const_paths( scr:Script ) -> PackedStringArray:
-	var out:PackedStringArray = PackedStringArray()
-	if scr == null:
-		return out
-
-	var one:Variant = _const( scr, "HOOK" )
-	if one is String:
-		var path:String = one
-		if _append_unique( out, path ):
-			push_error( "TR_Hook.const_paths: append failed" )
-
-	var many:Variant = _const( scr, "HOOKS" )
-	if many is PackedStringArray:
-		var listed:PackedStringArray = many
-		for entry:String in listed:
-			if _append_unique( out, entry ):
-				push_error( "TR_Hook.const_paths: append failed" )
-				break
-	return out
-
-
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
 #       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
 #       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
@@ -189,22 +160,3 @@ func _arm() -> void:
 func _mark_settled( result:Error ) -> void:
 	_retcode = result
 	_done = true
-
-
-static func _const( scr:Script, key:String ) -> Variant:
-	var current:Script = scr
-	while current != null:
-		var found:Dictionary = current.get_script_constant_map()
-		if found.has( key ):
-			return found[ key ]
-		current = current.get_base_script()
-	return null
-
-
-## Append a trimmed path once. False when it was stored or skipped.
-static func _append_unique( out:PackedStringArray, raw:String ) -> bool:
-	var cleaned:String = raw.strip_edges()
-	if cleaned.is_empty() \
-	or out.has( cleaned ):
-		return false
-	return out.append( cleaned )

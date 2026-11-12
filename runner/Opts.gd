@@ -95,7 +95,7 @@ static var _hook_order:PackedStringArray = PackedStringArray()
 @export_category( "Hooks" )
 ## Folders searched for hook scripts. Each script that extends TR_Hook is
 ## cached with its options script and the shared options resource.
-## A case constant HOOK or HOOKS adds a script for that run alone.
+## [member TR_CaseSession.hook_paths] adds a script for that run alone.
 @export_dir var hook_dirs:PackedStringArray = PackedStringArray():
 	set( value ):
 		if hook_dirs == value:

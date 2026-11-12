@@ -22,8 +22,8 @@ extends RefCounted
 ##[br][br]
 ## [method _configure] assigns [member TR_CaseSession.budget_s] and may
 ## append to [member TR_CaseSession.hooks]. It does not await. The session
-## loads hook scripts from the options list and from the constants
-## [code]HOOK[/code] and [code]HOOKS[/code] before that call.
+## loads hook scripts from the options list and from
+## [member TR_CaseSession.hook_paths] before that call.
 ## [method TR_Hook.pre] runs next. The session waits on
 ## [signal TR_Hook.settled]. The clock starts after pre, then the three
 ## calls below. [method TR_Hook.post] runs after those calls, including a
@@ -48,7 +48,7 @@ var session: TR_CaseSession
 #              ████   ██ ██   ██    ██     ██████  ██   ██ ███████             #
 func                        _________VIRTUAL_________              ()->void:pass
 
-## Assign [member TR_CaseSession.budget_s] here. Append to [member TR_CaseSession.hooks] for a hook built in this script. No await.
+## Assign [member TR_CaseSession.budget_s] here. Append to [member TR_CaseSession.hooks] for a hook built in this script. That hook's [method TR_Hook.pre] runs next. No await.
 func _configure() -> void:
 	pass
 

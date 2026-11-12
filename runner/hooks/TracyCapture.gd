@@ -86,7 +86,7 @@ static func _hook_opts() -> GDScript:
 	return TracyOpts
 
 
-## Options-list gate. A case constant still runs this script.
+## Options-list gate. [member TR_CaseSession.hook_paths] still runs this script. A case may also append an instance in [method TR_Case._configure].
 func _accept() -> bool:
 	var opts:TracyOpts = _opts()
 	var on:bool = opts != null and opts.enabled
