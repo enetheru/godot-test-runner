@@ -99,7 +99,9 @@ var _hold_fold:bool = false
 func                        _________SIGNALS_________              ()->void:pass
 
 signal run_requested( item:TreeItem, kind_id:int )
+
 signal context_menu_requested( item:TreeItem, at:Vector2 )
+
 signal file_picked( item:TreeItem )
 
 ## Collapsed row paths, after a fold the user made.
@@ -117,6 +119,7 @@ func _on_multi_selected( item:TreeItem, _column:int, selected:bool ) -> void:
 	if selected:
 		_selection[item] = true
 		return
+
 	@warning_ignore( "return_value_discarded" )
 	_selection.erase( item )
 
@@ -124,18 +127,24 @@ func _on_multi_selected( item:TreeItem, _column:int, selected:bool ) -> void:
 func _on_gui_input( event:InputEvent ) -> void:
 	if not event is InputEventMouseButton:
 		return
+
 	var click:InputEventMouseButton = event
 	if not click.pressed:
 		return
+
 	var item:TreeItem = get_item_at_position( click.position )
 	if item == null:
 		return
+
 	if click.button_index == MOUSE_BUTTON_RIGHT:
 		context_menu_requested.emit( item, click.global_position )
 		accept_event()
 		return
-	if click.button_index != MOUSE_BUTTON_LEFT or not is_file_item( item ):
+
+	if click.button_index != MOUSE_BUTTON_LEFT \
+	or not is_file_item( item ):
 		return
+
 	var column:int = get_column_at_position( click.position )
 	if column >= Column.size():
 		var kind:int = column - Column.size()
@@ -143,11 +152,13 @@ func _on_gui_input( event:InputEvent ) -> void:
 			run_requested.emit( item, _launch_of( kind ) )
 			accept_event()
 		return
+
 	file_picked.emit( item )
 
 
 func _on_collapsed( _item:TreeItem ) -> void:
-	if _folding or _hold_fold:
+	if _folding \
+	or _hold_fold:
 		return
 	_stripe_tree()
 	fold_changed.emit( folded_paths() )
@@ -180,8 +191,10 @@ func _ready() -> void:
 
 
 func _notification( what:int ) -> void:
-	if what != NOTIFICATION_THEME_CHANGED or not is_node_ready():
+	if what != NOTIFICATION_THEME_CHANGED \
+	or not is_node_ready():
 		return
+
 	_fit_result_columns()
 	_layout_kind_headers()
 	_stripe_tree()
@@ -200,10 +213,12 @@ func apply_filter( pattern:String, kind_ids:Array[int] ) -> void:
 	var root:TreeItem = get_root()
 	if root == null:
 		return
+
 	_hold_fold = true
 	var _shown:bool = _filter_item( root, _list_glob( pattern ) )
 	_hold_fold = false
 	_stripe_tree()
+
 
 #region List - Replace the tree and read which files are picked.
 #MARK: List
@@ -219,18 +234,21 @@ func rebuild( defs:Array ) -> void:
 	_row_kind.clear()
 	_selection.clear()
 	clear()
+
 	columns = _run_column( RunKind.size() )
 	scroll_horizontal_enabled = true
 	set_column_title( Column.TEST, "Test" )
 	set_column_expand( Column.TEST, true )
 	set_column_title( Column.STATUS, "Status" )
 	set_column_expand( Column.STATUS, false )
+
 	for kind:int in RunKind.size():
 		var column:int = _run_column( kind )
 		set_column_title( column, "" )
 		set_column_title_tooltip_text( column, _tip( kind ) )
 		set_column_expand( column, false )
 		set_column_clip_content( column, false )
+
 	_fit_result_columns()
 	_header_settle = 0
 	_layout_kind_headers.call_deferred()
@@ -248,6 +266,7 @@ func rebuild( defs:Array ) -> void:
 func is_file_item( item:TreeItem ) -> bool:
 	if item == null:
 		return false
+
 	var meta:Variant = item.get_metadata( 0 )
 	return meta is TestDef and str( item.get_text( 0 ) ).ends_with( ".gd" )
 
@@ -256,20 +275,26 @@ func row_path( item:TreeItem ) -> String:
 	var meta:Variant = item.get_metadata( 0 )
 	if not meta is TestDef:
 		return ""
+
 	var test_def:TestDef = meta
 	if is_file_item( item ):
 		return test_def.folder_path.path_join( item.get_text( 0 ) )
+
 	return test_def.folder_path
 
 
 func files_under( item:TreeItem ) -> Array[TreeItem]:
 	var out:Array[TreeItem] = []
-	if item == null or not item.visible:
+	if item == null \
+	or not item.visible:
 		return out
+
 	if is_file_item( item ):
 		out.append( item )
+
 	for child:TreeItem in item.get_children():
 		out.append_array( files_under( child ) )
+
 	return out
 
 
@@ -278,13 +303,18 @@ func selected_files() -> Array[TreeItem]:
 	var root:TreeItem = get_root()
 	if root == null:
 		return files
+
 	var picked:Array[TreeItem] = _live_selection()
-	if picked.is_empty() or root in picked:
+	if picked.is_empty() \
+	or root in picked:
 		picked = root.get_children()
+
 	for item:TreeItem in picked:
 		if not is_instance_valid( item ):
 			continue
+
 		files.append_array( files_under( item ) )
+
 	return files
 
 #endregion List
@@ -302,13 +332,17 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 	var host:int = TR_CaseSession.launch_host( kind_id )
 	if host == TR_CaseSession.Host.EDITOR:
 		return true
+
 	var flags:int = _row_flags( row_path( item ) )
 	if ( flags & RowKind.CASE ) == 0:
 		return false
+
 	if ( flags & RowKind.EDITOR ) != 0:
 		return false
+
 	if host == TR_CaseSession.Host.SCRIPT:
 		return ( flags & RowKind.TREE ) == 0
+
 	return true
 
 
@@ -317,14 +351,18 @@ func paths_for_kind( kind_id:int, files:Array[TreeItem] ) -> PackedStringArray:
 	for file_item:TreeItem in files:
 		if not is_instance_valid( file_item ):
 			continue
+
 		if not kind_allows( kind_id, file_item ):
 			continue
+
 		var path:String = row_path( file_item )
 		if path.is_empty():
 			continue
+
 		if paths.append( path ):
 			push_error( "test_tree.paths_for_kind: append failed" )
 			break
+
 	return paths
 
 
@@ -333,12 +371,15 @@ func case_paths_of( files:Array[TreeItem] ) -> PackedStringArray:
 	for file_item:TreeItem in files:
 		if not is_instance_valid( file_item ):
 			continue
+
 		var path:String = row_path( file_item )
 		if not TR_CaseSession.is_case_path( path ):
 			continue
+
 		if paths.append( path ):
 			push_error( "test_tree.case_paths_of: append failed" )
 			break
+
 	return paths
 
 #endregion Launch
@@ -359,8 +400,10 @@ func clear_marks() -> void:
 
 func remember( path:String, host_id:int, mark:Mark ) -> void:
 	var kind:int = _kind_for_host( host_id )
-	if path == "" or kind < 0:
+	if path == "" \
+	or kind < 0:
 		return
+
 	var row:Dictionary = {}
 	if _kind_mark.has( path ):
 		row = _kind_mark[path]
@@ -370,8 +413,10 @@ func remember( path:String, host_id:int, mark:Mark ) -> void:
 
 func paint_kind( item:TreeItem, host_id:int ) -> void:
 	var kind:int = _kind_for_host( host_id )
-	if kind < 0 or item == null:
+	if kind < 0 \
+	or item == null:
 		return
+
 	_set_run_button( item, kind, _stored_mark( row_path( item ), kind ) )
 
 
@@ -379,22 +424,26 @@ func repaint_path( path:String ) -> void:
 	var item:TreeItem = _file_by_path( path )
 	if item == null:
 		return
+
 	_paint_run_cells( item )
 
 
 func set_status( item:TreeItem, status:Status = Status.PENDING ) -> void:
 	if item == null:
 		return
+
 	item.set_text( Column.STATUS, status_text( status ) )
 	item.clear_custom_color( 0 )
 	if status == Status.PENDING:
 		item.clear_custom_color( Column.STATUS )
 		return
+
 	item.set_custom_color( Column.STATUS, _status_color( status ) )
 
 
 func status_text( status:Status ) -> String:
 	return str( Status.keys()[status] )
+
 
 #endregion Marks
 
@@ -408,6 +457,7 @@ func                        ________INTERNAL_________              ()->void:pass
 func _listen( sig:Signal, method:Callable ) -> void:
 	if sig.is_connected( method ):
 		return
+
 	var err:int = sig.connect( method )
 	if err != OK:
 		push_error( "test_tree: connect failed (%s)" % error_string( err ) )
@@ -436,6 +486,7 @@ func _kind_icon( kind:int ) -> StringName:
 	var icon:Variant = RUN[kind][&"icon"]
 	if icon is StringName:
 		return icon
+
 	return &""
 
 
@@ -443,6 +494,7 @@ func _kind_for_host( host_id:int ) -> int:
 	for kind:int in RunKind.size():
 		if _launch_of( kind ) == host_id:
 			return kind
+
 	return -1
 
 #region Headers - Kind icons and fold buttons on the title band.
@@ -457,9 +509,11 @@ func                        __Headers________________              ()->void:pass
 func _ensure_kind_headers() -> void:
 	if _kind_headers.size() == RunKind.size():
 		return
+
 	for old:TextureRect in _kind_headers:
 		if is_instance_valid( old ):
 			old.queue_free()
+
 	_kind_headers.clear()
 	for kind:int in RunKind.size():
 		var rect := TextureRect.new()
@@ -475,11 +529,13 @@ func _ensure_kind_headers() -> void:
 func _layout_kind_headers() -> void:
 	if _kind_headers.size() != RunKind.size():
 		return
+
 	if get_column_width( _run_column( 0 ) ) <= 1:
 		if _header_layout_waits < 8:
 			_header_layout_waits += 1
 			_layout_kind_headers.call_deferred()
 		return
+
 	_header_layout_waits = 0
 	var panel:StyleBox = get_theme_stylebox( &"panel" )
 	var top:float = 0.0
@@ -523,6 +579,7 @@ func _ensure_fold_buttons() -> void:
 	for old:TextureButton in _fold_buttons:
 		if is_instance_valid( old ):
 			old.queue_free()
+
 	_fold_buttons.clear()
 	_fold_buttons.append( _fold_button( "Unfold", _icon( &"UNFOLD_MORE" ), "Unfold all", _on_unfold ) )
 	_fold_buttons.append( _fold_button( "Fold", _icon( &"UNFOLD_LESS" ), "Fold all", _on_fold ) )
@@ -547,6 +604,7 @@ func _fold_button( node_name:String, texture:Texture2D, tip:String, method:Calla
 func _layout_fold_buttons( top:float, left:float, scroll:Vector2, band_h:float ) -> void:
 	if _fold_buttons.size() != 2:
 		return
+
 	var gap:float = 2.0
 	var edge:float = 4.0
 	var width:float = get_column_width( Column.TEST )
@@ -572,6 +630,7 @@ func                        __Columns________________              ()->void:pass
 func _text_px( text:String, font:Font, font_size:int ) -> int:
 	if font == null:
 		return text.length() * 8
+
 	return ceili( font.get_string_size( text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size ).x )
 
 
@@ -583,6 +642,7 @@ func _column_pad( icon_width:int ) -> int:
 	var extra:int = outline * 2 + inner + separation
 	if icon_width <= 0:
 		return extra
+
 	return extra + icon_width + get_theme_constant( &"button_margin" )
 
 
@@ -595,6 +655,7 @@ func _widest_px( words:PackedStringArray ) -> int:
 	for word:String in words:
 		widest = maxi( widest, _text_px( word, body_font, body_size ) )
 		widest = maxi( widest, _text_px( word, title_font, title_size ) )
+
 	return widest
 
 
@@ -605,11 +666,13 @@ func _fit_result_columns() -> void:
 	var status_words:PackedStringArray = Status.keys()
 	if status_words.append( "Status" ):
 		push_error( "test_tree: status word append failed" )
+
 	set_column_custom_minimum_width( Column.STATUS, _widest_px( status_words ) + _column_pad( 0 ) )
 	var run_width:int = get_theme_constant( &"h_separation" ) \
 			+ get_theme_constant( &"inner_item_margin_left" ) \
 			+ get_theme_constant( &"inner_item_margin_right" ) \
 			+ RUN_ICON_SIZE.x
+
 	for kind:int in RunKind.size():
 		set_column_custom_minimum_width( _run_column( kind ), run_width )
 
@@ -638,11 +701,13 @@ func _show_edit_samples() -> void:
 		remember( row_path( first ), TR_CaseSession.Launch.EDITORSCRIPT, Mark.OK )
 		paint_kind( first, TR_CaseSession.Launch.EDITORSCRIPT )
 		set_status( first, Status.OK )
+
 	if files.size() > 1:
 		var second:TreeItem = files[1]
 		remember( row_path( second ), TR_CaseSession.Launch.EDITORSCRIPT, Mark.FAIL )
 		paint_kind( second, TR_CaseSession.Launch.EDITORSCRIPT )
 		set_status( second, Status.FAILED )
+
 	_stripe_tree()
 
 
@@ -661,6 +726,7 @@ func _add_folder_contents( test_def:TestDef, parent_item:TreeItem ) -> void:
 		if child_v is TestDef:
 			var child_def:TestDef = child_v
 			_add_folder_branch( child_def, parent_item )
+
 	for file:String in test_def.test_scripts:
 		_add_file_row( test_def, file, parent_item )
 
@@ -690,12 +756,15 @@ func _file_by_path( path:String ) -> TreeItem:
 func _file_by_path_under( item:TreeItem, path:String ) -> TreeItem:
 	if item == null:
 		return null
+
 	if is_file_item( item ) and row_path( item ) == path:
 		return item
+
 	for child:TreeItem in item.get_children():
 		var found:TreeItem = _file_by_path_under( child, path )
 		if found != null:
 			return found
+
 	return null
 
 
@@ -706,18 +775,23 @@ func _live_selection() -> Array[TreeItem]:
 		if not is_instance_valid( key ):
 			stale.append( key )
 			continue
+
 		live.append( key )
+
 	for key:Variant in stale:
 		@warning_ignore( "return_value_discarded" )
 		_selection.erase( key )
+
 	return live
 
 
 func _row_flags( path:String ) -> int:
 	if path.is_empty():
 		return 0
+
 	if _row_kind.has( path ):
 		return _row_kind[path]
+
 	var flags:int = 0
 	if TR_CaseSession.is_case_path( path ):
 		flags |= RowKind.CASE
@@ -728,6 +802,7 @@ func _row_flags( path:String ) -> int:
 				flags |= RowKind.TREE
 			if TR_CaseSession.script_flag( scr, "EDITOR_ONLY" ):
 				flags |= RowKind.EDITOR
+
 	_row_kind[path] = flags
 	return flags
 
@@ -746,8 +821,10 @@ func _list_glob( needle:String ) -> String:
 	var text:String = needle.strip_edges()
 	if text.is_empty():
 		return ""
+
 	if text.contains( "*" ) or text.contains( "?" ):
 		return text
+
 	return "*%s*" % text
 
 
@@ -758,23 +835,28 @@ func _filter_item( item:TreeItem, glob:String ) -> bool:
 			any_child = _filter_item( child, glob ) or any_child
 		item.visible = true
 		return any_child
+
 	if is_file_item( item ):
 		var named:bool = glob.is_empty() or item.get_text( 0 ).matchn( glob )
 		var allowed:bool = named and _host_allows( item )
 		item.visible = allowed
 		return allowed
+
 	if not glob.is_empty() and item.get_text( 0 ).matchn( glob ):
 		var named_hit:bool = _filter_branch_hosts( item )
 		item.visible = named_hit
 		if named_hit:
 			item.collapsed = false
 		return named_hit
+
 	var child_hit:bool = false
 	for child:TreeItem in item.get_children():
 		child_hit = _filter_item( child, glob ) or child_hit
+
 	item.visible = child_hit
 	if child_hit and not glob.is_empty():
 		item.collapsed = false
+
 	return child_hit
 
 
@@ -786,20 +868,24 @@ func _filter_branch_hosts( folder:TreeItem ) -> bool:
 			child.visible = allowed
 			any_child = any_child or allowed
 			continue
+
 		var sub:bool = _filter_branch_hosts( child )
 		child.visible = sub
 		if sub:
 			child.collapsed = false
 		any_child = any_child or sub
+
 	return any_child
 
 
 func _host_allows( item:TreeItem ) -> bool:
 	if not Engine.is_editor_hint():
 		return true
+
 	for kind_id:int in _kind_ids:
 		if kind_allows( kind_id, item ):
 			return true
+
 	return false
 
 #endregion Filter
@@ -817,10 +903,12 @@ func _fold_all( collapsed:bool ) -> void:
 	var root:TreeItem = get_root()
 	if root == null:
 		return
+
 	_folding = true
 	root.collapsed = false
 	for child:TreeItem in root.get_children():
 		_fold_branch( child, collapsed )
+
 	_folding = false
 	_stripe_tree()
 	fold_changed.emit( folded_paths() )
@@ -864,8 +952,10 @@ func apply_folded( paths:PackedStringArray ) -> void:
 func _fold_key( item:TreeItem ) -> String:
 	if item == null:
 		return ""
+
 	if item == get_root():
 		return item.get_text( 0 )
+
 	return row_path( item )
 
 

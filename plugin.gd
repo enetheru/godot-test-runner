@@ -1,7 +1,10 @@
 @tool
 extends EditorPlugin
 
-const MainPanel = preload( "uid://cp6632s1ekh6i" )
+const Self = preload( "plugin.gd" )
+
+const MainPanel = preload("uid://d2kuss1cr4mg")
+const MAIN_PANEL = preload( "uid://cp6632s1ekh6i" )
 
 const ServiceScript = preload( "uid://dmaf85hvsuhon" )
 const CaseMenu = preload( "uid://bmxtuig6f1i7d" )
@@ -10,10 +13,7 @@ const CaseMenu = preload( "uid://bmxtuig6f1i7d" )
 const SettingsScript = preload( "uid://7tb57rb6jgsd" )
 const TR_Gate = preload( "uid://c8rungatehold1" )
 const OptsInspector = preload( "uid://dq1b7yvbgshko" )
-const Self = preload( "plugin.gd" )
 
-## Addon folder, taken once from this script's path. [code]plugin.gd[/code] sits in that folder.
-static var addon_root:String = ""
 
 ## ExportPlugin
 const _ExportPlugin = preload( "uid://b8k2h8yctcagr" )
@@ -30,6 +30,9 @@ const Icons = preload( "res/icons.tres" )
 # ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
+
+## Addon folder, taken once from this script's path. [code]plugin.gd[/code] sits in that folder.
+static var addon_root:String = ""
 
 # [method _init] builds these.
 
@@ -54,10 +57,10 @@ var _opts_inspector:EditorInspectorPlugin
 var _export_plugin:EditorExportPlugin = null
 
 # Discovery and batch runs. get_test_runner_service returns this.
-var _service:Node = null
+var _service:ServiceScript = null
 
 ## Dock. Command Server looks this up by name.
-var main_panel_instance:Control
+var main_panel_instance:MainPanel
 
 # FileSystem and script-editor case menus. Added at the end of [method _enter_tree].
 var _filesystem_menu:CaseMenu
@@ -91,11 +94,15 @@ func                        __________EVENTS_________              ()->void:pass
 
 func _on_command_server_reloaded() -> void:
 	# Builtin rescan finished; re-publish our external commands.
-	call_deferred( &"_register_with_command_server" )
+	_register_with_command_server.call_deferred()
 
 
 func _on_test_running( running:bool ) -> void:
 	_set_command_server_paused( running )
+
+
+func _on_opts_changed() -> void:
+	_rebind_hooks()
 
 
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
@@ -114,6 +121,7 @@ static func addon_dir() -> String:
 	if packed is Script:
 		var scr:Script = packed
 		addon_root = scr.resource_path.get_base_dir()
+
 	return addon_root
 
 
@@ -124,27 +132,27 @@ func _init() -> void:
 		var err:int = _opts.changed.connect( _on_opts_changed )
 		if err != OK:
 			push_error( "TestRunner._init: opts connect failed (%s)" % error_string( err ) )
+
 	_settings_hlp = SettingsScript.new( _opts, TR_Opts.PREFIX )
-	_rebind_hooks()
-
-
-func _on_opts_changed() -> void:
 	_rebind_hooks()
 
 
 func _rebind_hooks() -> void:
 	if _binding_hooks:
 		return
+
 	_binding_hooks = true
 	_hook_settings.clear()
 	for path:String in TR_Opts.hook_paths():
 		var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
 		if cfg == null:
 			continue
+
 		var prefix:String = cfg.settings_prefix()
 		if prefix.is_empty():
 			prefix = TR_Opts.PREFIX.path_join( "hooks" ).path_join( path.get_file().get_basename().to_lower() )
 		_hook_settings.append( SettingsScript.new( cfg, prefix ) )
+
 	_binding_hooks = false
 
 
@@ -158,42 +166,52 @@ func _enter_tree() -> void:
 	_service = ServiceScript.new()
 	_service.name = "TestRunnerService"
 	add_child( _service )
-	if not _service.is_connected( &"tests_reloaded", _rebind_hooks ):
-		var reload_err:int = _service.connect( &"tests_reloaded", _rebind_hooks )
+	if not _service.tests_reloaded.is_connected( _rebind_hooks ):
+		var reload_err:int = _service.tests_reloaded.connect( _rebind_hooks )
 		if reload_err != OK:
 			push_error( "TestRunner._enter_tree: reload connect failed (%s)" % error_string( reload_err ) )
-	_service.call( &"reload" )
 
-	main_panel_instance = MainPanel.instantiate()
-	main_panel_instance.set( &"opts", _opts )
+	_service.reload()
+
+	main_panel_instance = MAIN_PANEL.instantiate()
+	main_panel_instance.opts =  _opts
 	EditorInterface.get_editor_main_screen().add_child( main_panel_instance )
+
 	_make_visible( false )
-	if main_panel_instance.has_method( &"bind_service" ):
-		main_panel_instance.call( &"bind_service", _service )
-	call_deferred( &"_register_with_command_server" )
+	main_panel_instance.bind_service( _service )
+
+	_register_with_command_server.call_deferred()
+
 	# -s cannot run an EditorScript: main.cpp requires a SceneTree or MainLoop.
 	# This process is already the editor. The runner sets the env only on that
 	# launch, so an export or a normal editor session does not take this path.
 	if OS.get_environment( "GDFB_HEADLESS_TESTS" ) == "1":
-		call_deferred( &"_arm_headless_tests" )
+		_arm_headless_tests.call_deferred()
+
 	_add_case_menus()
-	var proof := OS.get_environment( "CASE_PROOF" )
+
+	var proof:String = OS.get_environment( "CASE_PROOF" )
 	if proof != "":
-		call_deferred( &"_run_case_proof", proof )
+		_run_case_proof.call_deferred( proof )
 
 
 func _exit_tree() -> void:
 	if _opts_inspector != null:
 		remove_inspector_plugin( _opts_inspector )
 		_opts_inspector = null
+
 	_remove_case_menus()
+
 	if _export_plugin:
 		remove_export_plugin( _export_plugin )
 		_export_plugin = null
+
 	_unregister_from_command_server()
+
 	if main_panel_instance:
 		main_panel_instance.queue_free()
 		main_panel_instance = null
+
 	if is_instance_valid( _service ):
 		_service.queue_free()
 		_service = null
@@ -248,6 +266,7 @@ func _remove_case_menus() -> void:
 	if _filesystem_menu != null:
 		remove_context_menu_plugin( _filesystem_menu )
 		_filesystem_menu = null
+
 	if _script_menu != null:
 		remove_context_menu_plugin( _script_menu )
 		_script_menu = null
@@ -255,17 +274,18 @@ func _remove_case_menus() -> void:
 
 ## Headless stand-in for the FileSystem "Run Case With" item.
 ## Set CASE_PROOF to a case path. A normal editor session leaves it unset.
-func _run_case_proof( path: String ) -> void:
+func _run_case_proof( path:String ) -> void:
 	await _filesystem_menu.run_path( path )
 	EditorInterface.get_base_control().get_tree().quit()
 
 
 func _arm_headless_tests() -> void:
-	var fs := EditorInterface.get_resource_filesystem()
+	var fs:EditorFileSystem = EditorInterface.get_resource_filesystem()
 	if fs.is_scanning():
 		if not fs.filesystem_changed.is_connected( _begin_headless_tests ):
 			var _err2:int = fs.filesystem_changed.connect( _begin_headless_tests, CONNECT_ONE_SHOT )
 		return
+
 	_headless_arm_tries += 1
 	# Plugin init runs before the first scan starts. Give that scan a moment,
 	# then run anyway so a missing scan cannot hang the capture.
@@ -276,33 +296,38 @@ func _arm_headless_tests() -> void:
 
 
 func _begin_headless_tests() -> void:
-	var fs := EditorInterface.get_resource_filesystem()
+	var fs:EditorFileSystem = EditorInterface.get_resource_filesystem()
 	if fs.is_scanning():
 		if not fs.filesystem_changed.is_connected( _begin_headless_tests ):
 			var _err:int = fs.filesystem_changed.connect( _begin_headless_tests, CONNECT_ONE_SHOT )
 		return
+
 	if _service == null:
 		push_error( "GDFB_HEADLESS_TESTS: TestRunnerService is missing" )
 		get_tree().quit( 1 )
 		return
+
 	print( "GDFB_HEADLESS_TESTS: running %s" % ", ".join( TR_Opts.cases_roots() ) )
-	var resolved:Dictionary = _service.call( &"resolve_targets", "all" )
+	var resolved:Dictionary = _service.resolve_targets( "all" )
 	var err := str( resolved.get( &"error", "" ) )
 	if not err.is_empty():
 		push_error( err )
 		get_tree().quit( 1 )
 		return
+
 	var paths:PackedStringArray = resolved.get( &"paths", PackedStringArray() )
 	if paths.is_empty():
 		push_error( "GDFB_HEADLESS_TESTS: no tests" )
 		get_tree().quit( 1 )
 		return
+
 	if _filesystem_menu == null:
 		push_error( "GDFB_HEADLESS_TESTS: case menu is missing" )
 		get_tree().quit( 1 )
 		return
+
 	# Deferred so this coroutine outlives the caller, same as a menu launch.
-	Callable( self, &"_headless_editor_script" ).call_deferred( paths )
+	_headless_editor_script.call_deferred( paths )
 
 
 func _headless_editor_script( paths:PackedStringArray ) -> void:
@@ -312,22 +337,20 @@ func _headless_editor_script( paths:PackedStringArray ) -> void:
 	var text:String = FileAccess.get_file_as_string( TR_CaseSession.report_file() )
 	for raw:String in text.split( "\n" ):
 		var line:String = raw.strip_edges()
-		if not line.begins_with( "case status=" ):
-			continue
-		ran += 1
-		if not line.begins_with( "case status=pass" ):
-			failed += 1
+		if line.begins_with( "case status=" ):
+			ran += 1
+			if not line.begins_with( "case status=pass" ):
+				failed += 1
+
 	print( "GDFB_HEADLESS_TESTS: ran %d failed %d" % [ran, failed] )
-	if ran == 0:
-		get_tree().quit( 1 )
-		return
+
 	# Individual failures stay in the log. Exit 0 means the editor finished
 	# the launch. The runner's zone check is the capture assertion.
-	get_tree().quit( 0 )
+	get_tree().quit( 1 if ran == 0 else 0)
 
 
 func _bind_run_pause() -> void:
-	var gate:TR_Gate = TR_Gate.shared() as TR_Gate
+	var gate:TR_Gate = TR_Gate.shared()
 	_run_pause_cb = _on_test_running
 	if not gate.running_changed.is_connected( _run_pause_cb ):
 		var err:int = gate.running_changed.connect( _run_pause_cb )
@@ -338,7 +361,7 @@ func _bind_run_pause() -> void:
 
 func _unbind_run_pause() -> void:
 	if _run_pause_cb.is_valid():
-		var gate:TR_Gate = TR_Gate.shared() as TR_Gate
+		var gate:TR_Gate = TR_Gate.shared()
 		if gate.running_changed.is_connected( _run_pause_cb ):
 			gate.running_changed.disconnect( _run_pause_cb )
 		_run_pause_cb = Callable()
@@ -354,10 +377,12 @@ func                        _________CMD_SRV_________              ()->void:pass
 
 func _register_with_command_server() -> void:
 	_unregister_from_command_server()
+
 	var cs:EditorPlugin = _find_command_server()
 	if not is_instance_valid( cs ):
 		print( "TestRunner: Command Server not found; TESTS_* commands not registered" )
 		return
+
 	if not cs.has_method( &"register_commands_from_path" ):
 		push_warning(
 				"TestRunner: Command Server missing register_commands_from_path "
@@ -392,13 +417,14 @@ func _unregister_from_command_server() -> void:
 
 
 func _apply_run_pause() -> void:
-	var gate:TR_Gate = TR_Gate.shared() as TR_Gate
+	var gate:TR_Gate = TR_Gate.shared()
 	_set_command_server_paused( gate.is_running() )
 
 
 func _set_command_server_paused( paused:bool ) -> void:
 	if not is_instance_valid( _cs_plugin ):
 		return
+
 	if not _cs_plugin.has_method( &"set_processing_paused" ):
 		if paused and not _cs_pause_warned:
 			_cs_pause_warned = true
@@ -407,38 +433,45 @@ func _set_command_server_paused( paused:bool ) -> void:
 					+ "(update enetheru.command-server)"
 			)
 		return
+
 	_cs_plugin.call( &"set_processing_paused", paused )
 
 
 func _find_command_server() -> EditorPlugin:
 	# load() of a missing path is an engine error. The addon is optional.
 	var helper_path:String = "res://addons/enetheru.command-server/command_server.gd"
+	# FIXME^^, we dont keep absolute paths in the addons
 	if FileAccess.file_exists( helper_path ):
-		var helper:Script = load( helper_path ) as Script
+		var helper:Script = load( helper_path )
 		if is_instance_valid( helper ) \
 		and helper.has_method( &"get_command_server_plugin" ):
 			var found:Variant = helper.call( &"get_command_server_plugin" )
 			if found is EditorPlugin:
 				return found
+
 	var base:Control = EditorInterface.get_base_control()
-	if not is_instance_valid( base ):
-		return null
-	return _find_cs_in_tree( base.get_tree().root )
+	if is_instance_valid( base ):
+		return _find_cs_in_tree( base.get_tree().root )
+
+	return null
 
 
 func _find_cs_in_tree( n:Node ) -> EditorPlugin:
 	if not is_instance_valid( n ):
 		return null
+
 	if n is EditorPlugin:
-		var p:EditorPlugin = n as EditorPlugin
+		var p:EditorPlugin = n
 		var scr:Script = p.get_script()
 		if is_instance_valid( scr ):
 			var path:String = scr.resource_path
 			if path.ends_with( "command_server.gd" ) \
 			or path.contains( "enetheru.command-server/command_server.gd" ):
 				return p
+
 	for c:Node in n.get_children():
 		var found:EditorPlugin = _find_cs_in_tree( c )
 		if is_instance_valid( found ):
 			return found
+
 	return null
