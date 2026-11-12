@@ -3,7 +3,7 @@ extends EditorInspectorPlugin
 
 ## Custom inspector for the shared Test Runner options resource.
 ##
-## Level lists every ceiling. Tracy and its pad stay disabled until capture is configured.
+## Level lists every ceiling. Each hook shows its own options under the folders.
 
 
 ##[codeblock lang=text]
@@ -50,161 +50,6 @@ class LevelEditor extends EditorProperty:
 		_option.set_block_signals( false )
 
 
-##[codeblock lang=text]
-##│ _____                 ___    _ _ _
-##│|_   _| _ __ _ __ _  _| __|__| (_) |_ ___ _ _
-##│  | || '_/ _` / _| || | _|/ _` | |  _/ _ \ '_|
-##│  |_||_| \__,_\__|\_, |___\__,_|_|\__\___/_|
-##╰──────────────────|__/──────────────────────────
-##[/codeblock]TracyEditor
-##
-## Same gate as the dock. No Profiler hides the switch. A missing capture setup disables it.
-class TracyEditor extends EditorProperty:
-	const _Capture = preload( "uid://c38qii7m273x0" )
-
-	# Tracy switch. _init builds it.
-	var _check:CheckButton
-	# True while this editor is writing the control, so the signal does not echo.
-	var _listening:bool = false
-
-
-	func _on_toggled( pressed:bool ) -> void:
-		emit_changed( &"enabled", pressed )
-
-
-	func _init() -> void:
-		_check = CheckButton.new()
-		_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		add_child( _check )
-		add_focusable( _check )
-		var err := _check.toggled.connect( _on_toggled )
-		if err != OK:
-			push_error( "opts_inspector.TracyEditor: toggle connect failed (%s)" % error_string( err ) )
-
-
-	func _update_property() -> void:
-		_listen()
-		_sync()
-
-
-	func _listen() -> void:
-		if _listening:
-			return
-		var opts:Resource = get_edited_object() as Resource
-		if opts == null:
-			return
-		var err:int = opts.changed.connect( _sync )
-		if err != OK:
-			push_error( "opts_inspector.TracyEditor: changed connect failed (%s)" % error_string( err ) )
-			return
-		_listening = true
-
-
-	func _sync() -> void:
-		var opts:Object = get_edited_object()
-		if opts == null:
-			return
-		var supported:bool = Engine.has_singleton( &"Profiler" )
-		var capture_ready:bool = supported and _Capture.is_configured()
-		var enabled:Variant = opts.get( &"enabled" )
-		var on:bool = enabled if enabled is bool else false
-		_check.visible = supported
-		_check.disabled = not capture_ready
-		if not supported:
-			_check.tooltip_text = _NO_PROFILER_TIP
-			_check.set_pressed_no_signal( false )
-			return
-		if capture_ready:
-			_check.tooltip_text = _READY_TIP
-			_check.set_pressed_no_signal( on )
-			return
-		_check.tooltip_text = _LOCKED_TIP
-		_check.set_pressed_no_signal( false )
-
-
-##[codeblock lang=text]
-##│ ___         _ ___    _ _ _
-##│| _ \__ _ __| | __|__| (_) |_ ___ _ _
-##│|  _/ _` / _` | _|/ _` | |  _/ _ \ '_|
-##│|_| \__,_\__,_|___\__,_|_|\__\___/_|
-##╰────────────────────────────────────────
-##[/codeblock] Pad slider
-##
-## Locked by the same capture gate as the Tracy switch.
-class PadEditor extends EditorProperty:
-	const _Capture = preload( "uid://c38qii7m273x0" )
-
-
-	# Pad slider. _init builds it.
-	var _slider:EditorSpinSlider
-	# True while this editor is writing the control, so the signal does not echo.
-	var _listening:bool = false
-
-
-	func _on_value( value:float ) -> void:
-		if _slider.read_only:
-			return
-		emit_changed( &"pad_s", value, &"", true )
-
-
-	func _on_ungrabbed() -> void:
-		if _slider.read_only:
-			return
-		emit_changed( &"pad_s", _slider.value )
-
-
-	func _init() -> void:
-		_slider = EditorSpinSlider.new()
-		_slider.min_value = 0.0
-		_slider.max_value = 120.0
-		_slider.step = 0.01
-		_slider.suffix = "s"
-		_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		add_child( _slider )
-		add_focusable( _slider )
-		var err := _slider.value_changed.connect( _on_value )
-		if err != OK:
-			push_error( "opts_inspector.PadEditor: value connect failed (%s)" % error_string( err ) )
-		var grab_err := _slider.ungrabbed.connect( _on_ungrabbed )
-		if grab_err != OK:
-			push_error( "opts_inspector.PadEditor: ungrab connect failed (%s)" % error_string( grab_err ) )
-
-
-	func _update_property() -> void:
-		_listen()
-		_sync()
-
-
-	func _listen() -> void:
-		if _listening:
-			return
-		var opts:Resource = get_edited_object() as Resource
-		if opts == null:
-			return
-		var err:int = opts.changed.connect( _sync )
-		if err != OK:
-			push_error( "opts_inspector.PadEditor: changed connect failed (%s)" % error_string( err ) )
-			return
-		_listening = true
-
-
-	func _sync() -> void:
-		var opts:Object = get_edited_object()
-		if opts == null:
-			return
-		var capture_ready:bool = Engine.has_singleton( &"Profiler" ) and _Capture.is_configured()
-		var raw:Variant = opts.get( &"pad_s" )
-		var pad:float = raw if raw is float else 0.0
-		_slider.read_only = not capture_ready
-		_slider.tooltip_text = _READY_TIP if capture_ready else _LOCKED_TIP
-		_slider.set_value_no_signal( pad )
-
-
-const _READY_TIP:String = "Capture a Tracy trace for each run."
-const _LOCKED_TIP:String = "Set the Tracy capture executable, Python, and crop scripts before this can be enabled."
-const _NO_PROFILER_TIP:String = "This editor has no Profiler, so Tracy capture is unavailable."
-
-
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
 #     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
 #     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
@@ -213,7 +58,7 @@ const _NO_PROFILER_TIP:String = "This editor has no Profiler, so Tracy capture i
 func                        ________OVERRIDES________              ()->void:pass
 
 func _can_handle( object:Object ) -> bool:
-	return object is TR_Opts or _is_tracy_opts( object )
+	return object is TR_Opts or object is TR_HookOpts
 
 
 func _parse_begin( object:Object ) -> void:
@@ -258,17 +103,12 @@ func _parse_property(
 	if _object is TR_Opts and prop == "lvl":
 		add_property_editor( "lvl", LevelEditor.new() )
 		return true
-	if _is_tracy_opts( _object ) and prop == "enabled":
-		add_property_editor( "enabled", TracyEditor.new() )
-		return true
-	if _is_tracy_opts( _object ) and prop == "pad_s":
-		add_property_editor( "pad_s", PadEditor.new() )
+	if _object is TR_HookOpts:
+		var opts:TR_HookOpts = _object
+		var editor_v:Variant = opts.call( &"property_editor", prop )
+		if not editor_v is EditorProperty:
+			return false
+		var editor:EditorProperty = editor_v
+		add_property_editor( prop, editor )
 		return true
 	return false
-
-
-func _is_tracy_opts( object:Object ) -> bool:
-	if object == null:
-		return false
-	var scr:Script = object.get_script()
-	return scr != null and scr.resource_path.ends_with( "tracy_opts.gd" )

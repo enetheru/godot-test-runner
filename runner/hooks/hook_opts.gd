@@ -21,3 +21,8 @@ static func shared() -> TR_HookOpts:
 ## ProjectSettings prefix for this resource. Empty lets the plugin name it from the hook file.
 func settings_prefix() -> String:
 	return ""
+
+
+## Editor for [param prop_name]. Null keeps the default control.
+func property_editor( _prop_name:String ) -> EditorProperty:
+	return null
