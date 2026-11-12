@@ -3,7 +3,7 @@ extends EditorInspectorPlugin
 
 ## Custom inspector for the shared Test Runner options resource.
 ##
-## Level lists every ceiling. Each hook shows its own options under the folders.
+## Level lists every ceiling. Each hook's options sit in a panel that folds to its heading.
 
 
 ##[codeblock lang=text]
@@ -50,6 +50,24 @@ class LevelEditor extends EditorProperty:
 		_option.set_block_signals( false )
 
 
+## One hook's options. The heading stays when the body is folded.
+class HookPanel extends FoldableContainer:
+	func _init( script_path:String, cfg:TR_HookOpts ) -> void:
+		title = script_path.get_file().get_basename()
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if cfg == null:
+			var missing := Label.new()
+			missing.text = "This hook has no options."
+			add_child( missing )
+			return
+		var inspector := EditorInspector.new()
+		inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		inspector.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_MAXIMIZE_FIRST
+		inspector.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		add_child( inspector )
+		inspector.edit( cfg )
+
+
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
 #     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
 #     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
@@ -67,7 +85,7 @@ func _parse_begin( object:Object ) -> void:
 	var hint := Label.new()
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hint.text = "This resource is the shared Test Runner options. The dock and the case menu read it. Hook scripts found in the folders below show their own options here."
+	hint.text = "This resource is the shared Test Runner options. The dock and the case menu read it. Each hook's options are in a panel below."
 	add_custom_control( hint )
 
 
@@ -75,20 +93,8 @@ func _parse_end( object:Object ) -> void:
 	if not object is TR_Opts:
 		return
 	for path:String in TR_Opts.hook_paths():
-		var title := Label.new()
-		title.text = path.get_file()
-		add_custom_control( title )
 		var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
-		if cfg == null:
-			var missing := Label.new()
-			missing.text = "This hook has no options."
-			add_custom_control( missing )
-			continue
-		var inspector := EditorInspector.new()
-		inspector.custom_minimum_size = Vector2( 0, 180 )
-		inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		inspector.edit( cfg )
-		add_custom_control( inspector )
+		add_custom_control( HookPanel.new( path, cfg ) )
 
 
 func _parse_property(
