@@ -556,7 +556,7 @@ func process_test( file_item:TreeItem ) -> void:
 	if script == null or not script.can_instantiate():
 		result.output = ["Cannot instantiate '%s'" % script_path ]
 	elif TR_CaseSession.is_case_path( script_path ):
-		await run_case( script, result )
+		await run_case( script, result, info_box )
 	else:
 		result.output = ["Not a case: %s" % script_path ]
 
@@ -578,10 +578,10 @@ func _join_lines( rows:Array ) -> String:
 
 
 ## Editor host while this dock is in the editor. Play host while a game is running.
-func run_case( script:GDScript, result:TestResult ) -> void:
+func run_case( script:GDScript, result:TestResult, info_box:InfoBox ) -> void:
 	_apply_opts()
 	var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR if Engine.is_editor_hint() else TR_CaseSession.Host.PLAY
-	var ran:Dictionary = await TR_CaseSession.run_editor( script, get_tree(), host )
+	var ran:Dictionary = await TR_CaseSession.run_editor( script, get_tree(), host, "", info_box.hook_slot() )
 	var code_v:Variant = ran.get( "retcode", TR_CaseSession.TEST_FAILED )
 	result.retcode = code_v if code_v is int else TR_CaseSession.TEST_FAILED
 	result.status = str( ran.get( "status", "FAILED" ) )

@@ -128,6 +128,9 @@ var budget_s:float = 5.0
 ## The options list and [member hook_paths] fill it. [method TR_Case._configure] may append.
 var hooks:Array[TR_Hook] = []
 
+## Result-card slot. [method _fill_card] lets each hook add controls. Null when this run has no card.
+var card:Control
+
 ## Extra hook scripts for this run, beside the options list. Loaded before [method TR_Case._configure].
 var hook_paths:PackedStringArray = PackedStringArray()
 
@@ -496,10 +499,12 @@ static func run_editor(
 		script:GDScript,
 		scene_tree:SceneTree,
 		run_host:Host = Host.EDITOR,
-		path:String = ""
+		path:String = "",
+		slot:Control = null
 		) -> Dictionary:
 	var session:TR_CaseSession = new()
 	session.host = run_host
+	session.card = slot
 	var where:String = path if path != "" else "case"
 	if scene_tree == null:
 		return _editor_stop( "No SceneTree for %s" % where )
@@ -1124,11 +1129,24 @@ func _finish_await() -> void:
 	_release_hooks()
 
 func _release_hooks() -> void:
+	_fill_card()
 	# A hook may hold this session. Dropping both sides breaks that cycle.
 	for hook:TR_Hook in hooks:
 		hook.release()
 	hooks = []
 	_live = []
+	card = null
+
+
+## Each hook may add controls to [member card]. An empty slot stays hidden.
+func _fill_card() -> void:
+	if card == null or not is_instance_valid( card ):
+		return
+
+	for hook:TR_Hook in hooks:
+		hook._card( card )
+
+	card.visible = card.get_child_count() > 0
 
 #endregion Phases
 

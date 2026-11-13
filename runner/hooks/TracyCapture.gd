@@ -256,6 +256,32 @@ func _message( text:String ) -> void:
 	_profiler.call( &'message', text )
 
 
+## Button that opens the trace. A label when the file was not written.
+func _card( slot:Control ) -> void:
+	if _trace_path.is_empty() or not FileAccess.file_exists( _trace_path ):
+		var missing:Label = Label.new()
+		missing.text = "Trace missing"
+		slot.add_child( missing )
+		return
+
+	var button:Button = Button.new()
+	button.text = "Open trace"
+	# The session drops this hook after [_card]. The button keeps it, or the click is unbound.
+	button.set_meta( &"hook", self )
+	var err:int = button.pressed.connect( _open_trace )
+	if err != OK:
+		push_error( "TracyCapture._card: connect failed (%s)" % error_string( err ) )
+	slot.add_child( button )
+
+
+func _open_trace() -> void:
+	# Same path the filesystem dock hands to the OS. Forward slashes fail that call on Windows.
+	var path:String = _trace_path.replace( "/", "\\" ) if OS.get_name() == "Windows" else _trace_path
+	var opened:Error = OS.shell_open( path )
+	if opened != OK:
+		push_error( "TracyCapture: could not open the trace (%s)" % error_string( opened ) )
+
+
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
 #       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
 #       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #

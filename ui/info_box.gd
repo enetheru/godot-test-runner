@@ -25,6 +25,9 @@ var _description_open:bool = false
 # Description under the path. Hidden until the header is opened.
 @onready var _description:RichTextLabel = $Elements/Description
 
+# Hook controls, under the log. Hidden until a hook adds one.
+@onready var _hooks:VBoxContainer = $Elements/Hooks
+
 # Log well under the status line.
 @onready var _rtl:RichTextLabel = $Elements/Log/RichTextLabel
 
@@ -39,6 +42,11 @@ func _ready() -> void:
 	if not _path_label.meta_clicked.is_connected( _on_log_meta ):
 		@warning_ignore( "return_value_discarded" )
 		_path_label.meta_clicked.connect( _on_log_meta )
+
+
+## Box a hook fills from [method TR_Hook._card].
+func hook_slot() -> Control:
+	return _hooks
 
 
 func set_title( new_title:String ) -> void:
