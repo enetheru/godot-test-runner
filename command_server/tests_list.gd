@@ -57,11 +57,9 @@ func execute( arguments:Dictionary, _context:Dictionary ) -> Dictionary:
 					"ERROR: TESTS_LIST unknown args (use --json or none). Usage: "
 					+ get_usage()
 			)
-	var req:Dictionary = Common.require_service()
-	if req.has( &"error" ):
-		return result_from_text( str( req[&"error"] ) )
-	var svc:Node = req[&"service"]
+	var svc := Common.get_service()
+	if svc == null:
+		return result_from_text( Common.SERVICE_MISSING )
 	if want_json:
-		var list:Variant = svc.call( &"list_tests" )
-		return result_from_text( "OK: TESTS_LIST\n" + JSON.stringify( list ) )
-	return result_from_text( str( svc.call( &"format_list_text" ) ) )
+		return result_from_text( "OK: TESTS_LIST\n" + JSON.stringify( svc.list_tests() ) )
+	return result_from_text( svc.format_list_text() )

@@ -4,9 +4,13 @@ extends RefCounted
 ## Shared helpers for TESTS_* Command Server handlers.
 
 const Log = preload( "uid://br7jtx5cntuan" )
+const Plugin = preload( "../plugin.gd" )
+const Service = preload( "../runner/service.gd" )
+
+const SERVICE_MISSING := "ERROR: TestRunner service not available (enable enetheru.test-runner)"
 
 
-static func find_test_runner_plugin() -> EditorPlugin:
+static func find_test_runner_plugin() -> Plugin:
 	if not Engine.is_editor_hint():
 		return null
 	var base:Control = EditorInterface.get_base_control()
@@ -18,47 +22,29 @@ static func find_test_runner_plugin() -> EditorPlugin:
 	return _find_plugin( tree.root )
 
 
-static func _find_plugin( n:Node ) -> EditorPlugin:
-	if n is EditorPlugin:
-		var p:EditorPlugin = n as EditorPlugin
-		var scr:Script = p.get_script()
-		if is_instance_valid( scr ):
-			var path:String = scr.resource_path
-			if path.ends_with( "enetheru.test-runner/plugin.gd" ) \
-			or path.ends_with( "test-runner/plugin.gd" ):
-				return p
-
-		if p.has_method( &"_get_plugin_name" ):
-			var pname:Variant = p.call( &"_get_plugin_name" )
-			if str( pname ) == "TestRunner":
-				return p
+static func _find_plugin( n:Node ) -> Plugin:
+	var scr:Script = n.get_script()
+	if scr == Plugin:
+		return n as Plugin
+	if is_instance_valid( scr ):
+		var path:String = scr.resource_path
+		if path.ends_with( "enetheru.test-runner/plugin.gd" ) \
+		or path.ends_with( "test-runner/plugin.gd" ):
+			return n as Plugin
 
 	for c:Node in n.get_children():
-		var found:EditorPlugin = _find_plugin( c )
+		var found:Plugin = _find_plugin( c )
 		if is_instance_valid( found ):
 			return found
 
 	return null
 
 
-static func get_service() -> Node:
-	var plugin:EditorPlugin = find_test_runner_plugin()
+static func get_service() -> Service:
+	var plugin:Plugin = find_test_runner_plugin()
 	if not is_instance_valid( plugin ):
 		return null
-	if plugin.has_method( &"get_test_runner_service" ):
-		var svc_v:Variant = plugin.call( &"get_test_runner_service" )
-		if svc_v is Node:
-			return svc_v
-	return plugin.get_node_or_null( "TestRunnerService" )
-
-
-static func require_service() -> Dictionary:
-	var svc:Node = get_service()
-	if not is_instance_valid( svc ):
-		return {
-			&"error": "ERROR: TestRunner service not available (enable enetheru.test-runner)",
-		}
-	return { &"service": svc }
+	return plugin.get_test_runner_service()
 
 
 static func dict_error( arguments:Dictionary ) -> String:

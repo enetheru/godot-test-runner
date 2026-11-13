@@ -25,17 +25,12 @@ func get_input_schema() -> Dictionary:
 
 
 func _execute_line( _args:String, _context:Dictionary ) -> String:
-	var req:Dictionary = Common.require_service()
-	if req.has( &"error" ):
-		return str( req[&"error"] )
-	var plugin:EditorPlugin = Common.find_test_runner_plugin()
-	if is_instance_valid( plugin ):
-		var panel_v:Variant = plugin.get( "main_panel_instance" )
-		if panel_v is Object:
-			var panel:Object = panel_v
-			if panel.has_method( &"clear_results_ui" ):
-				panel.call( &"clear_results_ui" )
-				return "OK: results cleared"
-	var svc:Node = req[&"service"]
-	svc.call( &"clear_results" )
+	var svc := Common.get_service()
+	if svc == null:
+		return Common.SERVICE_MISSING
+	var plugin := Common.find_test_runner_plugin()
+	if plugin != null and plugin.main_panel_instance != null:
+		plugin.main_panel_instance.clear_results_ui()
+		return "OK: results cleared"
+	svc.clear_results()
 	return "OK: results cleared (service only)"

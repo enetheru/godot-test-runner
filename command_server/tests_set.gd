@@ -70,22 +70,16 @@ func execute( arguments:Dictionary, _context:Dictionary ) -> Dictionary:
 		return result_from_text(
 				"ERROR: bad level '%s' (notice|info|debug|trace)" % str( raw )
 		)
-	var req:Dictionary = Common.require_service()
-	if req.has( &"error" ):
-		return result_from_text( str( req[&"error"] ) )
-	var svc:Node = req[&"service"]
-	svc.call( &"set_lvl", level )
+	var svc := Common.get_service()
+	if svc == null:
+		return result_from_text( Common.SERVICE_MISSING )
+	svc.set_lvl( level )
 	_mirror_panel( level )
 	return result_from_text( "OK: level=%s" % Log.level_name( level ) )
 
 
 func _mirror_panel( level:int ) -> void:
-	var plugin:EditorPlugin = Common.find_test_runner_plugin()
-	if not is_instance_valid( plugin ):
+	var plugin := Common.find_test_runner_plugin()
+	if plugin == null or plugin.main_panel_instance == null:
 		return
-	var panel_v:Variant = plugin.get( "main_panel_instance" )
-	if not ( panel_v is Object ):
-		return
-	var panel:Object = panel_v
-	if panel.has_method( &"set_lvl" ):
-		panel.call( &"set_lvl", level )
+	plugin.main_panel_instance.set_lvl( level )

@@ -8,6 +8,7 @@ extends CommandServerTool
 
 const Common = preload( "uid://byjo8kv2agqny" )
 const Log = preload( "uid://br7jtx5cntuan" )
+const Service = preload( "../runner/service.gd" )
 const _ConfirmScene = preload( "../../enetheru.command-server/ui/confirm.tscn" )
 const _ConfirmScript = preload( "../../enetheru.command-server/ui/confirm.gd" )
 
@@ -111,24 +112,26 @@ func _begin_parsed(
 	if not parse_err.is_empty():
 		on_done.call( parse_err )
 		return
-	var req:Dictionary = Common.require_service()
-	if req.has( &"error" ):
-		on_done.call( str( req[&"error"] ) )
+	var svc:Service = Common.get_service()
+	if svc == null:
+		on_done.call( Common.SERVICE_MISSING )
 		return
-	var svc:Node = req[&"service"]
 
 	var target:String = Common.string_arg( parsed, &"target", "" )
 	if target.is_empty():
 		on_done.call( "ERROR: Usage: " + get_usage() )
 		return
-	var resolved:Dictionary = svc.call( &"resolve_targets", target )
-	var err:String = str( resolved.get( &"error", "" ) )
-	if not err.is_empty():
-		on_done.call( "ERROR: " + err )
+	var why:String = svc.can_resolve_targets( target )
+	if not why.is_empty():
+		on_done.call( "ERROR: " + why )
 		return
-	var paths:PackedStringArray = resolved.get( &"paths", PackedStringArray() )
+	var paths:PackedStringArray = svc.resolve_targets( target )
 	if paths.is_empty():
 		on_done.call( "ERROR: no tests matched '%s'" % target )
+		return
+	var busy:String = svc.can_begin_run()
+	if not busy.is_empty():
+		on_done.call( "ERROR: " + busy )
 		return
 
 	var opts:Dictionary = {}
@@ -146,8 +149,8 @@ func _begin_parsed(
 	if parsed.has( &"parallel" ) or parsed.has( "parallel" ):
 		opts["parallel"] = Common.bool_arg( parsed, &"parallel", false )
 
-	var use_lvl:int = Log.Level.DEFAULT
-	var got_lvl:Variant = opts.get( "lvl", svc.get( "lvl" ) )
+	var use_lvl:int = svc.lvl
+	var got_lvl:Variant = opts.get( "lvl", use_lvl )
 	if got_lvl is int:
 		use_lvl = got_lvl
 	var use_p:bool = opts.get( "parallel", false )
@@ -169,7 +172,7 @@ func _begin_parsed(
 
 func _show_confirm_dialog(
 			plugin:EditorPlugin,
-			svc:Node,
+			svc:Service,
 			paths:PackedStringArray,
 			opts:Dictionary,
 			label:String,
@@ -223,12 +226,17 @@ func _show_confirm_dialog(
 							"ERROR: TestRunner service gone",
 							response ) )
 					return
+				var busy:String = svc.can_begin_run()
+				if not busy.is_empty():
+					on_done.call( _ConfirmScript.with_response(
+							"ERROR: " + busy,
+							response ) )
+					return
 				# Snapshot the existing session_logger ring. Do NOT OS.add_logger —
 				# a second Logger around @tool TR_Base batches deadlocked / crashed.
 				var bus:RefCounted = _event_bus( plugin )
 				var since_seq:int = _bus_seq( bus )
-				svc.call(
-						&"begin_run",
+				svc.begin_run(
 						paths,
 						opts,
 						func( results:Dictionary ) -> void:
@@ -266,7 +274,7 @@ func _bus_seq( bus:RefCounted ) -> int:
 
 
 func _complete_run(
-		svc:Node,
+		svc:Service,
 		bus:RefCounted,
 		since_seq:int,
 		results:Dictionary,
@@ -276,9 +284,7 @@ func _complete_run(
 	var lines:PackedStringArray = _bus_log_lines( bus, since_seq )
 	var reply:String = "ERROR: service lost after run"
 	if is_instance_valid( svc ):
-		reply = str(
-				svc.call( &"format_results_reply", results, "TESTS_RUN complete" )
-		)
+		reply = svc.format_results_reply( results, "TESTS_RUN complete" )
 	reply = _reply_with_log( reply, lines )
 	reply = _ConfirmScript.with_response( reply, response )
 	if on_done.is_valid():

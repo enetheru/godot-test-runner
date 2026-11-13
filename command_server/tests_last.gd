@@ -25,11 +25,10 @@ func get_input_schema() -> Dictionary:
 
 
 func _execute_line( _args:String, _context:Dictionary ) -> String:
-	var req:Dictionary = Common.require_service()
-	if req.has( &"error" ):
-		return str( req[&"error"] )
-	var svc:Node = req[&"service"]
-	var results:Dictionary = svc.call( &"get_last_results" )
+	var svc := Common.get_service()
+	if svc == null:
+		return Common.SERVICE_MISSING
+	var results:Dictionary = svc.get_last_results()
 	if results.is_empty():
 		return "ERROR: no last results (run TESTS_RUN first)"
-	return str( svc.call( &"format_results_reply", results, "TESTS_LAST" ) )
+	return svc.format_results_reply( results, "TESTS_LAST" )

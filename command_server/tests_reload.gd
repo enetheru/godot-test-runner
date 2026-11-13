@@ -25,19 +25,14 @@ func get_input_schema() -> Dictionary:
 
 
 func _execute_line( _args:String, _context:Dictionary ) -> String:
-	var req:Dictionary = Common.require_service()
-	if req.has( &"error" ):
-		return str( req[&"error"] )
-	var svc:Node = req[&"service"]
-	svc.call( &"reload" )
-	var plugin:EditorPlugin = Common.find_test_runner_plugin()
-	if is_instance_valid( plugin ):
-		var panel_v:Variant = plugin.get( "main_panel_instance" )
-		if panel_v is Object:
-			var panel:Object = panel_v
-			if panel.has_method( &"regenerate_tree" ):
-				panel.call( &"regenerate_tree" )
-	var list:Array = svc.call( &"list_tests" )
+	var svc := Common.get_service()
+	if svc == null:
+		return Common.SERVICE_MISSING
+	svc.reload()
+	var plugin := Common.find_test_runner_plugin()
+	if plugin != null and plugin.main_panel_instance != null:
+		plugin.main_panel_instance.regenerate_tree()
+	var list:Array = svc.list_tests()
 	var n_groups:int = list.size()
 	var n_scripts:int = 0
 	for g:Variant in list:
