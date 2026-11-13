@@ -17,8 +17,10 @@ extends RefCounted
 ##[br][br]
 ## A case that needs a different host declares that as a constant the
 ## session can read: NEEDS_TREE, EDITOR_ONLY, NEEDS_MAIN_SCENE, NATIVE,
-## BUDGET_S. Absent means no, empty, or five seconds. [code]DESCRIPTION[/code]
-## is the text the result card header opens.
+## BUDGET_S. Absent means no, empty, or five seconds. [method _title] is
+## the name in the list and on the card. Empty keeps the file name.
+## [method _description] is the text the result card header opens. The
+## card reads both before [member session] is assigned.
 ##[br][br]
 ## [method _configure] assigns [member TR_CaseSession.budget_s] and may
 ## append to [member TR_CaseSession.hooks]. It does not await. The session
@@ -47,6 +49,16 @@ var session: TR_CaseSession
 #             ██  ██  ██ ██   ██    ██    ██    ██ ██   ██ ██                  #
 #              ████   ██ ██   ██    ██     ██████  ██   ██ ███████             #
 func                        _________VIRTUAL_________              ()->void:pass
+
+## Name in the test list and on the result card. Empty keeps the file name.
+func _title() -> String:
+	return str(get_script().resource_path).get_basename().lstrip("res://")
+
+
+## Text the result card header opens. An empty string leaves the header closed.
+func _description() -> String:
+	return ""
+
 
 ## Assign [member TR_CaseSession.budget_s] here. Append to [member TR_CaseSession.hooks] for a hook built in this script. That hook's [method TR_Hook.pre] runs next. No await.
 func _configure() -> void:

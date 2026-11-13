@@ -8,7 +8,7 @@ The button reads Play while the list is idle. It starts every run checked in the
 
 EditorScript runs those rows in this editor, one script at a time, and writes each result into the list. During that walk the button reads Cancel. The script already running finishes, and Cancel drops the later scripts. Once pressed, the button reads Cancelling and stays inactive until the walk ends, then it reads Play again.
 
-Play Editor, Play template_debug, and Play template_release each start one case and wait until that game quits before the next case. Headless runs its cases in one process, one after another. Each of those runs adds a card on the right. The card names the run and the script. A script may declare `DESCRIPTION`. The card header opens to show that text. Checked runs start one after another. Outside the editor, the same button starts the editor walk directly.
+Play Editor, Play template_debug, and Play template_release each start one case and wait until that game quits before the next case. Headless runs its cases in one process, one after another. Each of those runs adds a card on the right. The card names the run and the case title. The header opens to the script path and the description. A failed check is an error line, location then message, in the error color. Checked runs start one after another. Outside the editor, the same button starts the editor walk directly.
 
 ## Reload Tests
 

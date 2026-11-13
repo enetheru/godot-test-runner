@@ -7,16 +7,22 @@ var _title:String
 # Status word from the latest [method set_content].
 var _status:String = ""
 
-# Test DESCRIPTION. Empty means the header does not expand.
+# Text from TR_Case._description.
 var _description_body:String = ""
 
-# True while the description is open under the header.
+# res:// path of the case. Shown with the description.
+var _script_path:String = ""
+
+# True while the path and description are open under the header.
 var _description_open:bool = false
 
 # Status line. Assigned when the card is ready.
 @onready var _label:RichTextLabel = $Elements/Label
 
-# Description under the header. Hidden until the header is opened.
+# Script path under the header. Hidden until the header is opened.
+@onready var _path_label:RichTextLabel = $Elements/Path
+
+# Description under the path. Hidden until the header is opened.
 @onready var _description:RichTextLabel = $Elements/Description
 
 # Log well under the status line.
@@ -30,6 +36,9 @@ func _ready() -> void:
 	if not _label.gui_input.is_connected( _on_header_input ):
 		@warning_ignore( "return_value_discarded" )
 		_label.gui_input.connect( _on_header_input )
+	if not _path_label.meta_clicked.is_connected( _on_log_meta ):
+		@warning_ignore( "return_value_discarded" )
+		_path_label.meta_clicked.connect( _on_log_meta )
 
 
 func set_title( new_title:String ) -> void:
@@ -45,35 +54,57 @@ func set_content( status:String, text:String ) -> void:
 	_write_log( text )
 
 
-## Store [param text] and keep it closed. The header opens it.
+## Store [param text] and keep the extra block closed. The header opens it.
 func set_description( text:String ) -> void:
 	_description_body = text.strip_edges()
-	_description_open = false
-	_description.visible = false
+	_close_extra()
 	_description.clear()
 	if _description_body != "":
 		_description.append_text( _description_body )
 	_paint_header()
 
 
+## Store the case [param path] with the description. The header opens it.
+func set_script_path( path:String ) -> void:
+	_script_path = path.strip_edges()
+	_close_extra()
+	_path_label.clear()
+	if _script_path != "":
+		var tint:String = _bb_color( _path_label.get_theme_color( &"default_color" ) )
+		_path_label.append_text( "[url=\"%s\"][color=%s]%s[/color][/url]" % [ _script_path, tint, _script_path ] )
+	_paint_header()
+
+
+func _close_extra() -> void:
+	_description_open = false
+	_path_label.visible = false
+	_description.visible = false
+
+
+func _has_extra() -> bool:
+	return _script_path != "" or _description_body != ""
+
+
 func _paint_header() -> void:
 	_label.clear()
-	if _description_body != "":
+	if _has_extra():
 		_label.add_text( "▾ " if _description_open else "▸ " )
 	if _status != "":
 		_label.push_color( _status_color( _status ) )
 		_label.add_text( _status )
 		_label.pop()
-		_label.add_text( "  " )
-	_label.add_text( _title )
-	if _description_body == "":
-		_label.mouse_default_cursor_shape = Control.CURSOR_ARROW
-	else:
+	if _title != "":
+		if _status != "":
+			_label.add_text( "  " )
+		_label.add_text( _title )
+	if _has_extra():
 		_label.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	else:
+		_label.mouse_default_cursor_shape = Control.CURSOR_ARROW
 
 
 func _on_header_input( event:InputEvent ) -> void:
-	if _description_body == "":
+	if not _has_extra():
 		return
 	if not event is InputEventMouseButton:
 		return
@@ -81,7 +112,8 @@ func _on_header_input( event:InputEvent ) -> void:
 	if not click.pressed or click.button_index != MOUSE_BUTTON_LEFT:
 		return
 	_description_open = not _description_open
-	_description.visible = _description_open
+	_path_label.visible = _description_open and _script_path != ""
+	_description.visible = _description_open and _description_body != ""
 	_paint_header()
 	accept_event()
 
@@ -106,32 +138,59 @@ func _tint_level_labels( text:String ) -> String:
 
 
 func _tint_level_line( line:String, error_bb:String, warning_bb:String ) -> String:
-	if line.contains( "[color" ):
+	if line.contains( "[color" ) or line.contains( "[url" ):
 		return line
 	var body := line.lstrip( " \t" )
 	var pad := line.substr( 0, line.length() - body.length() )
+	var error_line:String = _as_error_line( body, error_bb )
+	if error_line != "":
+		return pad + error_line
 	if body.begins_with( "ERROR:" ):
-		return "%s[color=%s]ERROR[/color]%s" % [ pad, error_bb, body.substr( 5 ) ]
+		return "%s[color=%s]%s[/color]" % [ pad, error_bb, body ]
 	if body.begins_with( "WARNING:" ):
 		return "%s[color=%s]WARNING[/color]%s" % [ pad, warning_bb, body.substr( 7 ) ]
 	return line
+
+
+## Godot's output line: [code]file:line - message[/code], in the error color, location clickable.
+func _as_error_line( body:String, error_bb:String ) -> String:
+	if not body.begins_with( "res://" ):
+		return ""
+
+	var dash:int = body.find( " - " )
+	if dash < 1:
+		return ""
+
+	var place:String = body.substr( 0, dash )
+	var colon:int = place.rfind( ":" )
+	if colon < 1 or not place.substr( colon + 1 ).is_valid_int():
+		return ""
+
+	var message:String = body.substr( dash + 3 )
+	return "[color=%s][url=\"%s\"]%s[/url] - %s[/color]" % [ error_bb, place, place, message ]
 
 
 func _bb_color( color:Color ) -> String:
 	return "#" + color.to_html( false )
 
 
-## [param meta] is [code]res://path:line[/code] from the failure markup.
+## [param meta] is [code]res://path[/code] or [code]res://path:line[/code].
 func _on_log_meta( meta:Variant ) -> void:
 	var link := str( meta )
+	var path:String = link
+	var line:int = 1
 	var parts:PackedStringArray = link.rsplit( ":", true, 1 )
-	if parts.size() != 2 or not parts[0].begins_with( "res://" ):
+	if parts.size() == 2 and parts[0].begins_with( "res://" ) and parts[1].is_valid_int():
+		path = parts[0]
+		line = parts[1].to_int()
+	elif not link.begins_with( "res://" ):
 		return
 	if not Engine.is_editor_hint():
 		return
-	var opened:Resource = load( parts[0] )
+	var opened:Resource = load( path )
 	if opened is Script:
-		EditorInterface.edit_script( opened, parts[1].to_int(), 0, true )
+		var scr:Script = opened
+		EditorInterface.edit_script( scr, line, 0, true )
 
 
 func _status_color( status:String ) -> Color:

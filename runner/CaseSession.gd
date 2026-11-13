@@ -249,7 +249,7 @@ func check( ok:bool, label:String ) -> void:
 		return
 
 	runcode = TEST_FAILED
-	_note( label )
+	_note_fail( label )
 
 
 ## True when [param want_v] and [param got_v] match. A miss fails the run.
@@ -356,8 +356,42 @@ func _fail() -> void:
 	runcode = TEST_FAILED
 
 
+## Store [param msg] as a Godot error line and send that line to the editor output.
+## The first line is [code]file:line - message[/code]. Later lines stay as written.
 func _note_fail( msg:String ) -> void:
-	_note( msg )
+	var lines:PackedStringArray = msg.split( "\n", false )
+	var head:String = lines[0] if not lines.is_empty() else msg
+	var site:String = _fail_site()
+	var shown:String = head if site.is_empty() else "%s - %s" % [ site, head ]
+	if lines.size() > 1:
+		var rest:PackedStringArray = PackedStringArray()
+		if rest.append( shown ):
+			push_error( "TR_CaseSession._note_fail: append failed" )
+		for index:int in range( 1, lines.size() ):
+			if rest.append( lines[ index ] ):
+				push_error( "TR_CaseSession._note_fail: append failed" )
+		shown = "\n".join( rest )
+
+	_note( shown )
+	if Engine.is_editor_hint():
+		printerr( shown )
+	else:
+		push_error( shown )
+
+
+## First frame outside this session. [code]res://file.gd:line[/code].
+func _fail_site() -> String:
+	var stack:Array = get_stack()
+	for frame:Dictionary in stack:
+		var source:String = str( frame.get( &"source", "" ) )
+		if source.is_empty() or source.ends_with( "/CaseSession.gd" ) or source.ends_with( "/logging.gd" ):
+			continue
+
+		var line_v:Variant = frame.get( &"line", 0 )
+		var line_no:int = line_v if line_v is int else 0
+		return "%s:%d" % [ source, line_no ]
+
+	return ""
 
 
 func _logd( msg:String, args:Array = [] ) -> void:
@@ -369,11 +403,10 @@ func _test_eq( want_v:Variant, got_v:Variant, desc:String = "" ) -> bool:
 	if want_v == got_v:
 		return true
 
-	var msg:String = "\n".join( [
-		"[b][color=salmon]%s: '%s'[/color][/b]" % [Log.call_site( 3 ), desc],
+	_note_fail( "\n".join( [
+		desc if desc != "" else "not equal",
 		"\twanted: '%s' == got: '%s'" % [want_v, got_v],
-	] )
-	_note_fail( msg )
+	] ) )
 	return false
 
 
@@ -381,11 +414,10 @@ func _test_approx( want_v:float, got_v:float, desc:String = "" ) -> bool:
 	if is_equal_approx( want_v, got_v ):
 		return true
 
-	var msg:String = "\n".join( [
-		"[b][color=salmon]%s: '%s'[/color][/b]" % [Log.call_site( 3 ), desc],
+	_note_fail( "\n".join( [
+		desc if desc != "" else "not approximately equal",
 		"\twanted: '%s' ~= got: '%s'" % [want_v, got_v],
-	] )
-	_note_fail( msg )
+	] ) )
 	return false
 
 
@@ -393,12 +425,11 @@ func _test_true( value:Variant, desc:String = "" ) -> bool:
 	if value:
 		return true
 
-	var msg:String = "\n".join( [
-		"[b][color=salmon]%s: '%s'[/color][/b]" % [Log.call_site( 3 ), desc],
+	_note_fail( "\n".join( [
+		desc if desc != "" else "not true",
 		"\twanted: true | value != (0 & null)",
 		"\tgot: '%s'" % value,
-	] )
-	_note_fail( msg )
+	] ) )
 	return false
 
 
@@ -406,12 +437,11 @@ func _test_false( value:Variant, desc:String = "" ) -> bool:
 	if not value:
 		return true
 
-	var msg:String = "\n".join( [
-		"[b][color=salmon]%s: '%s'[/color][/b]" % [Log.call_site( 3 ), desc],
+	_note_fail( "\n".join( [
+		desc if desc != "" else "not false",
 		"\twanted: false | value == (0 & null)",
 		"\tgot: '%s'" % value,
-	] )
-	_note_fail( msg )
+	] ) )
 	return false
 
 
@@ -434,11 +464,10 @@ func _test_op( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> bool:
 	if op_result:
 		return true
 
-	var msg:String = "\n".join( [
-		"[b][color=salmon]%s: '%s'[/color][/b]" % [Log.call_site( 3 ), desc],
+	_note_fail( "\n".join( [
+		desc if desc != "" else "comparison failed",
 		"\tOp: ('%s' %s '%s') is false" % [val1, op_string[op], val2],
-	] )
-	_note_fail( msg )
+	] ) )
 	return false
 
 #endregion Checks

@@ -224,7 +224,7 @@ func _on_file_picked( item:TreeItem ) -> void:
 	if not metadata:
 		return
 	var test_def:TestDef = metadata
-	var file_path:String = "/".join( [ test_def.folder_path, item.get_text( 0 ) ] )
+	var file_path:String = _tests_tree.row_path( item )
 	if Engine.is_editor_hint():
 		EditorInterface.get_file_system_dock().navigate_to_path( file_path )
 	var item_results:TestResult = test_def.results.get( item )
@@ -530,10 +530,17 @@ func process_test( file_item:TreeItem ) -> void:
 	if not _tests_tree.is_file_item( file_item ):
 		return
 	var test_def:TestDef = file_item.get_metadata(0)
-	var script_file:String = file_item.get_text(0)
-	var info_box:InfoBox = await create_info( "/".join([test_def.name, script_file]) )
-	var script_path:String = "/".join([test_def.folder_path, script_file])
-	info_box.set_description( _script_description( script_path ) )
+	var script_path:String = _tests_tree.row_path( file_item )
+	var case_title:String = ""
+	var case_description:String = ""
+	var opened:Variant = _open_case( script_path )
+	if opened is TR_Case:
+		var body:TR_Case = opened
+		case_title = body._title().strip_edges()
+		case_description = body._description().strip_edges()
+	var info_box:InfoBox = await create_info( case_title )
+	info_box.set_script_path( script_path )
+	info_box.set_description( case_description )
 	var info_text := ""
 
 	# We're only keeping around one rest result per test.
@@ -611,6 +618,7 @@ func regenerate_tree() -> void:
 	_test_list = collect_tests()
 	_pending_rows.clear()
 	_tests_tree.rebuild( _test_list )
+	_apply_case_titles()
 	if opts != null:
 		_tests_tree.apply_folded( opts.tree_folded )
 	update_stats()
@@ -936,7 +944,13 @@ func _card_for_case(
 			kind_name = "Play template_release"
 		TR_CaseSession.Launch.HEADLESS:
 			kind_name = "Headless -s"
-	var script_title:String = path.get_file()
+	var case_title:String = ""
+	var case_description:String = ""
+	var opened:Variant = _open_case( path )
+	if opened is TR_Case:
+		var body:TR_Case = opened
+		case_title = body._title().strip_edges()
+		case_description = body._description().strip_edges()
 	var item:TreeItem = null
 	var root:TreeItem = _tests_tree.get_root()
 	if root != null:
@@ -944,12 +958,10 @@ func _card_for_case(
 			if _tests_tree.row_path( file_item ) == path:
 				item = file_item
 				break
-	if item != null:
-		var named:TestDef = item.get_metadata( 0 )
-		script_title = "/".join( [named.name, item.get_text( 0 )] )
-
-	var info_box:InfoBox = await create_info( "%s  %s" % [kind_name, script_title] )
-	info_box.set_description( _script_description( path ) )
+	var header:String = kind_name if case_title == "" else "%s  %s" % [ kind_name, case_title ]
+	var info_box:InfoBox = await create_info( header )
+	info_box.set_script_path( path )
+	info_box.set_description( case_description )
 	var word:String = "OK" if passed else "FAILED"
 	var info_text:String = ""
 	if not passed:
@@ -969,17 +981,41 @@ func _card_for_case(
 		result.output.append( info_text )
 
 
-## [constant DESCRIPTION] on the script. Empty when the constant is absent.
-func _script_description( script_path:String ) -> String:
+## Replace a row's file name with [method TR_Case._title] when the case returns one.
+func _apply_case_titles() -> void:
+	var root:TreeItem = _tests_tree.get_root()
+	if root == null:
+		return
+
+	for item:TreeItem in _tests_tree.files_under( root ):
+		var opened:Variant = _open_case( _tests_tree.row_path( item ) )
+		if not opened is TR_Case:
+			continue
+
+		var body:TR_Case = opened
+		var title:String = body._title().strip_edges()
+		if title == "":
+			continue
+
+		item.set_meta( &"script_file", _tests_tree.script_file( item ) )
+		item.set_text( 0, title )
+
+
+## A case instance for the card and the list. Null when the path is not a case.
+func _open_case( script_path:String ) -> Variant:
 	var loaded:Resource = load( script_path )
-	if not loaded is Script:
-		return ""
-	var scr:Script = loaded
-	var found:Variant = TR_CaseSession.script_const( scr, "DESCRIPTION", "" )
-	if found is String:
-		var text:String = found
-		return text.strip_edges()
-	return ""
+	if not loaded is GDScript:
+		return null
+
+	var scr:GDScript = loaded
+	if not scr.can_instantiate():
+		return null
+
+	var made:Variant = scr.new()
+	if made is TR_Case:
+		return made
+
+	return null
 
 
 ## Notes under the case line, otherwise the refused reason, otherwise the status.
