@@ -243,7 +243,7 @@ func _get_plugin_icon() -> Texture2D:
 #         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
 func                        _________METHODS_________              ()->void:pass
 
-func get_test_runner_service() -> Node:
+func get_test_runner_service() -> ServiceScript:
 	return _service
 
 
@@ -285,7 +285,9 @@ func _arm_headless_tests() -> void:
 	var fs:EditorFileSystem = EditorInterface.get_resource_filesystem()
 	if fs.is_scanning():
 		if not fs.filesystem_changed.is_connected( _begin_headless_tests ):
-			var _err2:int = fs.filesystem_changed.connect( _begin_headless_tests, CONNECT_ONE_SHOT )
+			var scan_err:int = fs.filesystem_changed.connect( _begin_headless_tests, CONNECT_ONE_SHOT )
+			if scan_err != OK:
+				push_error( "TestRunner._arm_headless_tests: filesystem_changed connect failed: %d" % scan_err )
 		return
 
 	_headless_arm_tries += 1
@@ -294,14 +296,18 @@ func _arm_headless_tests() -> void:
 	if _headless_arm_tries > 50:
 		_begin_headless_tests()
 		return
-	var _err:int = get_tree().create_timer( 0.1 ).timeout.connect( _arm_headless_tests )
+	var err:int = get_tree().create_timer( 0.1 ).timeout.connect( _arm_headless_tests )
+	if err != OK:
+		push_error( "TestRunner._arm_headless_tests: timeout connect failed: %d" % err )
 
 
 func _begin_headless_tests() -> void:
 	var fs:EditorFileSystem = EditorInterface.get_resource_filesystem()
 	if fs.is_scanning():
 		if not fs.filesystem_changed.is_connected( _begin_headless_tests ):
-			var _err:int = fs.filesystem_changed.connect( _begin_headless_tests, CONNECT_ONE_SHOT )
+			var scan_err:int = fs.filesystem_changed.connect( _begin_headless_tests, CONNECT_ONE_SHOT )
+			if scan_err != OK:
+				push_error( "TestRunner._begin_headless_tests: filesystem_changed connect failed: %d" % scan_err )
 		return
 
 	if _service == null:
@@ -310,14 +316,7 @@ func _begin_headless_tests() -> void:
 		return
 
 	print( "GDFB_HEADLESS_TESTS: running %s" % ", ".join( TR_Opts.cases_roots() ) )
-	var resolved:Dictionary = _service.resolve_targets( "all" )
-	var err := str( resolved.get( &"error", "" ) )
-	if not err.is_empty():
-		push_error( err )
-		get_tree().quit( 1 )
-		return
-
-	var paths:PackedStringArray = resolved.get( &"paths", PackedStringArray() )
+	var paths:PackedStringArray = _service.resolve_targets( "all" )
 	if paths.is_empty():
 		push_error( "GDFB_HEADLESS_TESTS: no tests" )
 		get_tree().quit( 1 )

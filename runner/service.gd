@@ -109,76 +109,22 @@ func list_tests() -> Array:
 	return groups.duplicate( true )
 
 
-## Resolve a run target into script paths.
-## [param spec]: `all`, `group:Name`, `res://…/test_x.gd`, or basename.
-## Returns { &"paths": PackedStringArray, &"error": String } (error empty on ok).
-func resolve_targets( spec:String ) -> Dictionary:
+## Empty when [param spec] names a run. Otherwise the reason.
+## [code]all[/code] stays legal when the scan has no scripts.
+func can_resolve_targets( spec:String ) -> String:
 	_ensure_roots()
-	var token:String = spec.strip_edges()
-	if token.is_empty():
-		return { &"paths": PackedStringArray(), &"error": "empty target" }
+	return str( _target_match( spec )[&"error"] )
 
-	if token.to_lower() == "all":
-		var all_paths:Array = []
-		for g:Variant in groups:
-			var gd:Dictionary = g
-			for s:Variant in gd.get( "scripts", [] ):
-				var sd:Dictionary = s
-				all_paths.append( str( sd.get( "path", "" ) ) )
-		return { &"paths": all_paths, &"error": "" }
 
-	if token.to_lower().begins_with( "group:" ):
-		var gname:String = token.substr( 6 ).strip_edges()
-		if gname.is_empty():
-			return { &"paths": PackedStringArray(), &"error": "group: requires a name" }
-		var matched:Array = []
-		for g:Variant in groups:
-			var gd:Dictionary = g
-			if not _group_spec_matches( gd, gname ):
-				continue
-			for s:Variant in gd.get( "scripts", [] ):
-				var sd:Dictionary = s
-				matched.append( str( sd.get( "path", "" ) ) )
-		if matched.is_empty():
-			return {
-				&"paths": PackedStringArray(),
-				&"error": "unknown group '%s'" % gname,
-			}
-		return { &"paths": matched, &"error": "" }
-
-	# Full path
-	if token.begins_with( "res://" ) or token.begins_with( "user://" ):
-		if not ResourceLoader.exists( token ) and not FileAccess.file_exists( token ):
-			return {
-				&"paths": PackedStringArray(),
-				&"error": "script not found: %s" % token,
-			}
-		return { &"paths": PackedStringArray( [token] ), &"error": "" }
-
-	# Basename or partial
-	var basename:String = token
-	if not basename.ends_with( ".gd" ):
-		basename = basename + ".gd"
-	var hits:Array = []
-	for g:Variant in groups:
-		var gd:Dictionary = g
-		for s:Variant in gd.get( "scripts", [] ):
-			var sd:Dictionary = s
-			var f:String = str( sd.get( "file", "" ) )
-			var p:String = str( sd.get( "path", "" ) )
-			if f == basename or f == token or p.ends_with( "/" + basename ):
-				hits.append( p )
-	if hits.is_empty():
-		return {
-			&"paths": PackedStringArray(),
-			&"error": "no test matching '%s'" % token,
-		}
-	if hits.size() > 1:
-		return {
-			&"paths": PackedStringArray(),
-			&"error": "ambiguous test name '%s' (%d matches)" % [token, hits.size()],
-		}
-	return { &"paths": hits, &"error": "" }
+## Script paths for a spec [method can_resolve_targets] already accepted.
+## [param spec]: `all`, `group:Name`, `res://…/test_x.gd`, or basename.
+func resolve_targets( spec:String ) -> PackedStringArray:
+	_ensure_roots()
+	var found:Dictionary = _target_match( spec )
+	var why:String = str( found[&"error"] )
+	assert( why.is_empty() )
+	var paths:PackedStringArray = found[&"paths"]
+	return paths
 
 func get_last_results() -> Dictionary:
 	if not last_results.is_empty():
@@ -186,36 +132,26 @@ func get_last_results() -> Dictionary:
 	return _load_last_json()
 
 
+## Empty when a batch may start. Otherwise the reason.
+func can_begin_run() -> String:
+	if is_running:
+		return "TESTS_RUN busy (another batch in progress)"
+	return ""
+
+
 ## Start a batch. Completes via [param on_done](results:Dictionary).
 ## The batch reads [code]opts.parallel[/code] when it starts.
+## [method can_begin_run] is empty, [param paths] is not empty, and [param on_done] is valid.
 ## Never use bare await from CommandServerCommand — call this instead.
 func begin_run(
 		paths:PackedStringArray,
 		opts:Dictionary,
 		on_done:Callable
 ) -> void:
-	if is_running:
-		if on_done.is_valid():
-			on_done.call( {
-				"ok": false,
-				"error": "TESTS_RUN busy (another batch in progress)",
-				"ran": 0,
-				"passed": 0,
-				"failed": 0,
-				"tests": [],
-			} )
-		return
-	if paths.is_empty():
-		if on_done.is_valid():
-			on_done.call( {
-				"ok": false,
-				"error": "no tests to run",
-				"ran": 0,
-				"passed": 0,
-				"failed": 0,
-				"tests": [],
-			} )
-		return
+	assert( can_begin_run().is_empty() )
+	assert( not paths.is_empty() )
+	assert( on_done.is_valid() )
+
 	is_running = true
 	# Deferred so the runner owns the async stack (caller is sync begin_execute).
 	_runner().call_deferred( &"start", paths, opts, on_done )
@@ -391,6 +327,80 @@ func _runner() -> Node:
 	created.set( &"service", self )
 	add_child( created )
 	return created
+
+
+## Paths and the reason [method can_resolve_targets] reports. The error is empty on a hit.
+func _target_match( spec:String ) -> Dictionary:
+	var none := PackedStringArray()
+	var token:String = spec.strip_edges()
+	if token.is_empty():
+		return { &"paths": none, &"error": "empty target" }
+
+	if token.to_lower() == "all":
+		var all_paths := PackedStringArray()
+		for g:Variant in groups:
+			var gd:Dictionary = g
+			for s:Variant in gd.get( "scripts", [] ):
+				var sd:Dictionary = s
+				if all_paths.append( str( sd.get( "path", "" ) ) ):
+					push_error( "TestRunnerService._target_match: append failed" )
+		return { &"paths": all_paths, &"error": "" }
+
+	if token.to_lower().begins_with( "group:" ):
+		var gname:String = token.substr( 6 ).strip_edges()
+		if gname.is_empty():
+			return { &"paths": none, &"error": "group: requires a name" }
+		var matched := PackedStringArray()
+		for g:Variant in groups:
+			var gd:Dictionary = g
+			if not _group_spec_matches( gd, gname ):
+				continue
+			for s:Variant in gd.get( "scripts", [] ):
+				var sd:Dictionary = s
+				if matched.append( str( sd.get( "path", "" ) ) ):
+					push_error( "TestRunnerService._target_match: append failed" )
+		if matched.is_empty():
+			return {
+				&"paths": none,
+				&"error": "unknown group '%s'" % gname,
+			}
+		return { &"paths": matched, &"error": "" }
+
+	if token.begins_with( "res://" ) or token.begins_with( "user://" ):
+		if not ResourceLoader.exists( token ) and not FileAccess.file_exists( token ):
+			return {
+				&"paths": none,
+				&"error": "script not found: %s" % token,
+			}
+		var one := PackedStringArray()
+		if one.append( token ):
+			push_error( "TestRunnerService._target_match: append failed" )
+		return { &"paths": one, &"error": "" }
+
+	var basename:String = token
+	if not basename.ends_with( ".gd" ):
+		basename = basename + ".gd"
+	var hits := PackedStringArray()
+	for g:Variant in groups:
+		var gd:Dictionary = g
+		for s:Variant in gd.get( "scripts", [] ):
+			var sd:Dictionary = s
+			var f:String = str( sd.get( "file", "" ) )
+			var p:String = str( sd.get( "path", "" ) )
+			if f == basename or f == token or p.ends_with( "/" + basename ):
+				if hits.append( p ):
+					push_error( "TestRunnerService._target_match: append failed" )
+	if hits.is_empty():
+		return {
+			&"paths": none,
+			&"error": "no test matching '%s'" % token,
+		}
+	if hits.size() > 1:
+		return {
+			&"paths": none,
+			&"error": "ambiguous test name '%s' (%d matches)" % [token, hits.size()],
+		}
+	return { &"paths": hits, &"error": "" }
 
 
 ## Rescan when the configured folders changed, or when nothing is cached yet.

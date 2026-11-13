@@ -102,7 +102,8 @@ func _run_parallel(
 	var left:Array = [ total ]
 	# Slots preserve discovery order in the reply even when finish order differs.
 	var slots:Array = []
-	assert( slots.resize( total ) )
+	var resize_err:int = slots.resize( total )
+	assert( resize_err )
 	for i:int in total:
 		slots[i] = null
 	results["tests"] = slots
@@ -174,7 +175,8 @@ func _run_one( script_path:String, _use_lvl:int ) -> Dictionary:
 		"output": [],
 	}
 
-	if not ResourceLoader.exists( script_path ) and not FileAccess.file_exists( script_path ):
+	if not ResourceLoader.exists( script_path ) \
+	and not FileAccess.file_exists( script_path ):
 		entry["output"] = ["Resource not found: %s" % script_path]
 		return entry
 
@@ -183,7 +185,8 @@ func _run_one( script_path:String, _use_lvl:int ) -> Dictionary:
 			"",
 			ResourceLoader.CACHE_MODE_REPLACE
 	)
-	if script_res == null or not ( script_res is GDScript ):
+	if script_res == null \
+	or not ( script_res is GDScript ):
 		entry["output"] = ["Failed to load GDScript: %s" % script_path]
 		return entry
 

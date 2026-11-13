@@ -477,8 +477,7 @@ static func run_editor(
 
 	session.attach_tree( scene_tree )
 	var body:TR_Case = session.instantiate( script )
-	if body == null:
-		return _editor_stop( "Not a case: %s" % where )
+	assert( body != null )
 
 	await session.run_await( body )
 	var label:String = "OK" if session.runcode == TEST_OK else "FAILED"
@@ -656,9 +655,11 @@ func                        __Scripts________________              ()->void:pass
 # │|___/\__|_| |_| .__/\__/__/
 # ╰──────────────|_|───────────
 
-## [param scr] extends [TR_Case] and is not [TR_Case] itself.
+## [param scr] extends [TR_Case], is not [TR_Case] itself, and is not abstract.
 static func is_case_script( scr:Script ) -> bool:
-	if scr == null or scr.get_global_name() == &"TR_Case":
+	if scr == null \
+	or scr.get_global_name() == &"TR_Case" \
+	or scr.is_abstract():
 		return false
 
 	var current:Script = scr.get_base_script()
@@ -735,12 +736,11 @@ static func script_seconds( scr:Script, key:String, fallback:float ) -> float:
 
 	return fallback
 
+## [param value] is the int the phase already returned. A non-int is a programmer bug.
 static func whole( value:Variant ) -> int:
-	if value is int:
-		var number:int = value
-		return number
-
-	return TEST_FAILED
+	assert( value is int )
+	var number:int = value
+	return number
 
 #endregion Scripts
 
