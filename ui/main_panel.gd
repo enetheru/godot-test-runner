@@ -538,7 +538,7 @@ func process_test( file_item:TreeItem ) -> void:
 		var body:TR_Case = opened
 		case_title = body._title().strip_edges()
 		case_description = body._description().strip_edges()
-	var info_box:InfoBox = await create_info( case_title )
+	var info_box:InfoBox = await create_info( _card_name( script_path, case_title ) )
 	info_box.set_script_path( script_path )
 	info_box.set_description( case_description )
 	var info_text := ""
@@ -618,7 +618,6 @@ func regenerate_tree() -> void:
 	_test_list = collect_tests()
 	_pending_rows.clear()
 	_tests_tree.rebuild( _test_list )
-	_apply_case_titles()
 	if opts != null:
 		_tests_tree.apply_folded( opts.tree_folded )
 	update_stats()
@@ -958,7 +957,7 @@ func _card_for_case(
 			if _tests_tree.row_path( file_item ) == path:
 				item = file_item
 				break
-	var header:String = kind_name if case_title == "" else "%s  %s" % [ kind_name, case_title ]
+	var header:String = "%s  %s" % [ kind_name, _card_name( path, case_title ) ]
 	var info_box:InfoBox = await create_info( header )
 	info_box.set_script_path( path )
 	info_box.set_description( case_description )
@@ -981,27 +980,19 @@ func _card_for_case(
 		result.output.append( info_text )
 
 
-## Replace a row's file name with [method TR_Case._title] when the case returns one.
-func _apply_case_titles() -> void:
-	var root:TreeItem = _tests_tree.get_root()
-	if root == null:
-		return
+## [method TR_Case._title] when it is set. Otherwise the script path without [code]res://[/code] or the extension.
+func _card_name( script_path:String, title:String ) -> String:
+	if title != "":
+		return title
 
-	for item:TreeItem in _tests_tree.files_under( root ):
-		var opened:Variant = _open_case( _tests_tree.row_path( item ) )
-		if not opened is TR_Case:
-			continue
+	var base:String = script_path.get_basename()
+	if base.begins_with( "res://" ):
+		return base.substr( "res://".length() )
 
-		var body:TR_Case = opened
-		var title:String = body._title().strip_edges()
-		if title == "":
-			continue
-
-		item.set_meta( &"script_file", _tests_tree.script_file( item ) )
-		item.set_text( 0, title )
+	return base
 
 
-## A case instance for the card and the list. Null when the path is not a case.
+## A case instance for the card. Null when the path is not a case.
 func _open_case( script_path:String ) -> Variant:
 	var loaded:Resource = load( script_path )
 	if not loaded is GDScript:

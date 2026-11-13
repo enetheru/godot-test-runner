@@ -265,24 +265,7 @@ func rebuild( defs:Array ) -> void:
 
 func is_file_item( item:TreeItem ) -> bool:
 	var meta:Variant = item.get_metadata( 0 )
-	if not meta is TestDef:
-		return false
-
-	if item.has_meta( &"script_file" ):
-		return true
-
-	return str( item.get_text( 0 ) ).ends_with( ".gd" )
-
-
-## File name of a case row. The visible text is [method TR_Case._title] when that is set.
-func script_file( item:TreeItem ) -> String:
-	var stored:Variant = item.get_meta( &"script_file", "" )
-	if stored is String:
-		var file:String = stored
-		if not file.is_empty():
-			return file
-
-	return str( item.get_text( 0 ) )
+	return meta is TestDef and str( item.get_text( 0 ) ).ends_with( ".gd" )
 
 
 func row_path( item:TreeItem ) -> String:
@@ -292,7 +275,7 @@ func row_path( item:TreeItem ) -> String:
 
 	var test_def:TestDef = meta
 	if is_file_item( item ):
-		return test_def.folder_path.path_join( script_file( item ) )
+		return test_def.folder_path.path_join( item.get_text( 0 ) )
 
 	return test_def.folder_path
 
@@ -857,9 +840,7 @@ func _filter_item( item:TreeItem, glob:String ) -> bool:
 		return any_child
 
 	if is_file_item( item ):
-		var label:String = item.get_text( 0 )
-		var file:String = script_file( item )
-		var named:bool = glob.is_empty() or label.matchn( glob ) or file.matchn( glob )
+		var named:bool = glob.is_empty() or item.get_text( 0 ).matchn( glob )
 		var allowed:bool = named and _host_allows( item )
 		item.visible = allowed
 		return allowed

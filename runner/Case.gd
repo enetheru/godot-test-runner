@@ -18,7 +18,8 @@ extends RefCounted
 ## A case that needs a different host declares that as a constant the
 ## session can read: NEEDS_TREE, EDITOR_ONLY, NEEDS_MAIN_SCENE, NATIVE,
 ## BUDGET_S. Absent means no, empty, or five seconds. [method _title] is
-## the name in the list and on the card. Empty keeps the file name.
+## the name on the result card. Empty lets the card use the script path
+## without its extension.
 ## [method _description] is the text the result card header opens. The
 ## card reads both before [member session] is assigned.
 ##[br][br]
@@ -50,9 +51,9 @@ var session: TR_CaseSession
 #              ████   ██ ██   ██    ██     ██████  ██   ██ ███████             #
 func                        _________VIRTUAL_________              ()->void:pass
 
-## Name in the test list and on the result card. Empty keeps the file name.
+## Name on the result card. Empty lets the card use the script path without its extension.
 func _title() -> String:
-	return str(get_script().resource_path).get_basename().lstrip("res://")
+	return ""
 
 
 ## Text the result card header opens. An empty string leaves the header closed.
