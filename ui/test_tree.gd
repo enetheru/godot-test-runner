@@ -23,6 +23,7 @@ enum RowKind {
 	CASE = 1,
 	TREE = 2,
 	EDITOR = 4,
+	STRATEGY = 8,
 }
 
 ## In [enum RunKind] order. [code]launch[/code] is a [enum TR_CaseSession.Launch] id.
@@ -334,8 +335,11 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 		return false
 
 	var flags:int = _row_flags( path )
-	if ( flags & RowKind.CASE ) == 0:
+	if ( flags & RowKind.CASE ) == 0 and ( flags & RowKind.STRATEGY ) == 0:
 		return false
+
+	if ( flags & RowKind.STRATEGY ) != 0:
+		return true
 
 	if ( flags & RowKind.EDITOR ) != 0:
 		return false
@@ -741,7 +745,12 @@ func _add_file_row( test_def:TestDef, filename:String, parent_item:TreeItem ) ->
 	var item:TreeItem = parent_item.create_child()
 	item.set_metadata( 0, test_def )
 	item.set_text( 0, filename )
-	item.set_icon( 0, Icons.get_tex( &"FILE_CODE" ) )
+	var icon_name:StringName = &"FILE_CODE"
+	if TR_StrategySession.is_strategy_path( test_def.folder_path.path_join( filename ) ):
+		icon_name = &"CHECKLIST"
+
+	item.set_icon( 0, Icons.get_tex( icon_name ) )
+	item.set_icon_max_width( 0, RUN_ICON_SIZE.x )
 	_lock_result_columns( item )
 	item.set_expand_right( Column.STATUS, false )
 	item.set_text_overrun_behavior( Column.STATUS, TextServer.OVERRUN_TRIM_ELLIPSIS )
@@ -796,7 +805,9 @@ func _row_flags( path:String ) -> int:
 		return _row_kind[path]
 
 	var flags:int = 0
-	if TR_CaseSession.is_case_path( path ):
+	if TR_StrategySession.is_strategy_path( path ):
+		flags |= RowKind.STRATEGY
+	elif TR_CaseSession.is_case_path( path ):
 		flags |= RowKind.CASE
 		var loaded:Resource = load( path )
 		if loaded is Script:

@@ -862,7 +862,13 @@ func                        __Open___________________              ()->void:pass
 
 func _open( case:TR_Case ) -> bool:
 	var scr:GDScript = case.get_script()
-	var script_path:String = scr.resource_path
+	var script_path:String = ""
+	if scr != null:
+		script_path = scr.resource_path
+	# A strategy builds the body in memory. The starter's path stays.
+	if script_path == "":
+		script_path = case_path
+
 	_prepare( script_path )
 	case.session = self
 

@@ -50,6 +50,13 @@ func _process( delta: float ) -> bool:
 
 	var path: String = _paths[ _index ]
 	_index += 1
+	if TR_StrategySession.is_dir( path ) or TR_StrategySession.is_strategy_path( path ):
+		var walk := TR_StrategySession.new()
+		walk.host = CaseSessionScript.Host.SCRIPT
+		walk.run_path_sync( path )
+		CaseSessionScript.report( walk.line() )
+		return _index >= _paths.size()
+
 	var session := CaseSessionScript.new()
 	session.host = CaseSessionScript.Host.SCRIPT
 	session.attach_loop()

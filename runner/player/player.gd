@@ -41,6 +41,14 @@ func _ready() -> void:
 func                        ________INTERNAL_________              ()->void:pass
 
 func _run_path( path: String ) -> void:
+	if TR_StrategySession.is_dir( path ) or TR_StrategySession.is_strategy_path( path ):
+		var walk := TR_StrategySession.new()
+		walk.host = CaseSessionScript.Host.PLAY
+		walk.tree = get_tree()
+		await walk.run_path_await( path )
+		CaseSessionScript.report( walk.line() )
+		return
+
 	var session := CaseSessionScript.new()
 	session.host = CaseSessionScript.Host.PLAY
 	session.attach_tree( get_tree() )

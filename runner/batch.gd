@@ -198,6 +198,9 @@ func _run_one( script_path:String, _use_lvl:int ) -> Dictionary:
 	if TR_CaseSession.is_case_script( script ):
 		return await _run_case( script, entry )
 
+	if TR_StrategySession.is_strategy_script( script ):
+		return await _run_strategy( script, entry )
+
 	entry["output"] = ["Not a case: %s" % script_path]
 	return entry
 
@@ -218,6 +221,30 @@ func _run_case( script:GDScript, entry:Dictionary ) -> Dictionary:
 	if not ran.get( "ok", false ):
 		entry["output"] = ran.get( "output", [] )
 		return entry
+	entry["retcode"] = ran["retcode"]
+	entry["status"] = ran["status"]
+	entry["output"] = ran["output"]
+	return entry
+
+
+func _run_strategy( script:GDScript, entry:Dictionary ) -> Dictionary:
+	var scene_tree:SceneTree = get_tree()
+	if scene_tree == null:
+		var loop:MainLoop = Engine.get_main_loop()
+		if loop is SceneTree:
+			scene_tree = loop
+
+	var path:String = str( entry.get( "path", "" ) )
+	var ran:Dictionary = await TR_StrategySession.run_editor(
+			script,
+			scene_tree,
+			TR_CaseSession.Host.EDITOR,
+			path
+	)
+	if not ran.get( "ok", false ):
+		entry["output"] = ran.get( "output", [] )
+		return entry
+
 	entry["retcode"] = ran["retcode"]
 	entry["status"] = ran["status"]
 	entry["output"] = ran["output"]

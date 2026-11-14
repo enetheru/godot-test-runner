@@ -456,7 +456,7 @@ func _case_groups() -> Array:
 
 func _case_groups_under( root:String, label:String ) -> Array:
 	var out:Array = []
-	var root_files:Array[String] = TR_CaseSession.case_files( root )
+	var root_files:Array[String] = TR_StrategySession.row_files( root )
 	if not root_files.is_empty():
 		out.append( {
 			"group": label,
@@ -471,7 +471,7 @@ func _case_groups_under( root:String, label:String ) -> Array:
 			continue
 		var gd:Dictionary = g
 		var folder:String = str( gd.get( "folder", "" ) )
-		var files:Array[String] = TR_CaseSession.case_files( folder )
+		var files:Array[String] = TR_StrategySession.row_files( folder )
 		if files.is_empty():
 			continue
 		gd["scripts"] = _script_rows( folder, files )

@@ -7,7 +7,7 @@ extends EditorContextMenuPlugin
 ## editor binary, or on a template binary with the reused pack. Headless -s
 ## starts the editor executable with `-s` and waits for its line. The
 ## code-editor slot stays empty. Scripts and folders under the configured
-## cases folder are the cases. A folder runs every case script inside it.
+## cases folder are the cases. A folder is one strategy walk of the scripts inside it.
 
 const CaseSessionScript = preload( "uid://blrcpfnrs606p" )
 const PlayPack = preload( "uid://bmt02dy5hnmht" )
@@ -135,6 +135,16 @@ func make_run_menu( paths: PackedStringArray, title: String = "" ) -> PopupMenu:
 
 
 func run_path( path: String ) -> void:
+	if TR_StrategySession.is_dir( path ) or TR_StrategySession.is_strategy_path( path ):
+		var tree: SceneTree = EditorInterface.get_base_control().get_tree()
+		var walk := TR_StrategySession.new()
+		walk.host = TR_CaseSession.Host.EDITOR
+		walk.tree = tree
+		await walk.run_path_await( path )
+		CaseSessionScript.report( walk.line() )
+		_toast( walk.line() )
+		return
+
 	var loaded: Resource = load( path )
 	if not loaded is Script:
 		_live = CaseSessionScript.new()
@@ -320,12 +330,14 @@ func _case_paths_in( paths: PackedStringArray ) -> PackedStringArray:
 	var cases := PackedStringArray()
 	for path: String in paths:
 		var trimmed := path.trim_suffix( "/" )
+		if not _in_case_root( trimmed ):
+			continue
 		if trimmed.ends_with( ".gd" ):
-			if _in_case_root( trimmed ) and TR_CaseSession.is_case_path( trimmed ):
+			if TR_CaseSession.is_case_path( trimmed ) or TR_StrategySession.is_strategy_path( trimmed ):
 				cases = _take_case( cases, trimmed )
 			continue
-		if _in_case_root( trimmed ):
-			cases = _collect_cases( trimmed, cases )
+		if TR_StrategySession.is_dir( trimmed ):
+			cases = _take_case( cases, trimmed )
 	return cases
 
 
@@ -334,25 +346,6 @@ func _in_case_root( path: String ) -> bool:
 		if path == root or path.begins_with( root + "/" ):
 			return true
 	return false
-
-
-func _collect_cases( dir_path: String, cases: PackedStringArray ) -> PackedStringArray:
-	var files := DirAccess.get_files_at( dir_path )
-	files.sort()
-	for file_name: String in files:
-		if not file_name.ends_with( ".gd" ):
-			continue
-		var path := dir_path.path_join( file_name )
-		if TR_CaseSession.is_case_path( path ):
-			cases = _take_case( cases, path )
-
-	var folders := DirAccess.get_directories_at( dir_path )
-	folders.sort()
-	for folder: String in folders:
-		if folder.begins_with( "." ):
-			continue
-		cases = _collect_cases( dir_path.path_join( folder ), cases )
-	return cases
 
 
 func _take_case( cases: PackedStringArray, path: String ) -> PackedStringArray:

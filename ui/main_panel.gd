@@ -538,6 +538,10 @@ func process_test( file_item:TreeItem ) -> void:
 		var body:TR_Case = opened
 		case_title = body._title().strip_edges()
 		case_description = body._description().strip_edges()
+	elif opened is TR_StrategyScript:
+		var plan:TR_StrategyScript = opened
+		case_title = plan._title().strip_edges()
+		case_description = plan._description().strip_edges()
 	var info_box:InfoBox = await create_info( _card_name( script_path, case_title ) )
 	info_box.set_script_path( script_path )
 	info_box.set_description( case_description )
@@ -557,6 +561,9 @@ func process_test( file_item:TreeItem ) -> void:
 		result.output = ["Cannot instantiate '%s'" % script_path ]
 	elif TR_CaseSession.is_case_path( script_path ):
 		await run_case( script, result, info_box )
+	elif TR_StrategySession.is_strategy_path( script_path ):
+		await run_strategy( script, result )
+		info_text = "Empty" if result.output.is_empty() else _join_lines( result.output )
 	else:
 		result.output = ["Not a case: %s" % script_path ]
 
@@ -599,6 +606,23 @@ func run_case( script:GDScript, result:TestResult, info_box:InfoBox ) -> void:
 			result.output.append( row )
 	else:
 		result.output.append( _failure_reason( lines ) )
+
+
+func run_strategy( script:GDScript, result:TestResult ) -> void:
+	_apply_opts()
+	var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR if Engine.is_editor_hint() else TR_CaseSession.Host.PLAY
+	var ran:Dictionary = await TR_StrategySession.run_editor( script, get_tree(), host, script.resource_path )
+	var code_v:Variant = ran.get( "retcode", TR_CaseSession.TEST_FAILED )
+	result.retcode = code_v if code_v is int else TR_CaseSession.TEST_FAILED
+	result.status = str( ran.get( "status", "FAILED" ) )
+	var lines:Array[String] = []
+	var raw:Variant = ran.get( "output", [] )
+	if raw is Array:
+		var rows:Array = raw
+		for row:Variant in rows:
+			lines.append( str( row ) )
+
+	result.output = lines
 
 
 ## Clear InfoBoxes and tree status. The rows, the filter, and which folders are open stay.
@@ -760,7 +784,7 @@ func _cases_branch() -> TestDef:
 
 func _fill_case_root( def:TestDef, root:String ) -> void:
 	def.folder_path = root
-	def.test_scripts = TR_CaseSession.case_files( root )
+	def.test_scripts = TR_StrategySession.row_files( root )
 	var tree:Array[Dictionary] = TestScan.collect_test_tree(
 			root, _max_scan_depth, _gd_file_filter )
 	for node:Dictionary in tree:
@@ -770,7 +794,7 @@ func _fill_case_root( def:TestDef, root:String ) -> void:
 
 
 func _prune_case_def( def:TestDef ) -> TestDef:
-	def.test_scripts = TR_CaseSession.case_files( def.folder_path )
+	def.test_scripts = TR_StrategySession.row_files( def.folder_path )
 	var kept:Array = []
 	for child_v:Variant in def.children:
 		if child_v is TestDef:
@@ -1003,7 +1027,7 @@ func _open_case( script_path:String ) -> Variant:
 		return null
 
 	var made:Variant = scr.new()
-	if made is TR_Case:
+	if made is TR_Case or made is TR_StrategyScript:
 		return made
 
 	return null
