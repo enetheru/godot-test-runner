@@ -75,9 +75,6 @@ var _cs_plugin:EditorPlugin = null
 # Re-publishes our commands after a command-server reload.
 var _cs_reloaded_cb:Callable = Callable()
 
-# True after the pause warning has been printed once.
-var _cs_pause_warned:bool = false
-
 # Connected while a run should pause Command Server.
 var _run_pause_cb:Callable = Callable()
 
@@ -425,16 +422,10 @@ func _apply_run_pause() -> void:
 
 
 func _set_command_server_paused( paused:bool ) -> void:
-	if not _cs_plugin.has_method( &"set_processing_paused" ):
-		if paused and not _cs_pause_warned:
-			_cs_pause_warned = true
-			push_warning(
-					"TestRunner: Command Server missing set_processing_paused "
-					+ "(update enetheru.command-server)"
-			)
+	if _cs_plugin \
+	and _cs_plugin.has_method( &"set_processing_paused" ):
+		_cs_plugin.call( &"set_processing_paused", paused )
 		return
-
-	_cs_plugin.call( &"set_processing_paused", paused )
 
 
 func _find_command_server() -> EditorPlugin:

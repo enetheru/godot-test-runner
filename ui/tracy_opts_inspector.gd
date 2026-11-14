@@ -1,8 +1,9 @@
 @tool
 extends RefCounted
 
-## Controls [TR_HookOpts] inserts for the capture options.
-## The runner asks [method TR_HookOpts.property_editor] and does not name these fields.
+## Controls for the Tracy options resource.
+## [method TR_HookOpts.property_editor] loads this because the file is
+## [code]ui/tracy_opts_inspector.gd[/code], beside [code]tracy_opts.gd[/code].
 
 const _Capture = preload( "uid://c38qii7m273x0" )
 

@@ -1,9 +1,12 @@
 @tool
 extends EditorInspectorPlugin
 
-## Custom inspector for the shared Test Runner options resource.
+## Custom inspector for the shared Test Runner options, and for each hook's options.
 ##
-## Level lists every ceiling. Each hook's options sit in a panel that folds to its heading.
+## One plugin covers both. A hook resource opened on its own uses
+## [method TR_HookOpts.property_editor]. The fold panel below the main
+## options opens the same inspector for that resource, so a second plugin
+## for the hook resource would parse it again.
 
 
 ##[codeblock lang=text]

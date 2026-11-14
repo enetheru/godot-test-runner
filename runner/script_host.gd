@@ -4,8 +4,14 @@ extends MainLoop
 ##
 ## This process has a loop and no scene tree. A case marked `NEEDS_TREE`
 ## is refused before its body starts.
+##
+## [signal iterated] fires at the start of each later turn, after the
+## platform frame mark. Capture waits on it instead of a scene-tree timer.
 
 const CaseSessionScript = preload( "uid://blrcpfnrs606p" )
+
+## Fired once per main-loop turn after the first. Capture awaits this.
+signal iterated
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -23,6 +29,12 @@ var _index: int = 0
 
 # True when no case path was passed.
 var _empty: bool = false
+
+# True after the first turn has started the walk.
+var _started: bool = false
+
+# True after the last path has been reported.
+var _quit: bool = false
 
 
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
@@ -44,24 +56,39 @@ func _initialize() -> void:
 	CaseSessionScript.report( session.line() )
 
 
-func _process( delta: float ) -> bool:
-	if _empty or _index >= _paths.size():
+func _process( _delta: float ) -> bool:
+	if _empty or _quit:
 		return true
 
-	var path: String = _paths[ _index ]
-	_index += 1
+	if not _started:
+		_started = true
+		_drive()
+		return false
+
+	iterated.emit()
+	return _quit
+
+
+func _drive() -> void:
+	while _index < _paths.size():
+		var path: String = _paths[ _index ]
+		_index += 1
+		await _run_path( path )
+
+	_quit = true
+
+
+func _run_path( path: String ) -> void:
 	if TR_StrategySession.is_dir( path ) or TR_StrategySession.is_strategy_path( path ):
 		var walk := TR_StrategySession.new()
 		walk.host = CaseSessionScript.Host.SCRIPT
-		walk.run_path_sync( path )
+		await walk.run_path_await( path )
 		CaseSessionScript.report( walk.line() )
-		return _index >= _paths.size()
+		return
 
 	var session := CaseSessionScript.new()
 	session.host = CaseSessionScript.Host.SCRIPT
 	session.attach_loop()
-	session.clock.tick( delta )
-
 	var loaded: Resource = load( path )
 	if loaded is GDScript:
 		var scr: GDScript = loaded
@@ -69,9 +96,8 @@ func _process( delta: float ) -> bool:
 		if case == null:
 			session.refuse( "not a case", path )
 		else:
-			session.run_sync( case )
+			await session.run_await( case )
 	else:
 		session.refuse( "not a script", path )
 
 	CaseSessionScript.report( session.line() )
-	return _index >= _paths.size()

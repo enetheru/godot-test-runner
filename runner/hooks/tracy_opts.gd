@@ -14,7 +14,6 @@ extends TR_HookOpts
 ## mirrors that resource while the hook script is in the options list.
 
 const Self = preload("tracy_opts.gd")
-const _Inspect = preload("tracy_inspector.gd")
 
 const PREFIX:String = "plugin/test_runner/hooks/tracy"
 
@@ -165,10 +164,6 @@ func                        _________METHODS_________              ()->void:pass
 
 func settings_prefix() -> String:
 	return PREFIX
-
-
-func property_editor( prop_name:String ) -> EditorProperty:
-	return _Inspect.for_property( prop_name )
 
 
 static func shared() -> TR_HookOpts:

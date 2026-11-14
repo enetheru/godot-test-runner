@@ -19,8 +19,6 @@ const Hook = preload("Hook.gd")
 
 const HookOpts = preload("hooks/hook_opts.gd")
 
-const Plugin = preload( "../plugin.gd" )
-
 const Log = preload( "uid://br7jtx5cntuan" )
 
 const PREFIX:String = "plugin/test_runner"
@@ -140,6 +138,15 @@ func                        __Saved__________________              ()->void:pass
 # │|___/\__,_|\_/\___\__,_|
 # ╰─────────────────────────
 
+## Addon folder. This script lives in [code]runner/[/code], one level down.
+static func _addon_dir() -> String:
+	var here:String = Self.resource_path
+	if here.is_empty():
+		return ""
+
+	return here.get_base_dir().get_base_dir()
+
+
 static func shared() -> Self:
 	var loaded:Resource = load_saved( _shared, _OPTS_PATH, Self )
 	if loaded is Self:
@@ -154,7 +161,7 @@ static func load_saved( current:Resource, rel_path:String, owner:GDScript ) -> R
 	and is_instance_valid( current ):
 		return current
 
-	var root:String = Plugin.addon_dir()
+	var root:String = _addon_dir()
 	var path:String = root.path_join( rel_path ) if not root.is_empty() else ""
 	var loaded:Resource = load( path ) if not path.is_empty() else null
 	if loaded != null \

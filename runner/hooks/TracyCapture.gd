@@ -53,11 +53,7 @@ var _window_sec:int = 0
 # Clock stamps. Launch, the first connected frame, and exit.
 var _capture_launched_msec:int = 0
 var _capture_started_msec:int
-var _capture_started_frame:int
 var _capture_ended_msec:int = 0
-
-# Connect wait. Created on the scene tree for this capture.
-var _timer:Timer
 
 # How long post waits for -s to close the file.
 var _capture_budget_msec:int = 0
@@ -124,16 +120,8 @@ func _pre() -> Error:
 		@warning_ignore("return_value_discarded")
 		connected_sig.connect(_on_server_connected)
 
-	var tree:SceneTree = _scene_tree()
-	if tree == null:
-		session.log( Log.Level.ERROR, "no SceneTree")
-		return ERR_UNCONFIGURED
-
-	_ensure_timer(tree)
-
 	var exe:String = _capture_exe()
 	if exe.is_empty():
-		_drop_timer()
 		session.log( Log.Level.ERROR, "tracy-capture was not found")
 		return ERR_FILE_NOT_FOUND
 
@@ -164,36 +152,23 @@ func _pre() -> Error:
 		capture_file, _capture_pid, Profiler.get_port(), window_sec,
 	])
 
-	# wait for connection using a timer, the connection signal handler will
-	# trigger this timers timeout. if there is time left on the clock it
-	# succeeded
-	var time_left:float = 0.0
+	# The handshake is a poll of the client. The wait yields one main-loop
+	# iteration at a time, so the frame mark can apply a queued enable.
+	var connected:bool = false
 	if _capture_pid >= 0 \
 	and OS.is_process_running(_capture_pid):
-		_timer.start( _connect_wait_s() )
-		_timer.paused = false
-		await _timer.timeout
-		time_left = _timer.time_left
+		connected = await _wait_connected()
 
-	var connected:bool = _capture_connected
-	_drop_timer()
-
-	if not time_left:
+	if not connected:
 		_stop_capture()
 		session.log( Log.Level.ERROR, "timed out waiting for tracy-capture to connect on port %d." % Profiler.get_port())
 		return ERR_CANT_CONNECT
 
-	if not connected:
-		_stop_capture()
-		session.log( Log.Level.ERROR, "tracy-capture did not connect on port %d." % Profiler.get_port())
-		return ERR_CANT_CONNECT
-
 	_capture_started_msec = Time.get_ticks_msec()
-
-	# tracy enabled/disabled is deferred until the end of a frame, so if one
-	# hasnt passed since we enabled it, we can delay one before moving forward.
-	if _scene_tree().get_frame() == _capture_started_frame:
-		await _scene_tree().physics_frame
+	_arm_recording()
+	# set_enabled lands on the next frame mark. That mark is the platform
+	# loop, whether or not a scene tree is running.
+	await _next_iteration()
 	_listen_server_disconnected()
 	return OK
 
@@ -209,18 +184,10 @@ func _post() -> Error:
 		_profiler.call(&'set_enabled', _profiler_was_enabled)
 		return OK
 
-	# Silence before the wait. The capture process is still connected, and this thread keeps framing.
-	var tree:SceneTree = _scene_tree()
-	if tree == null:
-		session.log( Log.Level.ERROR, "no SceneTree")
-		_restore_profiler()
-		return ERR_UNCONFIGURED
-
+	# Silence before the wait. The next frame mark applies it.
 	_arm_profiler = false
 	_profiler.call(&'set_enabled', false)
-	# tracy enabled/disabled is deferred until the end of a frame, so we need
-	# to wait or we end up adding noise to the trace.
-	await tree.physics_frame
+	await _next_iteration()
 
 	_restore_masks()
 
@@ -228,7 +195,7 @@ func _post() -> Error:
 	while _capture_pid >= 0 \
 	and OS.is_process_running(_capture_pid) \
 	and Time.get_ticks_msec() - _capture_launched_msec < _capture_budget_msec:
-		await tree.process_frame
+		await _next_iteration()
 
 	var still_running:bool = _capture_pid >= 0 \
 	and OS.is_process_running(_capture_pid)
@@ -312,6 +279,44 @@ func _scene_tree() -> SceneTree:
 	return session.tree
 
 
+## One main-loop iteration. A scene tree yields its process frame. A loop
+## with [signal iterated] yields that. Either way the platform frame mark
+## runs before the caller continues.
+func _next_iteration() -> void:
+	var tree:SceneTree = _scene_tree()
+	if tree != null:
+		await tree.process_frame
+		return
+
+	var loop:MainLoop = Engine.get_main_loop()
+	if loop != null and loop.has_signal( &"iterated" ):
+		await loop.iterated
+		return
+
+	OS.delay_msec( 1 )
+
+
+func _wait_connected() -> bool:
+	var limit:int = Time.get_ticks_msec() + int( _connect_wait_s() * 1000.0 )
+	while Time.get_ticks_msec() < limit:
+		if _sees_server():
+			return true
+		await _next_iteration()
+
+	return _sees_server()
+
+
+func _sees_server() -> bool:
+	if _capture_connected:
+		return true
+
+	if _profiler != null and bool( _profiler.call( &"is_server_connected" ) ):
+		_capture_connected = true
+		return true
+
+	return false
+
+
 ## [code]res://[/code] trace path. The run kind keeps each launch's file.
 func _capture_res_path( script_path:String ) -> String:
 	return "%s.%s.tracy" % [ script_path.get_basename(), _run_kind() ]
@@ -359,24 +364,6 @@ func                        __Connect________________              ()->void:pass
 # │ \___\___/_||_|_||_\___\__|\__|
 # ╰────────────────────────────────
 
-func _drop_timer() -> void:
-	if _timer == null:
-		return
-
-	if is_instance_valid( _timer ):
-		_timer.queue_free()
-
-	_timer = null
-
-
-func _ensure_timer( scene_tree:SceneTree ) -> void:
-	_drop_timer()
-	_timer = Timer.new()
-	_timer.one_shot = true
-	_timer.name = "TracyCaptureTimer"
-	scene_tree.root.add_child( _timer )
-
-
 ## Apply the selected categories and features, then enable the profiler.
 ## The profiler stays a singleton call.
 func _arm_recording() -> void:
@@ -397,11 +384,6 @@ func _on_server_connected() -> void:
 	# Same mark as the handshake. Unsilence applies in this flush, then the cases run.
 	_capture_connected = true
 	_arm_recording()
-	if _arm_profiler and _profiler != null:
-		_capture_started_frame = _scene_tree().get_frame()
-
-	_timer.paused = true
-	_timer.timeout.emit()
 
 
 ## Listen for [signal Profiler.server_disconnected] until the capture wait ends.
@@ -682,7 +664,6 @@ func _restore_masks() -> void:
 ## Put the profiler back and drop the connection listeners.
 func _restore_profiler() -> void:
 	# [method _pre] silenced the engine. Put the previous enabled state back.
-	_drop_timer()
 	_drop_server_disconnected()
 	_arm_profiler = false
 	if _profiler != null:
