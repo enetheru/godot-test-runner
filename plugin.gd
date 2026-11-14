@@ -13,6 +13,7 @@ const CaseMenu = preload( "uid://bmxtuig6f1i7d" )
 const SettingsScript = preload( "uid://7tb57rb6jgsd" )
 const TR_Gate = preload( "uid://c8rungatehold1" )
 const OptsInspector = preload( "uid://dq1b7yvbgshko" )
+const CaseInspector = preload( "ui/case_inspector.gd" )
 
 
 ## ExportPlugin
@@ -52,6 +53,9 @@ var _binding_hooks:bool = false
 
 # Custom inspector for the options resource.
 var _opts_inspector:EditorInspectorPlugin
+
+# Custom inspector for a case or strategy script.
+var _case_inspector:EditorInspectorPlugin
 
 # Skips this addon during export.
 var _export_plugin:EditorExportPlugin = null
@@ -158,6 +162,8 @@ func _rebind_hooks() -> void:
 func _enter_tree() -> void:
 	_opts_inspector = OptsInspector.new()
 	add_inspector_plugin( _opts_inspector )
+	_case_inspector = CaseInspector.new()
+	add_inspector_plugin( _case_inspector )
 
 	_export_plugin = _ExportPlugin.new()
 	add_export_plugin( _export_plugin )
@@ -198,6 +204,9 @@ func _exit_tree() -> void:
 	if _opts_inspector != null:
 		remove_inspector_plugin( _opts_inspector )
 		_opts_inspector = null
+	if _case_inspector != null:
+		remove_inspector_plugin( _case_inspector )
+		_case_inspector = null
 
 	_remove_case_menus()
 

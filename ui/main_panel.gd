@@ -13,6 +13,7 @@ const TestRows = preload( "uid://dk7mtestrows1" )
 const Log = preload( "uid://br7jtx5cntuan" )
 const CaseMenu = preload( "uid://bmxtuig6f1i7d" )
 const TestTree = preload( "uid://dvvnrjmjouxec" )
+const CaseInspector = preload( "case_inspector.gd" )
 
 # Classes
 const TestDef = TestRows.TestDef
@@ -227,6 +228,12 @@ func _on_file_picked( item:TreeItem ) -> void:
 	var file_path:String = _tests_tree.row_path( item )
 	if Engine.is_editor_hint():
 		EditorInterface.get_file_system_dock().navigate_to_path( file_path )
+		var loaded:Resource = load( file_path )
+		if loaded is GDScript:
+			var viewer := CaseInspector.new()
+			if viewer.can_show( loaded ):
+				# Keeps the script editor from taking the main screen.
+				EditorInterface.inspect_object( loaded, "", true )
 	var item_results:TestResult = test_def.results.get( item )
 	if item_results and item_results.latest:
 		item_results.latest.call_deferred( "grab_focus" )
