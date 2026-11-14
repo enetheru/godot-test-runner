@@ -137,6 +137,9 @@ var hook_paths:PackedStringArray = PackedStringArray()
 ## Options-list scripts left out of this run.
 var hook_skip:PackedStringArray = PackedStringArray()
 
+## When false, the options list is not loaded. A planted session leaves that list on the outer run.
+var load_listed_hooks:bool = true
+
 # Hooks whose pre returned [constant OK]. Post walks this in reverse.
 var _live:Array[TR_Hook] = []
 
@@ -912,7 +915,9 @@ func _configure_case( case:TR_Case ) -> void:
 
 func _install_hooks() -> bool:
 	var forced:PackedStringArray = hook_paths.duplicate()
-	var optional:PackedStringArray = TR_Opts.hook_paths()
+	var optional:PackedStringArray = PackedStringArray()
+	if load_listed_hooks:
+		optional = TR_Opts.hook_paths()
 	var seen:Dictionary = {}
 	for hook:TR_Hook in hooks:
 		var scr:Script = hook.get_script()

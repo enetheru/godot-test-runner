@@ -290,10 +290,16 @@ func _children_sync( body:TR_StrategyScript, path:String ) -> void:
 			ran_status = ran.status
 			detail = ran.output
 		elif child.get( "path" ) is String:
-			var sub:TR_StrategySession = _child_walk()
-			sub.run_path_sync( str( child[ "path" ] ) )
-			ran_status = sub.status
-			detail = sub.output
+			var child_path:String = str( child[ "path" ] )
+			if _case_file( child_path ):
+				var ran_file:TR_CaseSession = _run_case_path_sync( child_path )
+				ran_status = ran_file.status
+				detail = ran_file.output
+			else:
+				var sub:TR_StrategySession = _child_walk()
+				sub.run_path_sync( child_path )
+				ran_status = sub.status
+				detail = sub.output
 		else:
 			runcode = TR_CaseSession.TEST_FAILED
 			_keep( "child has no case" )
@@ -323,10 +329,16 @@ func _children_await( body:TR_StrategyScript, path:String ) -> void:
 			ran_status = ran.status
 			detail = ran.output
 		elif child.get( "path" ) is String:
-			var sub:TR_StrategySession = _child_walk()
-			await sub.run_path_await( str( child[ "path" ] ) )
-			ran_status = sub.status
-			detail = sub.output
+			var child_path:String = str( child[ "path" ] )
+			if _case_file( child_path ):
+				var ran_file:TR_CaseSession = await _run_case_path_await( child_path )
+				ran_status = ran_file.status
+				detail = ran_file.output
+			else:
+				var sub:TR_StrategySession = _child_walk()
+				await sub.run_path_await( child_path )
+				ran_status = sub.status
+				detail = sub.output
 		else:
 			runcode = TR_CaseSession.TEST_FAILED
 			_keep( "child has no case" )
@@ -336,6 +348,12 @@ func _children_await( body:TR_StrategyScript, path:String ) -> void:
 		_take( str( child.get( "name", path ) ), expect, ran_status, detail, child.get( "hook_plant", false ) == true )
 		if not body._accept( child, ran_status ):
 			runcode = TR_CaseSession.TEST_FAILED
+
+
+func _case_file( path:String ) -> bool:
+	return TR_CaseSession.is_case_path( path ) \
+		and not is_strategy_path( path ) \
+		and not is_dir( path )
 
 
 func _child_walk() -> TR_StrategySession:
@@ -444,6 +462,8 @@ func _take(
 
 func _hook_failed( detail:PackedStringArray ) -> bool:
 	for row:String in detail:
+		if row.begins_with( "\t" ):
+			continue
 		if row.contains( "hooks._pre() failed" ) or row.contains( "hooks._post() failed" ):
 			return true
 
