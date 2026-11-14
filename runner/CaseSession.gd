@@ -1267,8 +1267,11 @@ func                        __Paths__________________              ()->void:pass
 static func _script_paths( items:PackedStringArray ) -> PackedStringArray:
 	var paths:PackedStringArray = PackedStringArray()
 	for item:String in items:
-		if item.begins_with( "res://" ) and item.ends_with( ".gd" ):
-			paths = _take( paths, item )
+		var trimmed:String = item.trim_suffix( "/" )
+		if not trimmed.begins_with( "res://" ):
+			continue
+		if trimmed.ends_with( ".gd" ) or DirAccess.open( trimmed ) != null:
+			paths = _take( paths, trimmed )
 	return paths
 
 
