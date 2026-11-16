@@ -216,6 +216,7 @@ func store_editor_run( script_path:String, ran:Dictionary ) -> void:
 		"lvl": lvl,
 		"parallel": false,
 		"run_id": run_id,
+		"godot": str( Engine.get_version_info().get( "string", "" ) ),
 		"log_path": "",
 		"tests": [ entry ],
 	}
@@ -580,7 +581,7 @@ func _result_lvl( results:Dictionary ) -> int:
 
 func _format_log( results:Dictionary ) -> String:
 	var lines:Array = []
-	lines.append( "run_id=%s ok=%s ran=%s passed=%s failed=%s lvl=%s parallel=%s" % [
+	lines.append( "run_id=%s ok=%s ran=%s passed=%s failed=%s lvl=%s parallel=%s godot=%s" % [
 			str( results.get( "run_id", "" ) ),
 			str( results.get( "ok", false ) ),
 			str( results.get( "ran", 0 ) ),
@@ -588,6 +589,7 @@ func _format_log( results:Dictionary ) -> String:
 			str( results.get( "failed", 0 ) ),
 			Log.level_name( _result_lvl( results ) ),
 			str( results.get( "parallel", false ) ),
+			str( results.get( "godot", "" ) ),
 	] )
 	var tests_v:Array = results.get( "tests", [] )
 	if tests_v.size() > 1:

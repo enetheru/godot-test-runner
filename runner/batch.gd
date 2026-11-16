@@ -47,6 +47,7 @@ func start(
 		"lvl": use_lvl,
 		"parallel": use_parallel,
 		"run_id": run_id,
+		"godot": str( Engine.get_version_info().get( "string", "" ) ),
 		"log_path": "",
 		"tests": [],
 	}
