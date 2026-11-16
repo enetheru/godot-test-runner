@@ -141,6 +141,7 @@ func run_path( path: String ) -> void:
 		walk.host = TR_CaseSession.Host.EDITOR
 		walk.tree = tree
 		await walk.run_path_await( path )
+		_store_editor_run( path, walk )
 		CaseSessionScript.report( walk.line() )
 		_toast( walk.line() )
 		return
@@ -170,6 +171,7 @@ func run_script( scr: Script ) -> void:
 		return
 
 	await _live.run_await( case )
+	_store_editor_run( scr.resource_path, _live )
 	_report()
 
 
@@ -352,6 +354,40 @@ func _take_case( cases: PackedStringArray, path: String ) -> PackedStringArray:
 	if cases.has( path ):
 		return cases
 	return _arg( cases, path )
+
+
+func _store_editor_run( script_path: String, session: Object ) -> void:
+	var tree: SceneTree = EditorInterface.get_base_control().get_tree()
+	if tree == null:
+		return
+	var svc: Node = tree.root.find_child( "TestRunnerService", true, false )
+	if svc == null or not svc.has_method( &"store_editor_run" ):
+		return
+
+	var retcode: int = CaseSessionScript.TEST_FAILED
+	var got: Variant = session.get( "runcode" )
+	if got is int:
+		retcode = got
+	var label := "OK" if retcode == CaseSessionScript.TEST_OK else "FAILED"
+	if str( session.get( "status" ) ) == "timeout":
+		label = "TIMEOUT"
+	var lines: Array = []
+	var text := ""
+	if session.has_method( &"line" ):
+		text = str( session.call( &"line" ) )
+	for row: String in text.split( "\n" ):
+		lines.append( row )
+	var ran := {
+		"retcode": retcode,
+		"status": label,
+		"output": lines,
+	}
+	var sections: Variant = session.get( "sections" )
+	if sections is Array:
+		var rows: Array = sections
+		if not rows.is_empty():
+			ran["sections"] = rows
+	svc.call( &"store_editor_run", script_path, ran )
 
 
 func _report() -> void:

@@ -26,6 +26,9 @@ var runcode:int = TR_CaseSession.TEST_FAILED
 
 var output:PackedStringArray = PackedStringArray()
 
+## Hook blocks gathered from the cases this walk ran.
+var sections:Array = []
+
 var case_path:String = ""
 
 var flavour:String = ""
@@ -125,6 +128,7 @@ static func run_editor(
 		"retcode": walk.runcode,
 		"status": label,
 		"output": lines,
+		"sections": walk.sections.duplicate( true ),
 	}
 
 
@@ -163,6 +167,7 @@ func _begin( path:String ) -> void:
 	runcode = TR_CaseSession.TEST_OK
 	status = ""
 	output = PackedStringArray()
+	sections = []
 	case_path = path
 	hint = Engine.is_editor_hint()
 	flavour = _flavour()
@@ -179,6 +184,7 @@ func _dispatch_sync( path:String ) -> void:
 
 	if TR_CaseSession.is_case_path( path ):
 		var ran:TR_CaseSession = _run_case_path_sync( path )
+		_absorb( ran.sections )
 		_take( path.get_file(), "pass", ran.status, ran.output, false )
 		return
 
@@ -197,6 +203,7 @@ func _dispatch_await( path:String ) -> void:
 
 	if TR_CaseSession.is_case_path( path ):
 		var ran:TR_CaseSession = await _run_case_path_await( path )
+		_absorb( ran.sections )
 		_take( path.get_file(), "pass", ran.status, ran.output, false )
 		return
 
@@ -223,12 +230,14 @@ func _walk_names_sync( folder:String ) -> void:
 		var path:String = folder.path_join( file_name )
 		var sub:TR_StrategySession = _child_walk()
 		sub.run_path_sync( path )
+		_absorb( sub.sections )
 		_take( file_name, "pass", sub.status, sub.output, false )
 
 	for dir_name:String in _child_dirs( folder ):
 		var path:String = folder.path_join( dir_name )
 		var sub:TR_StrategySession = _child_walk()
 		sub.run_path_sync( path )
+		_absorb( sub.sections )
 		_take( dir_name, "pass", sub.status, sub.output, false )
 
 
@@ -237,12 +246,14 @@ func _walk_names_await( folder:String ) -> void:
 		var path:String = folder.path_join( file_name )
 		var sub:TR_StrategySession = _child_walk()
 		await sub.run_path_await( path )
+		_absorb( sub.sections )
 		_take( file_name, "pass", sub.status, sub.output, false )
 
 	for dir_name:String in _child_dirs( folder ):
 		var path:String = folder.path_join( dir_name )
 		var sub:TR_StrategySession = _child_walk()
 		await sub.run_path_await( path )
+		_absorb( sub.sections )
 		_take( dir_name, "pass", sub.status, sub.output, false )
 
 
@@ -289,17 +300,20 @@ func _children_sync( body:TR_StrategyScript, path:String ) -> void:
 			var ran:TR_CaseSession = _run_body_sync( plant, path )
 			ran_status = ran.status
 			detail = ran.output
+			_absorb( ran.sections )
 		elif child.get( "path" ) is String:
 			var child_path:String = str( child[ "path" ] )
 			if _case_file( child_path ):
 				var ran_file:TR_CaseSession = _run_case_path_sync( child_path )
 				ran_status = ran_file.status
 				detail = ran_file.output
+				_absorb( ran_file.sections )
 			else:
 				var sub:TR_StrategySession = _child_walk()
 				sub.run_path_sync( child_path )
 				ran_status = sub.status
 				detail = sub.output
+				_absorb( sub.sections )
 		else:
 			runcode = TR_CaseSession.TEST_FAILED
 			_keep( "child has no case" )
@@ -328,17 +342,20 @@ func _children_await( body:TR_StrategyScript, path:String ) -> void:
 			var ran:TR_CaseSession = await _run_body_await( plant, path )
 			ran_status = ran.status
 			detail = ran.output
+			_absorb( ran.sections )
 		elif child.get( "path" ) is String:
 			var child_path:String = str( child[ "path" ] )
 			if _case_file( child_path ):
 				var ran_file:TR_CaseSession = await _run_case_path_await( child_path )
 				ran_status = ran_file.status
 				detail = ran_file.output
+				_absorb( ran_file.sections )
 			else:
 				var sub:TR_StrategySession = _child_walk()
 				await sub.run_path_await( child_path )
 				ran_status = sub.status
 				detail = sub.output
+				_absorb( sub.sections )
 		else:
 			runcode = TR_CaseSession.TEST_FAILED
 			_keep( "child has no case" )
@@ -433,6 +450,12 @@ func _prepared( path:String ) -> TR_CaseSession:
 		session.attach_loop()
 
 	return session
+
+
+func _absorb( rows:Array ) -> void:
+	for row:Variant in rows:
+		if row is Dictionary:
+			sections.append( row )
 
 
 func _take(

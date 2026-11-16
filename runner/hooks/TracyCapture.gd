@@ -18,6 +18,12 @@ extends TR_Hook
 const Log = preload( "uid://br7jtx5cntuan" )
 const TracyOpts = preload( "tracy_opts.gd" )
 
+# After silence, before the socket drops. Five of the client's 10 ms idle polls.
+const _NAME_IDLE_MSEC:int = 50
+
+# One read from a capture pipe whose write end has already closed.
+const _PIPE_READ:int = 65536
+
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
 # ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
@@ -27,6 +33,14 @@ func                        ________PROPERTIES_______              ()->void:pass
 
 # tracy-capture process id. -1 until launch.
 var _capture_pid:int = -1
+
+# stdout and stderr from that process, plus text read so far.
+var _capture_out:FileAccess
+var _capture_err:FileAccess
+var _capture_log:String = ""
+
+# Plain capture output for the info card.
+var _capture_output:String = ""
 
 # Trace file this capture writes.
 var _trace_path:String = ""
@@ -143,7 +157,15 @@ func _pre() -> Error:
 	])
 	session.log( Log.Level.DEBUG, "tracy-capture " + " ".join( _capture_cmd ) )
 	_capture_launched_msec = Time.get_ticks_msec()
-	_capture_pid = OS.create_process(exe, _capture_cmd, false)
+	var launched:Dictionary = OS.execute_with_pipe( exe, _capture_cmd, false )
+	var pid_v:Variant = launched.get( "pid", -1 )
+	_capture_pid = pid_v if pid_v is int else -1
+	var out_v:Variant = launched.get( "stdio" )
+	if out_v is FileAccess:
+		_capture_out = out_v
+	var err_v:Variant = launched.get( "stderr" )
+	if err_v is FileAccess:
+		_capture_err = err_v
 	if _capture_pid < 0:
 		_restore_profiler()
 		session.log( Log.Level.ERROR, "tracy-capture failed to start")
@@ -189,12 +211,17 @@ func _post() -> Error:
 	_profiler.call(&'set_enabled', false)
 	await _next_iteration()
 
+	# The client commits leftover name bytes once its zone queue stays empty.
+	if _capture_pid >= 0 and OS.is_process_running( _capture_pid ):
+		OS.delay_msec( _NAME_IDLE_MSEC )
+
 	_restore_masks()
 
 	# [code]-s[/code] ends the process. Killing it would drop the file.
 	while _capture_pid >= 0 \
 	and OS.is_process_running(_capture_pid) \
 	and Time.get_ticks_msec() - _capture_launched_msec < _capture_budget_msec:
+		_pull_capture_output()
 		await _next_iteration()
 
 	var still_running:bool = _capture_pid >= 0 \
@@ -207,6 +234,7 @@ func _post() -> Error:
 	_capture_ended_msec = Time.get_ticks_msec()
 	if _disconnect_msec <= 0:
 		_disconnect_msec = _capture_ended_msec
+	_report_capture_output()
 	_report_gap()
 	_remember_pad()
 	_capture_pid = -1
@@ -223,11 +251,22 @@ func _message( text:String ) -> void:
 	_profiler.call( &'message', text )
 
 
+## Capture text for the saved run. The info card shows the same body.
+func _section() -> Dictionary:
+	if _capture_output == "":
+		return {}
+	return {
+		"name": "tracy-capture",
+		"text": _capture_output,
+	}
+
+
 ## Button that opens the trace. A label when the file was not written.
 func _card( slot:Control ) -> void:
 	if _trace_path.is_empty() or not FileAccess.file_exists( _trace_path ):
 		var missing:Label = Label.new()
 		missing.text = "Trace missing"
+		_add_capture_segment( slot )
 		slot.add_child( missing )
 		return
 
@@ -238,7 +277,32 @@ func _card( slot:Control ) -> void:
 	var err:int = button.pressed.connect( _open_trace )
 	if err != OK:
 		push_error( "TracyCapture._card: connect failed (%s)" % error_string( err ) )
+	_add_capture_segment( slot )
 	slot.add_child( button )
+
+
+func _add_capture_segment( slot:Control ) -> void:
+	if _capture_output == "":
+		return
+
+	var title := Label.new()
+	title.text = "tracy-capture"
+	slot.add_child( title )
+
+	var well := PanelContainer.new()
+	well.theme_type_variation = &"ResultLog"
+	well.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var body := RichTextLabel.new()
+	body.theme_type_variation = &"ResultLogText"
+	body.bbcode_enabled = false
+	body.fit_content = true
+	body.scroll_active = false
+	body.selection_enabled = true
+	body.focus_mode = Control.FOCUS_CLICK
+	body.text = _capture_output
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	well.add_child( body )
+	slot.add_child( well )
 
 
 func _open_trace() -> void:
@@ -289,8 +353,9 @@ func _next_iteration() -> void:
 		return
 
 	var loop:MainLoop = Engine.get_main_loop()
-	if loop != null and loop.has_signal( &"iterated" ):
-		await loop.iterated
+	if loop != null \
+	and loop.has_signal( &"iterated" ):
+		await Signal(loop, &"iterated")
 		return
 
 	OS.delay_msec( 1 )
@@ -310,7 +375,8 @@ func _sees_server() -> bool:
 	if _capture_connected:
 		return true
 
-	if _profiler != null and bool( _profiler.call( &"is_server_connected" ) ):
+	if _profiler != null \
+	and _profiler.call( &"is_server_connected" ):
 		_capture_connected = true
 		return true
 
@@ -582,6 +648,14 @@ static func _python_exe() -> String:
 	return _saved_or_env( configured, "TRACY_PYTHON", false )
 
 
+## True when the strip scripts should rewrite the saved capture.
+static func _capture_crop() -> bool:
+	var opts:TracyOpts = _opts()
+	if opts == null:
+		return true
+	return opts.capture_crop
+
+
 ## Folder of both crop scripts, or [code]TRACY_SCRIPTS[/code] when the saved path is empty.
 static func _tracy_script_dir() -> String:
 	var opts:TracyOpts = _opts()
@@ -678,13 +752,71 @@ func _restore_profiler() -> void:
 ## End a capture that will not save.
 func _stop_capture() -> void:
 	# [method OS.kill] does not flush the trace. Use it only when the process failed to connect.
+	_pull_capture_output()
 	if _capture_pid >= 0 \
 	and OS.is_process_running(_capture_pid):
 		var killed:Error = OS.kill(_capture_pid)
 		if killed != OK:
 			session.log( Log.Level.ERROR, "tracy-capture did not die")
+	_report_capture_output()
 	_capture_pid = -1
 	_restore_profiler()
+
+
+## Read whatever tracy-capture has already written.
+func _pull_capture_output() -> void:
+	# The write end is gone once the process exits. Peeking that pipe reports
+	# an error and drops whatever is still in it.
+	var closed:bool = _capture_pid < 0 or not OS.is_process_running( _capture_pid )
+	_pull_pipe( _capture_out, closed )
+	_pull_pipe( _capture_err, closed )
+
+
+func _pull_pipe( pipe:FileAccess, closed:bool ) -> void:
+	if pipe == null or not pipe.is_open():
+		return
+
+	if not closed:
+		var available:int = pipe.get_length()
+		if available <= 0:
+			return
+		var live:PackedByteArray = pipe.get_buffer( available )
+		if live.is_empty():
+			return
+		_capture_log += live.get_string_from_utf8()
+		return
+
+	while true:
+		var chunk:PackedByteArray = pipe.get_buffer( _PIPE_READ )
+		if chunk.is_empty():
+			return
+		_capture_log += chunk.get_string_from_utf8()
+		if chunk.size() < _PIPE_READ:
+			return
+
+
+## Keep the capture process output for the info card and close the pipes.
+func _report_capture_output() -> void:
+	_pull_capture_output()
+	_capture_output = _plain_capture( _capture_log )
+	_capture_log = ""
+	_close_capture_pipe( _capture_out )
+	_close_capture_pipe( _capture_err )
+	_capture_out = null
+	_capture_err = null
+
+
+func _close_capture_pipe( pipe:FileAccess ) -> void:
+	if pipe != null and pipe.is_open():
+		pipe.close()
+
+
+func _plain_capture( text:String ) -> String:
+	var flat:String = text.replace( "\r\n", "\n" ).replace( "\r", "\n" )
+	var ansi := RegEx.new()
+	if ansi.compile( "\u001b\\[[0-9;]*[A-Za-z]" ) == OK:
+		flat = ansi.sub( flat, "", true )
+	return flat.strip_edges()
 
 
 #endregion Profiler
@@ -804,6 +936,9 @@ func _crop_trace() -> Error:
 	if _trace_path.is_empty() or not FileAccess.file_exists(_trace_path):
 		session.log( Log.Level.ERROR, "tracy capture was not saved")
 		return ERR_FILE_NOT_FOUND
+	if not _capture_crop():
+		session.log( Log.Level.NOTICE, "crop off. raw capture left at " + _trace_path )
+		return OK
 	var python:String = _python_exe()
 	if python.is_empty():
 		# Trimming is optional. The raw capture is still a successful result.

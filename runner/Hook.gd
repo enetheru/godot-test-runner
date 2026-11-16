@@ -13,8 +13,8 @@ extends RefCounted
 ##
 ## The runner calls [method pre] and [method post], then waits on
 ## [signal settled]. It does not name the subclass. [method _card] may add
-## controls to the result card. [method _message] is a timeline mark and
-## does nothing until a subclass writes it.
+## controls to the result card. [method _section] may add a saved block.
+## [method _message] is a timeline mark and does nothing until a subclass writes it.
 ## [method _hook_opts] names the options script, or returns null.
 ## [member TR_CaseSession.hook_paths] names extra scripts for that run.
 ## [method TR_Case._configure] may append another hook before pre.
@@ -84,6 +84,12 @@ func _message( _text:String ) -> void:
 ## Add controls to the result card. [param slot] is an empty box on that card. The default adds nothing.
 func _card( _slot:Control ) -> void:
 	pass
+
+
+## Saved block for this hook. [code]name[/code] is the title and [code]text[/code] is the body.
+## An empty title or an empty body is left out of the log. The default adds nothing.
+func _section() -> Dictionary:
+	return {}
 
 
 ## Options script for this hook. Null when the hook has no options.

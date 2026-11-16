@@ -167,6 +167,9 @@ var reason:String = ""
 ## Lines [method _note] stored for the report.
 var output:PackedStringArray = PackedStringArray()
 
+## Hook blocks from [method TR_Hook._section]. Each entry is [code]name[/code] and [code]text[/code].
+var sections:Array = []
+
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
@@ -528,6 +531,7 @@ static func run_editor(
 		"retcode": session.runcode,
 		"status": label,
 		"output": _cap_lines( lines ),
+		"sections": session.sections.duplicate( true ),
 	}
 
 
@@ -1140,6 +1144,7 @@ func _finish_await() -> void:
 	_release_hooks()
 
 func _release_hooks() -> void:
+	_collect_sections()
 	_fill_card()
 	# A hook may hold this session. Dropping both sides breaks that cycle.
 	for hook:TR_Hook in hooks:
@@ -1147,6 +1152,20 @@ func _release_hooks() -> void:
 	hooks = []
 	_live = []
 	card = null
+
+
+## Copy each hook block before [method TR_Hook.release] drops the owner.
+func _collect_sections() -> void:
+	for hook:TR_Hook in hooks:
+		var got:Variant = hook._section()
+		if not got is Dictionary:
+			continue
+		var row:Dictionary = got
+		var title:String = str( row.get( "name", "" ) ).strip_edges()
+		var text:String = str( row.get( "text", "" ) ).strip_edges()
+		if title == "" or text == "":
+			continue
+		sections.append( { "name": title, "text": text } )
 
 
 ## Each hook may add controls to [member card]. An empty slot stays hidden.

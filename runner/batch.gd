@@ -224,6 +224,7 @@ func _run_case( script:GDScript, entry:Dictionary ) -> Dictionary:
 	entry["retcode"] = ran["retcode"]
 	entry["status"] = ran["status"]
 	entry["output"] = ran["output"]
+	_keep_sections( entry, ran )
 	return entry
 
 
@@ -248,21 +249,17 @@ func _run_strategy( script:GDScript, entry:Dictionary ) -> Dictionary:
 	entry["retcode"] = ran["retcode"]
 	entry["status"] = ran["status"]
 	entry["output"] = ran["output"]
+	_keep_sections( entry, ran )
 	return entry
 
 
+func _keep_sections( entry:Dictionary, ran:Dictionary ) -> void:
+	var got:Variant = ran.get( "sections", [] )
+	if got is Array:
+		var rows:Array = got
+		if not rows.is_empty():
+			entry["sections"] = rows
+
+
 func _group_for_path( script_path:String ) -> String:
-	var best:String = ""
-	var best_len:int = -1
-	for g:Variant in service.groups:
-		var gd:Dictionary = g
-		var folder:String = str( gd.get( "folder", "" ) )
-		if script_path.begins_with( folder + "/" ) \
-		or script_path.begins_with( folder + "\\" ):
-			if folder.length() > best_len:
-				best = str( gd.get( "group", "" ) )
-				best_len = folder.length()
-	if not best.is_empty():
-		return best
-	var parent:String = script_path.get_base_dir().get_file()
-	return parent.to_pascal_case()
+	return service.group_for_path( script_path )

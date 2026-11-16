@@ -51,7 +51,7 @@ var is_running:bool = false
 ## Last batch payload. Command Server reads this.
 var last_results:Dictionary = {}
 
-## Log written beside [member last_results]. Empty until a batch finishes.
+## Log written beside [member last_results]. Empty until a run finishes.
 var last_log_path:String = ""
 
 
@@ -182,6 +182,66 @@ func store_results( results:Dictionary, run_id:String ) -> void:
 	_write_text( text_path, _format_log( results ) )
 
 
+## Write one editor run into [constant RESULTS_DIR]. A batch writes its own file.
+func store_editor_run( script_path:String, ran:Dictionary ) -> void:
+	var stamp:String = Time.get_datetime_string_from_system( false, true )
+	stamp = stamp.replace( ":", "-" ).replace( " ", "_" )
+	var run_id:String = "run_%s" % stamp
+	var retcode:int = TR_CaseSession.TEST_FAILED
+	var got:Variant = ran.get( "retcode", TR_CaseSession.TEST_FAILED )
+	if got is int:
+		retcode = got
+	var passed:bool = retcode == TR_CaseSession.TEST_OK
+	var output:Array = []
+	var raw:Variant = ran.get( "output", [] )
+	if raw is Array:
+		output = raw
+	var entry:Dictionary = {
+		"path": script_path,
+		"group": group_for_path( script_path ),
+		"retcode": retcode,
+		"status": str( ran.get( "status", "FAILED" ) ),
+		"output": output,
+	}
+	var got_sections:Variant = ran.get( "sections", [] )
+	if got_sections is Array:
+		var rows:Array = got_sections
+		if not rows.is_empty():
+			entry["sections"] = rows
+	var results:Dictionary = {
+		"ok": passed,
+		"ran": 1,
+		"passed": 1 if passed else 0,
+		"failed": 0 if passed else 1,
+		"lvl": lvl,
+		"parallel": false,
+		"run_id": run_id,
+		"log_path": "",
+		"tests": [ entry ],
+	}
+	store_results( results, run_id )
+	last_results = results
+	last_log_path = str( results.get( "log_path", "" ) )
+
+
+## Group whose folder contains [param script_path]. The parent folder name otherwise.
+func group_for_path( script_path:String ) -> String:
+	var best:String = ""
+	var best_len:int = -1
+	for g:Variant in groups:
+		var gd:Dictionary = g
+		var folder:String = str( gd.get( "folder", "" ) )
+		if script_path.begins_with( folder + "/" ) \
+		or script_path.begins_with( folder + "\\" ):
+			if folder.length() > best_len:
+				best = str( gd.get( "group", "" ) )
+				best_len = folder.length()
+	if not best.is_empty():
+		return best
+	var parent:String = script_path.get_base_dir().get_file()
+	return parent.to_pascal_case()
+
+
 ## Format list_tests for human TCP reply (non-JSON).
 func format_list_text() -> String:
 	var list:Array = list_tests()
@@ -299,6 +359,12 @@ func format_results_reply( results:Dictionary, heading:String = "TESTS_RUN compl
 		] )
 		for o:Variant in td.get( "output", [] ):
 			_n = lines.append( "\t%s" % _color_output_line( str( o ) ) )
+		for extra:Variant in _section_lines( td.get( "sections", [] ) ):
+			var extra_text:String = str( extra )
+			if extra_text == "":
+				_n = lines.append( "" )
+			else:
+				_n = lines.append( "\t%s" % extra_text )
 	if dumped and tests_v.size() > 1:
 		var failed:int = 0
 		failed = results.get( "failed", 0 )
@@ -539,7 +605,30 @@ func _format_log( results:Dictionary ) -> String:
 		] )
 		for line:Variant in td.get( "output", [] ):
 			lines.append( str( line ) )
+		for extra:Variant in _section_lines( td.get( "sections", [] ) ):
+			lines.append( str( extra ) )
 	return "\n".join( lines )
+
+
+## Lines for hook blocks. A blank line, then a title, then the body.
+func _section_lines( sections:Variant ) -> Array:
+	var lines:Array = []
+	if not sections is Array:
+		return lines
+	var rows:Array = sections
+	for row:Variant in rows:
+		if not row is Dictionary:
+			continue
+		var hd:Dictionary = row
+		var title:String = str( hd.get( "name", "" ) ).strip_edges()
+		var text:String = str( hd.get( "text", "" ) ).strip_edges()
+		if title == "" or text == "":
+			continue
+		lines.append( "" )
+		lines.append( "--- %s ---" % title )
+		for part:String in text.split( "\n" ):
+			lines.append( part )
+	return lines
 
 
 func _write_text( path:String, text:String ) -> void:

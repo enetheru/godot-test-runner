@@ -596,6 +596,7 @@ func run_case( script:GDScript, result:TestResult, info_box:InfoBox ) -> void:
 	_apply_opts()
 	var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR if Engine.is_editor_hint() else TR_CaseSession.Host.PLAY
 	var ran:Dictionary = await TR_CaseSession.run_editor( script, get_tree(), host, "", info_box.hook_slot() )
+	_store_editor_run( script.resource_path, ran )
 	var code_v:Variant = ran.get( "retcode", TR_CaseSession.TEST_FAILED )
 	result.retcode = code_v if code_v is int else TR_CaseSession.TEST_FAILED
 	result.status = str( ran.get( "status", "FAILED" ) )
@@ -619,6 +620,7 @@ func run_strategy( script:GDScript, result:TestResult ) -> void:
 	_apply_opts()
 	var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR if Engine.is_editor_hint() else TR_CaseSession.Host.PLAY
 	var ran:Dictionary = await TR_StrategySession.run_editor( script, get_tree(), host, script.resource_path )
+	_store_editor_run( script.resource_path, ran )
 	var code_v:Variant = ran.get( "retcode", TR_CaseSession.TEST_FAILED )
 	result.retcode = code_v if code_v is int else TR_CaseSession.TEST_FAILED
 	result.status = str( ran.get( "status", "FAILED" ) )
@@ -676,6 +678,13 @@ func _clear_stored_results( defs:Array ) -> void:
 		var test_def:TestDef = def_v
 		test_def.results.clear()
 		_clear_stored_results( test_def.children )
+
+
+func _store_editor_run( script_path:String, ran:Dictionary ) -> void:
+	if not is_instance_valid( _service ) \
+	or not _service.has_method( &"store_editor_run" ):
+		return
+	_service.call( &"store_editor_run", script_path, ran )
 
 
 ## Copy [member opts] onto the service.

@@ -81,6 +81,15 @@ func                        ________PROPERTIES_______              ()->void:pass
 		emit_changed()
 
 
+## Run the strip scripts on the saved capture. Off leaves the raw file.
+@export var capture_crop:bool = true:
+	set( value ):
+		if capture_crop == value:
+			return
+		capture_crop = value
+		emit_changed()
+
+
 @export_subgroup( "Pad", "pad_" )
 ## Seconds added to the declared budget for the tracy-capture window.
 ## A finished capture with setup, body, and cleanup replaces this with the measured mean.
