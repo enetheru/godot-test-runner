@@ -21,6 +21,10 @@ const TracyOpts = preload( "tracy_opts.gd" )
 # After silence, before the socket drops. Five of the client's 10 ms idle polls.
 const _NAME_IDLE_MSEC:int = 50
 
+# Ctrl+C on the capture's own console. Same stop as -s: the process writes the file.
+# Exit 4 means the console is shared, so the signal is not sent.
+const _SIGINT_CODE:String = "import ctypes,time;k=ctypes.windll.kernel32;u=ctypes.c_uint32;k.AttachConsole.argtypes=[u];k.GenerateConsoleCtrlEvent.argtypes=[u,u];k.SetConsoleCtrlHandler.argtypes=[ctypes.c_void_p,ctypes.c_bool];k.GetConsoleProcessList.argtypes=[ctypes.POINTER(u),u];k.GetConsoleProcessList.restype=u;pid=%d;k.FreeConsole();ok=k.AttachConsole(pid);buf=(u*32)();n=k.GetConsoleProcessList(buf,32) if ok else 0;me=k.GetCurrentProcessId();shared=any(buf[i] not in (me,pid) for i in range(n));k.SetConsoleCtrlHandler(None,True);sent=k.GenerateConsoleCtrlEvent(0,0) if ok and not shared else 0;time.sleep(0.2);k.FreeConsole();raise SystemExit(2 if not ok else 4 if shared else 0 if sent else 3)"
+
 # One read from a capture pipe whose write end has already closed.
 const _PIPE_READ:int = 65536
 
@@ -217,7 +221,9 @@ func _post() -> Error:
 
 	_restore_masks()
 
-	# [code]-s[/code] ends the process. Killing it would drop the file.
+	# [code]SIGINT[/code] is the stop [code]-s[/code] uses. The process writes the file, then exits.
+	_signal_capture()
+
 	while _capture_pid >= 0 \
 	and OS.is_process_running(_capture_pid) \
 	and Time.get_ticks_msec() - _capture_launched_msec < _capture_budget_msec:
@@ -747,6 +753,38 @@ func _restore_profiler() -> void:
 		_restore_masks()
 		_profiler.call(&'set_enabled', _profiler_was_enabled)
 	_profiler = null
+
+
+## Stop a connected capture so [code]-s[/code] does not have to run out.
+## The helper attaches to that process's console and sends Ctrl+C.
+## A shared console is refused: the signal would hit every process on it.
+func _signal_capture() -> void:
+	if _capture_pid < 0 \
+	or not OS.is_process_running( _capture_pid ):
+		return
+
+	var python:String = _python_exe()
+	if python.is_empty():
+		return
+
+	var captured:Array = []
+	var exit_code:int = OS.execute(
+			python,
+			PackedStringArray([ "-c", _SIGINT_CODE % _capture_pid ]),
+			captured,
+			true )
+	if exit_code == 0:
+		return
+
+	var detail:String = ""
+	for chunk:Variant in captured:
+		if chunk is String:
+			detail += chunk
+	detail = detail.strip_edges()
+	if detail.is_empty():
+		session.log( Log.Level.WARNING, "tracy-capture stop signal failed (%d)" % exit_code )
+		return
+	session.log( Log.Level.WARNING, "tracy-capture stop signal failed (%d) %s" % [exit_code, detail] )
 
 
 ## End a capture that will not save.
