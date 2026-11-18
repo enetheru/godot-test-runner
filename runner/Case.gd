@@ -1,4 +1,5 @@
 @tool
+@abstract
 class_name TR_Case
 extends RefCounted
 
@@ -32,6 +33,8 @@ extends RefCounted
 ## calls below. [method TR_Hook.post] runs after those calls, including a
 ## timeout. A non-OK post fails a passing run.
 
+const Status = TR_CaseSession.Status
+
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
@@ -42,6 +45,8 @@ func                        ________PROPERTIES_______              ()->void:pass
 
 ## Record that built this case. Assigned before [method _configure].
 var session: TR_CaseSession
+
+static var config:Dictionary = {}
 
 
 #            ██    ██ ██ ██████  ████████ ██    ██  █████  ██                  #
@@ -66,13 +71,13 @@ func _configure() -> void:
 	pass
 
 
-func _setup() -> Error:
+func _setup() -> int:
 	return OK
 
 
-func _run_test() -> int:
-	return TR_CaseSession.TEST_OK
+@abstract
+func _run_test() -> int
 
 
-func _cleanup() -> Error:
+func _cleanup() -> int:
 	return OK

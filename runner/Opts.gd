@@ -344,9 +344,10 @@ static func _scan_hook_dir( folder_path:String, depth:int, visited:Dictionary ) 
 	var file_names:PackedStringArray = DirAccess.get_files_at( folder_path )
 	file_names.sort()
 	for file_name:String in file_names:
-		if not file_name.ends_with( ".gd" ):
+		var script_name:String = _hook_script_name( file_name )
+		if script_name.is_empty():
 			continue
-		_consider_hook( folder_path.path_join( file_name ) )
+		_consider_hook( folder_path.path_join( script_name ) )
 
 	if depth == _MAX_HOOK_SCAN_DEPTH:
 		return
@@ -357,6 +358,17 @@ static func _scan_hook_dir( folder_path:String, depth:int, visited:Dictionary ) 
 		if folder_name.is_empty() or folder_name.begins_with( "." ):
 			continue
 		_scan_hook_dir( folder_path.path_join( folder_name ), depth + 1, visited )
+
+
+## Editor folders list [code].gd[/code]. An exported pack lists [code].gdc[/code] and [code].gd.remap[/code].
+static func _hook_script_name( file_name:String ) -> String:
+	if file_name.ends_with( ".gd.remap" ):
+		return file_name.trim_suffix( ".remap" )
+	if file_name.ends_with( ".gdc" ):
+		return file_name.trim_suffix( "c" )
+	if file_name.ends_with( ".gd" ):
+		return file_name
+	return ""
 
 
 static func _consider_hook( script_path:String ) -> void:

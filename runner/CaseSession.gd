@@ -82,6 +82,17 @@ enum Launch {
 	HEADLESS,
 }
 
+## Short result word: pass, fail, timeout, or refused.
+enum Status {
+	FAIL,
+	PASS,
+	TIMEOUT,
+	REFUSED,
+	CLEANUP_FAILED,
+	SETUP_FAILED,
+	UNKNOWN
+}
+
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
@@ -159,7 +170,7 @@ var cleanup_s:float = -1.0
 var runcode:int = TEST_FAILED
 
 ## Short result word: pass, fail, timeout, or refused.
-var status:String = ""
+var status:Status = Status.UNKNOWN
 
 ## Why a refused run did not start. Empty once a run has started.
 var reason:String = ""
@@ -179,9 +190,9 @@ var sections:Array = []
 func                        __________EVENTS_________              ()->void:pass
 
 func _on_clock() -> void:
-	if status != "":
+	if status != Status.UNKNOWN:
 		return
-	status = "timeout"
+	status = Status.TIMEOUT
 	runcode = TEST_FAILED
 	_note( "timeout" )
 
@@ -493,7 +504,7 @@ func                        __Run____________________              ()->void:pass
 func refuse( why:String, script_path:String = "" ) -> void:
 	_prepare( script_path )
 
-	status = "refused"
+	status = Status.REFUSED
 	reason = why
 	runcode = TEST_FAILED
 	_close()
@@ -502,12 +513,11 @@ func refuse( why:String, script_path:String = "" ) -> void:
 ## One editor run. [code]ok[/code] is false when the case never started.
 ## [code]status[/code] is OK, FAILED, or TIMEOUT.
 static func run_editor(
-		script:GDScript,
-		scene_tree:SceneTree,
-		run_host:Host = Host.EDITOR,
-		path:String = "",
-		slot:Control = null
-		) -> Dictionary:
+			script:GDScript,
+			scene_tree:SceneTree,
+			run_host:Host = Host.EDITOR,
+			path:String = "",
+			slot:Control = null ) -> Dictionary:
 	var session:TR_CaseSession = new()
 	session.host = run_host
 	session.card = slot
@@ -521,7 +531,7 @@ static func run_editor(
 
 	await session.run_await( body )
 	var label:String = "OK" if session.runcode == TEST_OK else "FAILED"
-	if session.status == "timeout":
+	if session.status == Status.TIMEOUT:
 		label = "TIMEOUT"
 	var lines:Array = []
 	for row:String in session.line().split( "\n" ):
@@ -571,50 +581,51 @@ func run_sync( case:TR_Case ) -> void:
 	harness_mark_msec = Time.get_ticks_msec()
 	_arm()
 	var setup_t:int = Time.get_ticks_msec()
-	var setup_v:Variant = case._setup()
-	setup_s = _elapsed( setup_t )
+	var setup_v:int = case._setup()
+	setup_s = ( Time.get_ticks_msec() - setup_t ) / 1000.0
 	if typeof( setup_v ) != TYPE_INT:
 		_awaited()
 		_finish_sync()
 		return
 
-	if status == "timeout":
+	if status == Status.TIMEOUT:
 		_finish_sync()
 		return
 
-	if whole( setup_v ) != OK:
-		status = "setup failed"
+	if setup_v != OK:
+		status = Status.SETUP_FAILED
 		runcode = TEST_FAILED
 		_finish_sync()
 		return
 
 	runcode = TEST_OK
 	var body_t:int = Time.get_ticks_msec()
-	var body_v:Variant = case._run_test()
-	run_s = _elapsed( body_t )
+	var body_v:int = case._run_test()
+	run_s = ( Time.get_ticks_msec() - body_t ) / 1000.0
 	if typeof( body_v ) != TYPE_INT:
 		_awaited()
 		_finish_sync()
 		return
 
-	if status == "timeout":
+	if status == Status.TIMEOUT:
 		_finish_sync()
 		return
 
 	if runcode == TEST_OK:
-		runcode = whole( body_v )
-	status = "pass" if runcode == TEST_OK else "fail"
+		runcode = body_v
+	status = Status.PASS if runcode == TEST_OK else Status.FAIL
 
 	var cleanup_t:int = Time.get_ticks_msec()
-	var cleanup_v:Variant = case._cleanup()
-	cleanup_s = _elapsed( cleanup_t )
+	var cleanup_v:int = case._cleanup()
+	cleanup_s = ( Time.get_ticks_msec() - cleanup_t ) / 1000.0
 	if typeof( cleanup_v ) != TYPE_INT:
 		_awaited()
 		_finish_sync()
 		return
 
-	if whole( cleanup_v ) != OK and status == "pass":
-		status = "cleanup failed"
+	if cleanup_v != OK \
+	and status == Status.PASS:
+		status = Status.CLEANUP_FAILED
 		runcode = TEST_FAILED
 	_finish_sync()
 
@@ -635,44 +646,52 @@ func run_await( case:TR_Case ) -> void:
 
 	harness_mark_msec = Time.get_ticks_msec()
 	_arm()
-	# Timed in _timed. A stamp kept in this function is an Object after the next await.
-	var setup_pack:Array = await _timed( case._setup )
-	setup_s = setup_pack[0]
-	var setup_err:Error = setup_pack[1]
-	if status == "timeout":
+
+	var setup_start:int = Time.get_ticks_msec()
+	@warning_ignore("redundant_await")
+	var setup_err:int = await case._setup()
+	setup_s = ( Time.get_ticks_msec() - setup_start ) / 1000.0
+
+	if status == Status.TIMEOUT:
 		await _finish_await()
 		return
 
 	if setup_err != OK:
-		status = "setup failed"
+		status = Status.SETUP_FAILED
 		runcode = TEST_FAILED
 		await _finish_await()
 		return
 
 	runcode = TEST_OK
-	var body_pack:Array = await _timed( case._run_test )
-	run_s = body_pack[0]
-	var returned:int = body_pack[1]
-	if status == "timeout":
+
+	var run_start:int = Time.get_ticks_msec()
+	@warning_ignore("redundant_await")
+	var run_err:int = await case._run_test()
+	run_s = ( Time.get_ticks_msec() - run_start ) / 1000.0
+
+	if status == Status.TIMEOUT:
 		await _finish_await()
 		return
 
 	if runcode == TEST_OK:
-		runcode = returned
-	status = "pass" if runcode == TEST_OK else "fail"
+		runcode = run_err
+	status = Status.PASS if runcode == TEST_OK else Status.FAIL
 
-	var cleanup_pack:Array = await _timed( case._cleanup )
-	cleanup_s = cleanup_pack[0]
-	var cleanup_err:Error = cleanup_pack[1]
-	if status != "timeout" and cleanup_err != OK and status == "pass":
-		status = "cleanup failed"
+
+	var clean_start:int = Time.get_ticks_msec()
+	@warning_ignore("redundant_await")
+	var clean_err:int = await case._cleanup()
+	cleanup_s = ( Time.get_ticks_msec() - clean_start ) / 1000.0
+
+	if status != Status.TIMEOUT and clean_err != OK and status == Status.PASS:
+		status = Status.CLEANUP_FAILED
 		runcode = TEST_FAILED
 	await _finish_await()
 
 
 func line() -> String:
 	var text:String = "case status=%s runcode=%d host=%s flavour=%s hint=%s" % [
-		status, runcode, _host_name(), flavour, hint,
+		Status.find_key(status), runcode, _host_name(), flavour, hint,
 	]
 	if reason != "":
 		text += " reason=%s" % reason
@@ -776,12 +795,6 @@ static func script_seconds( scr:Script, key:String, fallback:float ) -> float:
 		return float( counted )
 
 	return fallback
-
-## [param value] is the int the phase already returned. A non-int is a programmer bug.
-static func whole( value:Variant ) -> int:
-	assert( value is int )
-	var number:int = value
-	return number
 
 #endregion Scripts
 
@@ -894,7 +907,7 @@ func _open( case:TR_Case ) -> bool:
 	and tree == null:
 		return _deny( "needs_tree" )
 
-	budget_s = script_seconds( scr, "BUDGET_S", 5.0 )
+	budget_s = case.config.get(&"budget_s", 5.0)
 	return true
 
 
@@ -932,7 +945,7 @@ func _install_hooks() -> bool:
 	if err.is_empty():
 		err = _load_hook_paths( seen, optional, false )
 	if not err.is_empty():
-		status = "fail"
+		status = Status.FAIL
 		runcode = TEST_FAILED
 		_note( "hook failed to load %s" % err )
 		_close()
@@ -1023,7 +1036,7 @@ func _arm() -> void:
 
 #endregion Open
 
-#region Phases - The tree host awaits inside _timed.
+#region Phases
 #MARK: Phases
 func                        __Phases_________________              ()->void:pass
 # │ ___ _
@@ -1045,7 +1058,7 @@ func _pre_sync() -> bool:
 			return false
 
 		if hook.get_retcode() != OK:
-			status = "fail"
+			status = Status.FAIL
 			runcode = TEST_FAILED
 			_note( "hooks._pre() failed" )
 			_close()
@@ -1066,7 +1079,7 @@ func _pre_await() -> bool:
 		if not hook.is_finished():
 			await hook.settled
 		if hook.get_retcode() != OK:
-			status = "fail"
+			status = Status.FAIL
 			runcode = TEST_FAILED
 			_note( "hooks._pre() failed" )
 			_close()
@@ -1078,7 +1091,7 @@ func _pre_await() -> bool:
 
 
 func _awaited() -> void:
-	status = "refused"
+	status = Status.REFUSED
 	reason = "awaited without a tree"
 	runcode = TEST_FAILED
 
@@ -1092,28 +1105,15 @@ func _post_sync() -> void:
 		@warning_ignore( "missing_await" )
 		hook.post()
 		if not hook.is_finished():
-			if status != "refused":
+			if status != Status.REFUSED:
 				_awaited()
 			hook.drop_wait()
 			return
 
 		if hook.get_retcode() != OK and runcode == TEST_OK:
-			status = "fail"
+			status = Status.FAIL
 			runcode = TEST_FAILED
 			_note( "hooks._post() failed" )
-
-
-# One await, then the length. run_await cannot hold the stamp itself.
-func _timed( work:Callable ) -> Array:
-	var started:int = Time.get_ticks_msec()
-	@warning_ignore( "redundant_await" )
-	var result:Variant = await work.call()
-
-	return [ _elapsed( started ), result ]
-
-
-func _elapsed( started:int ) -> float:
-	return ( Time.get_ticks_msec() - started ) / 1000.0
 
 
 func _finish_sync() -> void:
@@ -1137,7 +1137,7 @@ func _finish_await() -> void:
 		if not hook.is_finished():
 			await hook.settled
 		if hook.get_retcode() != OK and runcode == TEST_OK:
-			status = "fail"
+			status = Status.FAIL
 			runcode = TEST_FAILED
 			_note( "hooks._post() failed" )
 
@@ -1170,7 +1170,8 @@ func _collect_sections() -> void:
 
 ## Each hook may add controls to [member card]. An empty slot stays hidden.
 func _fill_card() -> void:
-	if card == null or not is_instance_valid( card ):
+	if card == null \
+	or not is_instance_valid( card ):
 		return
 
 	for hook:TR_Hook in hooks:

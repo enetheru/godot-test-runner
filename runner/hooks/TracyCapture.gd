@@ -194,7 +194,8 @@ func _pre() -> Error:
 	_arm_recording()
 	# set_enabled lands on the next frame mark. That mark is the platform
 	# loop, whether or not a scene tree is running.
-	await _next_iteration()
+	if Engine.is_editor_hint():
+		await _next_iteration()
 	_listen_server_disconnected()
 	return OK
 
@@ -213,10 +214,12 @@ func _post() -> Error:
 	# Silence before the wait. The next frame mark applies it.
 	_arm_profiler = false
 	_profiler.call(&'set_enabled', false)
-	await _next_iteration()
+	if Engine.is_editor_hint():
+		await _next_iteration()
 
 	# The client commits leftover name bytes once its zone queue stays empty.
-	if _capture_pid >= 0 and OS.is_process_running( _capture_pid ):
+	if _capture_pid >= 0 \
+	and OS.is_process_running( _capture_pid ):
 		OS.delay_msec( _NAME_IDLE_MSEC )
 
 	_restore_masks()
@@ -228,7 +231,8 @@ func _post() -> Error:
 	and OS.is_process_running(_capture_pid) \
 	and Time.get_ticks_msec() - _capture_launched_msec < _capture_budget_msec:
 		_pull_capture_output()
-		await _next_iteration()
+		if Engine.is_editor_hint():
+			await _next_iteration()
 
 	var still_running:bool = _capture_pid >= 0 \
 	and OS.is_process_running(_capture_pid)

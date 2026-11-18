@@ -11,6 +11,7 @@ extends RefCounted
 ## line for a child that does not run. [code]hook_plant[/code] is true when
 ## the plant itself is the pre or post hook.
 
+const Status = TR_CaseSession.Status
 
 func _title() -> String:
 	return ""
@@ -25,9 +26,9 @@ func _children() -> Array:
 
 
 ## True when [param got] is the status this child was built to produce.
-func _accept( child:Dictionary, got:String ) -> bool:
-	var expect:String = str( child.get( "expect", "" ) )
-	if expect == "":
-		expect = "pass"
+func _accept( child:Dictionary, got:Status ) -> bool:
+	var expect:Status = child.get( "expect", Status.UNKNOWN )
+	if expect == Status.UNKNOWN:
+		expect = Status.PASS
 
 	return got == expect

@@ -62,6 +62,7 @@ func _process( _delta: float ) -> bool:
 
 	if not _started:
 		_started = true
+		@warning_ignore("missing_await")
 		_drive()
 		return false
 
@@ -79,7 +80,8 @@ func _drive() -> void:
 
 
 func _run_path( path: String ) -> void:
-	if TR_StrategySession.is_dir( path ) or TR_StrategySession.is_strategy_path( path ):
+	if TR_StrategySession.is_dir( path ) \
+	or TR_StrategySession.is_strategy_path( path ):
 		var walk := TR_StrategySession.new()
 		walk.host = CaseSessionScript.Host.SCRIPT
 		await walk.run_path_await( path )

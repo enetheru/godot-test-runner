@@ -8,6 +8,8 @@ extends RefCounted
 ## again. The host is the one the starter set. The result line matches a
 ## case report so the panel, play, and the script host can read it.
 
+const Status = TR_CaseSession.Status
+
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
@@ -20,7 +22,7 @@ var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR
 
 var tree:SceneTree
 
-var status:String = ""
+var status:Status = Status.UNKNOWN
 
 var runcode:int = TR_CaseSession.TEST_FAILED
 
@@ -152,7 +154,7 @@ func line() -> String:
 		host_name = "script"
 
 	var text:String = "case status=%s runcode=%d host=%s flavour=%s hint=%s" % [
-		status, runcode, host_name, flavour, hint,
+		Status.find_key(status), runcode, host_name, flavour, hint,
 	]
 	if case_path != "":
 		text += " path=%s" % case_path
@@ -165,7 +167,7 @@ func line() -> String:
 
 func _begin( path:String ) -> void:
 	runcode = TR_CaseSession.TEST_OK
-	status = ""
+	status = Status.UNKNOWN
 	output = PackedStringArray()
 	sections = []
 	case_path = path
@@ -185,7 +187,7 @@ func _dispatch_sync( path:String ) -> void:
 	if TR_CaseSession.is_case_path( path ):
 		var ran:TR_CaseSession = _run_case_path_sync( path )
 		_absorb( ran.sections )
-		_take( path.get_file(), "pass", ran.status, ran.output, false )
+		_take( path.get_file(), Status.PASS, ran.status, ran.output, false )
 		return
 
 	runcode = TR_CaseSession.TEST_FAILED
@@ -204,7 +206,7 @@ func _dispatch_await( path:String ) -> void:
 	if TR_CaseSession.is_case_path( path ):
 		var ran:TR_CaseSession = await _run_case_path_await( path )
 		_absorb( ran.sections )
-		_take( path.get_file(), "pass", ran.status, ran.output, false )
+		_take( path.get_file(), Status.PASS, ran.status, ran.output, false )
 		return
 
 	runcode = TR_CaseSession.TEST_FAILED
@@ -231,14 +233,14 @@ func _walk_names_sync( folder:String ) -> void:
 		var sub:TR_StrategySession = _child_walk()
 		sub.run_path_sync( path )
 		_absorb( sub.sections )
-		_take( file_name, "pass", sub.status, sub.output, false )
+		_take( file_name, Status.PASS, sub.status, sub.output, false )
 
 	for dir_name:String in _child_dirs( folder ):
 		var path:String = folder.path_join( dir_name )
 		var sub:TR_StrategySession = _child_walk()
 		sub.run_path_sync( path )
 		_absorb( sub.sections )
-		_take( dir_name, "pass", sub.status, sub.output, false )
+		_take( dir_name, Status.PASS, sub.status, sub.output, false )
 
 
 func _walk_names_await( folder:String ) -> void:
@@ -247,14 +249,14 @@ func _walk_names_await( folder:String ) -> void:
 		var sub:TR_StrategySession = _child_walk()
 		await sub.run_path_await( path )
 		_absorb( sub.sections )
-		_take( file_name, "pass", sub.status, sub.output, false )
+		_take( file_name, Status.PASS, sub.status, sub.output, false )
 
 	for dir_name:String in _child_dirs( folder ):
 		var path:String = folder.path_join( dir_name )
 		var sub:TR_StrategySession = _child_walk()
 		await sub.run_path_await( path )
 		_absorb( sub.sections )
-		_take( dir_name, "pass", sub.status, sub.output, false )
+		_take( dir_name, Status.PASS, sub.status, sub.output, false )
 
 
 func _strategy_sync( path:String ) -> void:
@@ -293,7 +295,7 @@ func _children_sync( body:TR_StrategyScript, path:String ) -> void:
 			_keep( str( child[ "skip" ] ) )
 			continue
 
-		var ran_status:String = ""
+		var ran_status:Status = Status.UNKNOWN
 		var detail:PackedStringArray = PackedStringArray()
 		if child.get( "case" ) is TR_Case:
 			var plant:TR_Case = child[ "case" ]
@@ -319,8 +321,14 @@ func _children_sync( body:TR_StrategyScript, path:String ) -> void:
 			_keep( "child has no case" )
 			continue
 
-		var expect:String = str( child.get( "expect", "pass" ) )
-		_take( str( child.get( "name", path ) ), expect, ran_status, detail, child.get( "hook_plant", false ) == true )
+		var expect:Status = child.get( &"expect", Status.PASS )
+		var hook_plant:bool = child.get( &"hook_plant", false )
+		_take(
+			str( child.get( &"name", path ) ),
+			expect,
+			ran_status,
+			detail,
+			hook_plant )
 		if not body._accept( child, ran_status ):
 			runcode = TR_CaseSession.TEST_FAILED
 
@@ -335,7 +343,7 @@ func _children_await( body:TR_StrategyScript, path:String ) -> void:
 			_keep( str( child[ "skip" ] ) )
 			continue
 
-		var ran_status:String = ""
+		var ran_status:Status = Status.UNKNOWN
 		var detail:PackedStringArray = PackedStringArray()
 		if child.get( "case" ) is TR_Case:
 			var plant:TR_Case = child[ "case" ]
@@ -361,8 +369,14 @@ func _children_await( body:TR_StrategyScript, path:String ) -> void:
 			_keep( "child has no case" )
 			continue
 
-		var expect:String = str( child.get( "expect", "pass" ) )
-		_take( str( child.get( "name", path ) ), expect, ran_status, detail, child.get( "hook_plant", false ) == true )
+		var expect:Status = child.get( &"expect", Status.PASS )
+		var hook_plant:bool = child.get( &"hook_plant", false )
+		_take(
+			str( child.get( "name", path ) ),
+			expect,
+			ran_status,
+			detail,
+			hook_plant )
 		if not body._accept( child, ran_status ):
 			runcode = TR_CaseSession.TEST_FAILED
 
@@ -460,12 +474,12 @@ func _absorb( rows:Array ) -> void:
 
 func _take(
 		child_name:String,
-		expect:String,
-		got:String,
+		expect:Status,
+		got:Status,
 		detail:PackedStringArray,
 		hook_plant:bool
 		) -> void:
-	var wanted:String = expect if expect != "" else "pass"
+	var wanted:Status = expect if expect != Status.UNKNOWN else Status.PASS
 	_keep( "%s status=%s expected=%s" % [ child_name, got, wanted ] )
 	for row:String in detail:
 		if row.begins_with( "case status=" ):
@@ -524,7 +538,7 @@ func _child_dirs( folder:String ) -> Array[String]:
 
 
 func _seal() -> void:
-	status = "pass" if runcode == TR_CaseSession.TEST_OK else "fail"
+	status = Status.PASS if runcode == TR_CaseSession.TEST_OK else Status.FAIL
 
 
 func _keep( text:String ) -> void:
