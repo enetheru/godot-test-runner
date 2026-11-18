@@ -18,6 +18,8 @@ const CaseInspector = preload( "case_inspector.gd" )
 # Classes
 const TestDef = TestRows.TestDef
 const TestResult = TestRows.TestResult
+const Status = TR_CaseSession.Status
+
 
 # Scenes
 const INFO_BOX = preload( "uid://dt0eqt7nuorql" )
@@ -126,9 +128,11 @@ func _on_run_pressed() -> void:
 	var files := _selection_files()
 	if files.is_empty():
 		return
+
 	var kinds:Array[int] = _checked_run_ids()
 	if kinds.is_empty():
 		return
+
 	_pending_rows = files
 	for kind_id:int in kinds:
 		if _halt_walk or CaseMenu.halt_set:
@@ -144,6 +148,7 @@ func _on_set_changed( _active: bool ) -> void:
 func _apply_run_button() -> void:
 	if not is_node_ready():
 		return
+
 	var active: bool = _walks > 0 or CaseMenu.set_count > 0
 	var cancelling: bool = active and ( ( _walks > 0 and _halt_walk ) or CaseMenu.halt_set )
 	if _run_kind != null:
@@ -154,12 +159,14 @@ func _apply_run_button() -> void:
 		_run_btn.disabled = true
 		_run_btn.tooltip_text = "The current script is still finishing."
 		return
+
 	if active:
 		_run_btn.text = "Cancel"
 		_run_btn.icon = null
 		_run_btn.disabled = false
 		_run_btn.tooltip_text = "After the current script finishes, leave the rest of the set unrun."
 		return
+
 	var picking:bool = Engine.is_editor_hint() and _checked_run_ids().is_empty()
 	_run_btn.text = "Play"
 	_run_btn.icon = _play_icon
@@ -205,8 +212,10 @@ func _on_opts_changed() -> void:
 	_apply_opts()
 	if not is_node_ready():
 		return
+
 	if prev_cases == _case_paths:
 		return
+
 	if is_instance_valid( _service ) and _service.has_method( &"reload" ):
 		_service.call( &"reload" )
 	regenerate_tree()
@@ -224,6 +233,7 @@ func _on_file_picked( item:TreeItem ) -> void:
 	var metadata:Variant = item.get_metadata( 0 )
 	if not metadata:
 		return
+
 	var test_def:TestDef = metadata
 	var file_path:String = _tests_tree.row_path( item )
 	if Engine.is_editor_hint():
@@ -242,11 +252,14 @@ func _on_file_picked( item:TreeItem ) -> void:
 func _popup_case_menu( item:TreeItem, at:Vector2 ) -> void:
 	if not Engine.is_editor_hint():
 		return
+
 	if not is_instance_valid( item ):
 		return
+
 	var files := _tests_tree.files_under( item )
 	if files.is_empty():
 		return
+
 	_pending_rows = files
 	# EditorScript runs these rows. Play and Headless still use the case paths.
 	if not _show_run_menu( _tests_tree.case_paths_of( files ), at, true ):
@@ -256,11 +269,13 @@ func _popup_case_menu( item:TreeItem, at:Vector2 ) -> void:
 func _show_run_menu( paths:PackedStringArray, at:Vector2, run_rows:bool = false ) -> bool:
 	if not Engine.is_editor_hint():
 		return false
+
 	if _run_menu == null:
 		_run_menu = CaseMenu.new()
 	_run_menu.editor_runner = _run_rows_as_editor if run_rows else Callable()
 	if paths.is_empty() and not run_rows:
 		return false
+
 	var popup:PopupMenu = _run_menu.make_run_menu( paths, "Run As" )
 	if popup == null:
 		return false
@@ -381,6 +396,7 @@ func update_stats() -> void:
 			if child_v is TestDef:
 				var child_def:TestDef = child_v
 				stack.append( child_def )
+
 	if _info_items:
 		for child:Node in _info_items.get_children():
 			results += 1
@@ -450,6 +466,7 @@ func _walk_rows( rows:Array[TreeItem] ) -> bool:
 		# The menu counter can drop after one script. This walk is still open.
 		_apply_run_button()
 		await process_test( file_item )
+
 	_walks = maxi( _walks - 1, 0 )
 	if _walks == 0:
 		_halt_walk = false
@@ -465,9 +482,11 @@ func _selection_files() -> Array[TreeItem]:
 func _build_run_kinds() -> void:
 	if _run_kind == null:
 		return
+
 	if not Engine.is_editor_hint():
 		_run_kind.visible = false
 		return
+
 	var popup := _run_kind.get_popup()
 	popup.clear()
 	# The menu draws the mark. It does not change it.
@@ -482,6 +501,7 @@ func _build_run_kinds() -> void:
 		var err:int = popup.index_pressed.connect( _on_run_kind_index_pressed )
 		if err != OK:
 			push_error( "main_panel._build_run_kinds: connect failed (%s)" % error_string( err ) )
+
 	_refresh_run_kind_title()
 	_apply_run_button()
 
@@ -505,20 +525,25 @@ func _on_run_kind_index_pressed( index:int ) -> void:
 func _refresh_run_kind_title() -> void:
 	if _run_kind == null:
 		return
+
 	var labels := PackedStringArray()
 	var popup := _run_kind.get_popup()
 	for index:int in popup.item_count:
 		if not popup.is_item_checked( index ):
 			continue
+
 		if labels.append( popup.get_item_text( index ) ):
 			push_error( "main_panel._refresh_run_kind_title: append failed" )
 			break
+
 	if labels.is_empty():
 		_run_kind.text = "No run"
 		return
+
 	if labels.size() == 1:
 		_run_kind.text = labels[0]
 		return
+
 	_run_kind.text = "%d runs" % labels.size()
 
 
@@ -526,16 +551,19 @@ func _checked_run_ids() -> Array[int]:
 	var ids:Array[int] = []
 	if _run_kind == null or not _run_kind.visible:
 		return ids
+
 	var popup := _run_kind.get_popup()
 	for index:int in popup.item_count:
 		if popup.is_item_checked( index ):
 			ids.append( popup.get_item_id( index ) )
+
 	return ids
 
 
 func process_test( file_item:TreeItem ) -> void:
 	if not _tests_tree.is_file_item( file_item ):
 		return
+
 	var test_def:TestDef = file_item.get_metadata(0)
 	var script_path:String = _tests_tree.row_path( file_item )
 	var case_title:String = ""
@@ -549,6 +577,7 @@ func process_test( file_item:TreeItem ) -> void:
 		var plan:TR_StrategyScript = opened
 		case_title = plan._title().strip_edges()
 		case_description = plan._description().strip_edges()
+
 	var info_box:InfoBox = await create_info( _card_name( script_path, case_title ) )
 	info_box.set_script_path( script_path )
 	info_box.set_description( case_description )
@@ -588,6 +617,7 @@ func _join_lines( rows:Array ) -> String:
 		if parts.append( str( row ) ):
 			push_error( "main_panel._join_lines: append failed" )
 			break
+
 	return "\n".join( parts )
 
 
@@ -597,17 +627,18 @@ func run_case( script:GDScript, result:TestResult, info_box:InfoBox ) -> void:
 	var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR if Engine.is_editor_hint() else TR_CaseSession.Host.PLAY
 	var ran:Dictionary = await TR_CaseSession.run_editor( script, get_tree(), host, "", info_box.hook_slot() )
 	_store_editor_run( script.resource_path, ran )
-	var code_v:Variant = ran.get( "retcode", TR_CaseSession.TEST_FAILED )
-	result.retcode = code_v if code_v is int else TR_CaseSession.TEST_FAILED
-	result.status = str( ran.get( "status", "FAILED" ) )
+	result.retcode = ran.get( &"retcode", TR_CaseSession.TEST_FAILED )
+	result.status = ran.get( &"status", Status.FAIL )
+
 	var lines:PackedStringArray = PackedStringArray()
-	var raw:Variant = ran.get( "output", [] )
+	var raw:Variant = ran.get( &"output", [] )
 	if raw is Array:
 		var rows:Array = raw
 		for row:Variant in rows:
 			if lines.append( str( row ) ):
 				push_error( "main_panel.run_case: append failed" )
 				break
+
 	result.output = []
 	if result.retcode == TR_CaseSession.TEST_OK:
 		for row:String in lines:
@@ -621,11 +652,11 @@ func run_strategy( script:GDScript, result:TestResult ) -> void:
 	var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR if Engine.is_editor_hint() else TR_CaseSession.Host.PLAY
 	var ran:Dictionary = await TR_StrategySession.run_editor( script, get_tree(), host, script.resource_path )
 	_store_editor_run( script.resource_path, ran )
-	var code_v:Variant = ran.get( "retcode", TR_CaseSession.TEST_FAILED )
+	var code_v:Variant = ran.get( &"retcode", TR_CaseSession.TEST_FAILED )
 	result.retcode = code_v if code_v is int else TR_CaseSession.TEST_FAILED
-	result.status = str( ran.get( "status", "FAILED" ) )
+	result.status = ran.get( &"status", Status.FAIL )
 	var lines:Array[String] = []
-	var raw:Variant = ran.get( "output", [] )
+	var raw:Variant = ran.get( &"output", [] )
 	if raw is Array:
 		var rows:Array = raw
 		for row:Variant in rows:
@@ -640,6 +671,7 @@ func clear_results_ui() -> void:
 		_service.call( &"clear_results" )
 	_clear_stored_results( _test_list )
 	_tests_tree.clear_marks()
+
 	if _info_items:
 		for child in _info_items.get_children():
 			_info_items.remove_child( child )
@@ -675,6 +707,7 @@ func _clear_stored_results( defs:Array ) -> void:
 	for def_v:Variant in defs:
 		if not def_v is TestDef:
 			continue
+
 		var test_def:TestDef = def_v
 		test_def.results.clear()
 		_clear_stored_results( test_def.children )
@@ -684,6 +717,7 @@ func _store_editor_run( script_path:String, ran:Dictionary ) -> void:
 	if not is_instance_valid( _service ) \
 	or not _service.has_method( &"store_editor_run" ):
 		return
+
 	_service.call( &"store_editor_run", script_path, ran )
 
 
@@ -692,6 +726,7 @@ func _apply_opts() -> void:
 	_case_paths = TR_Opts.cases_roots()
 	if opts != null:
 		_test_lvl = opts.lvl
+
 	if is_instance_valid( _service ) \
 	and _service.has_method( &"set_lvl" ):
 		_service.call( &"set_lvl", _test_lvl )
@@ -701,6 +736,7 @@ func _load_help() -> String:
 	var body:String = FileAccess.get_file_as_string( HELP_PATH )
 	if FileAccess.get_open_error() != OK:
 		return "The help file failed to load."
+
 	return body
 
 
@@ -715,12 +751,15 @@ func _help_bbcode( md:String ) -> String:
 		var line:String = raw.strip_edges()
 		if line.is_empty():
 			continue
+
 		if line.begins_with( "## " ):
 			out += "[font_size=18][b]%s[/b][/font_size]" % _md_inline( line.substr( 3 ) )
 			continue
+
 		if line.begins_with( "# " ):
 			out += "[font_size=22][b]%s[/b][/font_size]" % _md_inline( line.substr( 2 ) )
 			continue
+
 		out += _md_inline( line )
 	return out
 
@@ -751,20 +790,24 @@ func _on_split_drag_ended() -> void:
 func _split_px() -> int:
 	if not is_instance_valid( _split ):
 		return 0
+
 	var offsets:PackedInt32Array = _split.split_offsets
 	if offsets.is_empty():
 		return 0
+
 	return offsets[ 0 ]
 
 
 func _restore_split() -> void:
 	if opts == null or opts.split_offset < 0 or not is_instance_valid( _split ):
 		return
+
 	var offsets:PackedInt32Array = _split.split_offsets
 	if offsets.is_empty():
 		offsets = PackedInt32Array( [ opts.split_offset ] )
 	else:
 		offsets[ 0 ] = opts.split_offset
+
 	_split.split_offsets = offsets
 
 
@@ -781,6 +824,7 @@ func _cases_branch() -> TestDef:
 	if roots.is_empty():
 		roots = TR_Opts.cases_roots()
 		_case_paths = roots
+
 	var branch:TestDef = TestDef.new()
 	branch.name = "Cases"
 	if roots.size() == 1:
@@ -790,9 +834,12 @@ func _cases_branch() -> TestDef:
 			var child:TestDef = TestDef.new()
 			child.name = TR_Opts.case_leaf( root, roots )
 			_fill_case_root( child, root )
+
 			if child.test_scripts.is_empty() and child.children.is_empty():
 				continue
+
 			branch.children.append( child )
+
 	if branch.test_scripts.is_empty() and branch.children.is_empty():
 		return null
 	return branch
@@ -803,6 +850,7 @@ func _fill_case_root( def:TestDef, root:String ) -> void:
 	def.test_scripts = TR_StrategySession.row_files( root )
 	var tree:Array[Dictionary] = TestScan.collect_test_tree(
 			root, _max_scan_depth, _gd_file_filter )
+
 	for node:Dictionary in tree:
 		var child:TestDef = _prune_case_def( _test_def_from_node( node ) )
 		if child != null:
@@ -818,9 +866,11 @@ func _prune_case_def( def:TestDef ) -> TestDef:
 			var pruned:TestDef = _prune_case_def( child )
 			if pruned != null:
 				kept.append( pruned )
+
 	def.children = kept
 	if def.test_scripts.is_empty() and def.children.is_empty():
 		return null
+
 	return def
 
 
@@ -837,6 +887,7 @@ func _test_def_from_node( node:Dictionary ) -> TestDef:
 		if child_v is Dictionary:
 			var child:Dictionary = child_v
 			def.children.append( _test_def_from_node( child ) )
+
 	return def
 
 
@@ -844,8 +895,10 @@ func _test_def_from_node( node:Dictionary ) -> TestDef:
 func _run_kind_on_row( item:TreeItem, kind_id:int ) -> void:
 	if not _tests_tree.is_file_item( item ):
 		return
+
 	if _walks > 0 or CaseMenu.set_count > 0:
 		return
+
 	var files:Array[TreeItem] = [item]
 	await _launch_kind( kind_id, files )
 
@@ -858,14 +911,17 @@ func _launch_kind( kind_id:int, files:Array[TreeItem] ) -> bool:
 		_pending_rows = files
 		_run_menu.editor_runner = _run_rows_as_editor
 		return await _run_menu.launch( kind_id, PackedStringArray() )
+
 	var paths:PackedStringArray = _tests_tree.paths_for_kind( kind_id, files )
 	if paths.is_empty():
 		return false
+
 	_walks += 1
 	_apply_run_button()
 	var play_each:bool = kind_id == TR_CaseSession.Launch.PLAY_EDITOR \
 			or kind_id == TR_CaseSession.Launch.PLAY_DEBUG \
 			or kind_id == TR_CaseSession.Launch.PLAY_RELEASE
+
 	var stopped:bool = false
 	if play_each:
 		# One game at a time. The next case waits until this game has quit.
@@ -873,22 +929,28 @@ func _launch_kind( kind_id:int, files:Array[TreeItem] ) -> bool:
 			if _halt_walk or CaseMenu.halt_set:
 				stopped = true
 				break
+
 			var one:PackedStringArray = PackedStringArray()
 			if one.append( path ):
 				push_error( "main_panel._launch_kind: append failed" )
 				break
+
 			for file_item:TreeItem in files:
 				if not is_instance_valid( file_item ):
 					continue
+
 				if _tests_tree.row_path( file_item ) != path:
 					continue
+
 				_tests_tree.remember( path, kind_id, TestTree.Mark.RUN )
 				_tests_tree.paint_kind( file_item, kind_id )
 			var launched:bool = await _run_menu.launch( kind_id, one )
 			if launched:
 				stopped = true
+
 			if kind_id == TR_CaseSession.Launch.PLAY_EDITOR:
 				await _wait_for_play()
+
 			await _apply_report( kind_id, one )
 	else:
 		for file_item:TreeItem in files:
@@ -898,9 +960,11 @@ func _launch_kind( kind_id:int, files:Array[TreeItem] ) -> bool:
 		var launched:bool = await _run_menu.launch( kind_id, paths )
 		await _apply_report( kind_id, paths )
 		stopped = launched or _halt_walk
+
 	_walks = maxi( _walks - 1, 0 )
 	if _walks == 0:
 		_halt_walk = false
+
 	_apply_run_button()
 	return stopped
 
@@ -909,9 +973,11 @@ func _wait_for_play() -> void:
 	var scene_tree:SceneTree = get_tree()
 	if scene_tree == null:
 		return
+
 	var deadline:int = Time.get_ticks_msec() + 8000
 	while not EditorInterface.is_playing_scene() and Time.get_ticks_msec() < deadline:
 		await scene_tree.process_frame
+
 	while EditorInterface.is_playing_scene():
 		if _halt_walk:
 			EditorInterface.stop_playing_scene()
@@ -922,7 +988,7 @@ func _apply_report( kind_id:int, paths:PackedStringArray ) -> void:
 	var seen:Dictionary = {}
 	var text:String = FileAccess.get_file_as_string( TR_CaseSession.report_file() )
 	var current_path:String = ""
-	var current_status:String = ""
+	var current_status:Status = Status.UNKNOWN
 	var current_lines:PackedStringArray = PackedStringArray()
 	for raw:String in text.split( "\n" ):
 		var line:String = raw.strip_edges()
@@ -930,45 +996,52 @@ func _apply_report( kind_id:int, paths:PackedStringArray ) -> void:
 			if current_path != "":
 				await _card_for_case( kind_id, current_path, current_status, current_lines )
 				seen[current_path] = true
-			current_status = ""
+
+			current_status = Status.UNKNOWN
 			current_path = ""
 			current_lines = PackedStringArray()
 			# status can be two words. path is the rest of the line, spaces included.
 			var status_at:int = line.find( "status=" )
 			var runcode_at:int = line.find( " runcode=" )
 			if status_at >= 0 and runcode_at > status_at:
-				current_status = line.substr( status_at + 7, runcode_at - status_at - 7 )
+				var status_string:String = line.substr( status_at + 7, runcode_at - status_at - 7 )
+				current_status = Status.get(status_string.to_upper())
 			var path_at:int = line.find( " path=" )
+
 			if path_at >= 0:
 				current_path = line.substr( path_at + 6 )
 			if current_lines.append( line ):
 				push_error( "main_panel._apply_report: append failed" )
 			continue
+
 		if current_path == "" or line == "":
 			continue
+
 		if current_lines.append( line ):
 			push_error( "main_panel._apply_report: append failed" )
+
 	if current_path != "":
 		await _card_for_case( kind_id, current_path, current_status, current_lines )
 		seen[current_path] = true
+
 	for path:String in paths:
 		if seen.has( path ):
 			continue
+
 		var missing:PackedStringArray = PackedStringArray()
 		if missing.append( "No case line." ):
 			push_error( "main_panel._apply_report: append failed" )
-		await _card_for_case( kind_id, path, "fail", missing )
+		await _card_for_case( kind_id, path, Status.FAIL, missing )
 	update_stats()
 
 
 ## One card for a play or headless case. A failure log is the reason. A pass log follows the editor level rule.
 func _card_for_case(
-		kind_id:int,
-		path:String,
-		status:String,
-		lines:PackedStringArray
-		) -> void:
-	var passed:bool = status == "pass"
+			kind_id:int,
+			path:String,
+			status:Status,
+			lines:PackedStringArray ) -> void:
+	var passed:bool = status == Status.PASS
 	var mark:TestTree.Mark = TestTree.Mark.OK if passed else TestTree.Mark.FAIL
 	_tests_tree.remember( path, kind_id, mark )
 	_tests_tree.repaint_path( path )
@@ -983,6 +1056,7 @@ func _card_for_case(
 			kind_name = "Play template_release"
 		TR_CaseSession.Launch.HEADLESS:
 			kind_name = "Headless -s"
+
 	var case_title:String = ""
 	var case_description:String = ""
 	var opened:Variant = _open_case( path )
@@ -990,6 +1064,7 @@ func _card_for_case(
 		var body:TR_Case = opened
 		case_title = body._title().strip_edges()
 		case_description = body._description().strip_edges()
+
 	var item:TreeItem = null
 	var root:TreeItem = _tests_tree.get_root()
 	if root != null:
@@ -997,6 +1072,7 @@ func _card_for_case(
 			if _tests_tree.row_path( file_item ) == path:
 				item = file_item
 				break
+
 	var header:String = "%s  %s" % [ kind_name, _card_name( path, case_title ) ]
 	var info_box:InfoBox = await create_info( header )
 	info_box.set_script_path( path )
@@ -1011,6 +1087,7 @@ func _card_for_case(
 
 	if item == null:
 		return
+
 	var test_def:TestDef = item.get_metadata( 0 )
 	var result:TestResult = test_def.results.get_or_add( item, TestResult.new() )
 	result.latest = info_box
@@ -1057,10 +1134,13 @@ func _failure_reason( lines:PackedStringArray ) -> String:
 		if line.begins_with( "case status=" ):
 			header = line
 			continue
+
 		if line == "":
 			continue
+
 		if notes.append( line ):
 			push_error( "main_panel._failure_reason: append failed" )
+
 	if not notes.is_empty():
 		return "\n".join( notes )
 
@@ -1070,6 +1150,7 @@ func _failure_reason( lines:PackedStringArray ) -> String:
 	if reason_at >= 0:
 		var end:int = path_at if path_at > reason_at else header.length()
 		reason = header.substr( reason_at + 8, end - reason_at - 8 )
+
 	var status:String = ""
 	var status_at:int = header.find( "status=" )
 	var runcode_at:int = header.find( " runcode=" )
@@ -1077,14 +1158,19 @@ func _failure_reason( lines:PackedStringArray ) -> String:
 		status = header.substr( status_at + 7, runcode_at - status_at - 7 )
 	if reason != "" and status != "" and status != "fail":
 		return "%s: %s" % [ status, reason ]
+
 	if reason != "":
 		return reason
+
 	if status != "" and status != "fail":
 		return status
+
 	if status == "fail":
 		return "body returned fail"
+
 	if header != "":
 		return header
+
 	return "failed"
 
 
@@ -1093,8 +1179,7 @@ func _finish_editor(
 			path:String,
 			result:TestResult,
 			info_box:InfoBox,
-			info_text:String
-			) -> void:
+			info_text:String ) -> void:
 	var mark := TestTree.Mark.FAIL
 	var status := TestTree.Status.FAILED
 	if result.retcode != TR_CaseSession.TEST_FAILED:
@@ -1104,12 +1189,15 @@ func _finish_editor(
 		else:
 			mark = TestTree.Mark.OK
 			status = TestTree.Status.OK
+
 	var label := _tests_tree.status_text( status )
-	if result.status == "TIMEOUT":
+	if result.status == Status.TIMEOUT:
 		label = "TIMEOUT"
+
 	_tests_tree.remember( path, TR_CaseSession.Launch.EDITORSCRIPT, mark )
 	_tests_tree.paint_kind( item, TR_CaseSession.Launch.EDITORSCRIPT )
 	_tests_tree.set_status( item, status )
 	if info_box != null:
 		info_box.set_content( label, info_text )
+
 	update_stats()

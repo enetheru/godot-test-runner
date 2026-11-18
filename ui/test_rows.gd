@@ -8,6 +8,8 @@ extends RefCounted
 
 const InfoBox = preload( "uid://gli414sa5hot" )
 
+const Status = TR_CaseSession.Status
+
 
 class TestDef extends RefCounted:
 	var name:String
@@ -23,13 +25,13 @@ class TestResult extends RefCounted:
 	var latest:InfoBox
 	var retcode:int = 0
 	## OK, FAILED, or TIMEOUT. Empty until the run returns.
-	var status:String = ""
+	var status:Status = Status.UNKNOWN
 	var output:Array
 
 	func _to_string() -> String:
 		return JSON.stringify( {
 			"latest": latest,
 			"retcode": retcode,
-			"status": status,
+			"status": str(Status.find_key(status)),
 			"output": output,
 		}, "  ", false )
