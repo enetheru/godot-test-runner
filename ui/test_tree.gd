@@ -326,8 +326,7 @@ func                        __Launch_________________              ()->void:pass
 # ╰──────────────────────────────
 
 func kind_allows( kind_id:int, item:TreeItem ) -> bool:
-	var host:int = TR_CaseSession.launch_host( kind_id )
-	if host == TR_CaseSession.Host.EDITOR:
+	if TR_CaseSession.launch_host( kind_id ) == TR_CaseSession.Host.EDITOR:
 		return true
 
 	var path:String = row_path( item )
@@ -335,19 +334,13 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 		return false
 
 	var flags:int = _row_flags( path )
-	if ( flags & RowKind.CASE ) == 0 and ( flags & RowKind.STRATEGY ) == 0:
-		return false
-
-	if ( flags & RowKind.STRATEGY ) != 0:
-		return true
-
-	if ( flags & RowKind.EDITOR ) != 0:
-		return false
-
-	if host == TR_CaseSession.Host.SCRIPT:
-		return ( flags & RowKind.TREE ) == 0
-
-	return true
+	return TR_CaseSession.launch_allows(
+		kind_id,
+		( flags & RowKind.CASE ) != 0,
+		( flags & RowKind.STRATEGY ) != 0,
+		( flags & RowKind.TREE ) != 0,
+		( flags & RowKind.EDITOR ) != 0,
+	)
 
 
 func paths_for_kind( kind_id:int, files:Array[TreeItem] ) -> PackedStringArray:

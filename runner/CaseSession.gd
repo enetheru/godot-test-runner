@@ -804,6 +804,29 @@ static func launch_host( id:Launch ) -> Host:
 			return Host.PLAY
 
 
+## True when [param id] may run a row with these marks.
+## Editor runs any row. A strategy runs on every other host. [code]EDITOR_ONLY[/code]
+## stays on the editor. Headless also refuses [code]NEEDS_TREE[/code].
+static func launch_allows( id:Launch, is_case:bool, is_strategy:bool, needs_tree:bool, editor_only:bool ) -> bool:
+	var which:Host = launch_host( id )
+	if which == Host.EDITOR:
+		return true
+
+	if not is_case and not is_strategy:
+		return false
+
+	if is_strategy:
+		return true
+
+	if editor_only:
+		return false
+
+	if which == Host.SCRIPT:
+		return not needs_tree
+
+	return true
+
+
 static func report_file() -> String:
 	return ProjectSettings.globalize_path( "user://case_report.txt" )
 

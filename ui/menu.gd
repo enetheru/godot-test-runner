@@ -12,10 +12,7 @@ extends EditorContextMenuPlugin
 ## cases. A folder is one strategy walk of the scripts inside it.
 
 const CaseSessionScript = preload( "uid://blrcpfnrs606p" )
-const PlayPack = preload( "uid://bmt02dy5hnmht" )
-
-const PLAYER_SCENE := "res://addons/enetheru.test-runner/runner/player/player.tscn"
-const SCRIPT_HOST := "res://addons/enetheru.test-runner/runner/script_host.gd"
+const HostLaunch = preload( "uid://beiudomeovuew" )
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -192,48 +189,8 @@ func launch( id: int, paths: PackedStringArray, after_batch: Callable = Callable
 		OS.unset_environment( CaseSessionScript.REPORT_ENV )
 		return stopped
 
-	var queue: Array[PackedStringArray] = CaseSessionScript.launch_batches( paths )
-	var index: int = 0
-	while index < queue.size():
-		if halt_set:
-			return true
-
-		var batch: PackedStringArray = queue[ index ]
-		index += 1
-		var started: bool = _start_process( id, batch )
-		if id == TR_CaseSession.Launch.PLAY_EDITOR and started:
-			var played: bool = await _wait_for_play()
-			if played:
-				_toast( "Play Editor finished" )
-			else:
-				started = false
-
-		if halt_set:
-			if after_batch.is_valid():
-				await after_batch.call( id, batch )
-			else:
-				_print_report()
-			return true
-
-		var missing: PackedStringArray = PackedStringArray()
-		if started and batch.size() > 1:
-			missing = CaseSessionScript.unreported( batch )
-
-		var peel: bool = not missing.is_empty()
-		if after_batch.is_valid():
-			if peel:
-				var reported: PackedStringArray = _without( batch, missing )
-				if not reported.is_empty():
-					await after_batch.call( id, reported )
-			else:
-				await after_batch.call( id, batch )
-		else:
-			_print_report()
-
-		if peel:
-			_queue_remainder( queue, index, missing )
-
-	return false
+	var done: Callable = after_batch if after_batch.is_valid() else _print_batch
+	return await HostLaunch.walk( id, paths, _start_and_wait, done, _should_halt )
 
 
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
@@ -281,73 +238,34 @@ static func _emit_set_changed() -> void:
 
 
 func _start_process( id: int, paths: PackedStringArray ) -> bool:
-	CaseSessionScript.clear_report()
-	OS.set_environment( CaseSessionScript.REPORT_ENV, CaseSessionScript.report_file() )
-	var started: bool = false
-	match id:
-		TR_CaseSession.Launch.PLAY_EDITOR:
-			started = _run_play( paths )
-		TR_CaseSession.Launch.PLAY_DEBUG:
-			started = _run_template( paths, true )
-		TR_CaseSession.Launch.PLAY_RELEASE:
-			started = _run_template( paths, false )
-		TR_CaseSession.Launch.HEADLESS:
-			started = _run_script_host( paths )
-	OS.unset_environment( CaseSessionScript.REPORT_ENV )
+	var ran: Dictionary = HostLaunch.start( id, paths )
+	var started: bool = ran.ok
+	if started and id != TR_CaseSession.Launch.PLAY_EDITOR:
+		var output: Array = []
+		var stored: Variant = ran.output
+		if stored is Array:
+			output = stored
+		_toast_report( output, str( ran.summary ) )
 	return started
 
 
-func _run_play( paths: PackedStringArray ) -> bool:
-	_mark_project()
-	OS.set_environment( TR_CaseSession.PATH_ENV, ";".join( paths ) )
-	EditorInterface.play_custom_scene( PLAYER_SCENE )
-	OS.unset_environment( TR_CaseSession.PATH_ENV )
-	return true
+func _start_and_wait( id: int, batch: PackedStringArray ) -> bool:
+	var started: bool = _start_process( id, batch )
+	if id == TR_CaseSession.Launch.PLAY_EDITOR and started:
+		var played: bool = await _wait_for_play()
+		if played:
+			_toast( "Play Editor finished" )
+		else:
+			started = false
+	return started
 
 
-func _run_template( paths: PackedStringArray, debug: bool ) -> bool:
-	var opts: TR_Opts = TR_Opts.shared() as TR_Opts
-	var which: String = "template_debug" if debug else "template_release"
-	var exe: String = opts.template_debug if debug else opts.template_release
-	if exe == "" or not FileAccess.file_exists( exe ):
-		printerr( "Set %s" % which )
-		return false
-
-	var pack: String = str( PlayPack.ensure( debug, PLAYER_SCENE ) )
-	if pack == "":
-		printerr( "Play pack export failed" )
-		return false
-
-	_mark_project()
-	var args: PackedStringArray = PackedStringArray()
-	args = _arg( args, "--main-pack" )
-	args = _arg( args, pack )
-	args = _arg( args, "--" )
-	for path: String in paths:
-		args = _arg( args, path )
-
-	var output: Array = []
-	var code: int = OS.execute( exe, args, output, true )
-	_toast_report( output, "%s exit %d" % [ which, code ] )
-	return true
+func _should_halt() -> bool:
+	return halt_set
 
 
-func _run_script_host( paths: PackedStringArray ) -> bool:
-	_mark_project()
-	var args: PackedStringArray = PackedStringArray()
-	args = _arg( args, "--headless" )
-	args = _arg( args, "--path" )
-	args = _arg( args, ProjectSettings.globalize_path( "res://" ) )
-	args = _arg( args, "-s" )
-	args = _arg( args, SCRIPT_HOST )
-	args = _arg( args, "--" )
-	for path: String in paths:
-		args = _arg( args, path )
-
-	var output: Array = []
-	var code: int = OS.execute( OS.get_executable_path(), args, output, true )
-	_toast_report( output, "script host exit %d" % code )
-	return true
+func _print_batch( _id: int, _paths: PackedStringArray ) -> void:
+	_print_report()
 
 
 ## True when the game was seen running. False when it never started.
@@ -372,48 +290,6 @@ func _wait_for_play() -> bool:
 		await scene_tree.process_frame
 
 	return played
-
-
-func _queue_remainder( queue: Array[PackedStringArray], index: int, missing: PackedStringArray ) -> void:
-	var alone: PackedStringArray = PackedStringArray()
-	if alone.append( missing[ 0 ] ):
-		push_error( "menu._queue_remainder: append failed" )
-		return
-
-	@warning_ignore( "return_value_discarded" )
-	queue.insert( index, alone )
-	if missing.size() < 2:
-		return
-
-	var rest: PackedStringArray = PackedStringArray()
-	for at: int in range( 1, missing.size() ):
-		if rest.append( missing[ at ] ):
-			push_error( "menu._queue_remainder: append failed" )
-			return
-
-	var follow: Array[PackedStringArray] = CaseSessionScript.launch_batches( rest )
-	var place: int = index + 1
-	for batch: PackedStringArray in follow:
-		@warning_ignore( "return_value_discarded" )
-		queue.insert( place, batch )
-		place += 1
-
-
-func _without( paths: PackedStringArray, drop: PackedStringArray ) -> PackedStringArray:
-	var kept: PackedStringArray = PackedStringArray()
-	for path: String in paths:
-		if drop.has( path ):
-			continue
-
-		if kept.append( path ):
-			push_error( "menu._without: append failed" )
-			break
-
-	return kept
-
-
-func _mark_project() -> void:
-	OS.set_environment( TR_CaseSession.PROJECT_ENV, ProjectSettings.globalize_path( "res://" ) )
 
 
 func _arg( args: PackedStringArray, item: String ) -> PackedStringArray:
