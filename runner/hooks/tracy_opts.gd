@@ -20,17 +20,38 @@ const PREFIX:String = "plugin/test_runner/hooks/tracy"
 # Path inside the addon. [method shared] joins it to the plugin folder.
 const _OPTS_PATH:String = "res/tracy_opts.tres"
 
-## Bit order of [member categories]. Flag i is this name.
-const CATEGORY_NAMES:PackedStringArray = [
-	"core", "script", "physics", "render", "render_gpu", "audio",
-	"nav", "io", "shader", "editor", "net", "thread", "gdextension",
+## Engine bits for [member categories], in flag order.
+## [constant Profiler.CATEGORY_CORE] is bit 10. [constant Profiler.CATEGORY_SCENE_TREE] is bit 23.
+const CATEGORY_BITS:PackedInt32Array = [
+	Profiler.CATEGORY_CORE,
+	Profiler.CATEGORY_SCRIPT,
+	Profiler.CATEGORY_PHYSICS,
+	Profiler.CATEGORY_RENDER,
+	Profiler.CATEGORY_RENDER_GPU,
+	Profiler.CATEGORY_AUDIO,
+	Profiler.CATEGORY_NAV,
+	Profiler.CATEGORY_IO,
+	Profiler.CATEGORY_SHADER,
+	Profiler.CATEGORY_EDITOR,
+	Profiler.CATEGORY_NET,
+	Profiler.CATEGORY_THREAD,
+	Profiler.CATEGORY_GDEXTENSION,
+	Profiler.CATEGORY_SCENE_TREE,
 ]
 
-## Bit order of [member features]. Flag i is this name.
-## [code]memory[/code] cannot change after startup.
-const FEATURE_NAMES:PackedStringArray = [
-	"zones", "plots", "messages", "memory", "locks", "gpu",
-	"frames", "frame_images", "auto_gdscript", "log",
+## Engine bits for [member features], in flag order. These are bits 0-9.
+## [constant Profiler.FEATURE_MEMORY] cannot change after startup.
+const FEATURE_BITS:PackedInt32Array = [
+	Profiler.FEATURE_ZONES,
+	Profiler.FEATURE_PLOTS,
+	Profiler.FEATURE_MESSAGES,
+	Profiler.FEATURE_MEMORY,
+	Profiler.FEATURE_LOCKS,
+	Profiler.FEATURE_GPU,
+	Profiler.FEATURE_FRAMES,
+	Profiler.FEATURE_FRAME_IMAGES,
+	Profiler.FEATURE_AUTO_GDSCRIPT,
+	Profiler.FEATURE_LOG,
 ]
 
 static var _shared:Self
@@ -143,7 +164,8 @@ func                        ________PROPERTIES_______              ()->void:pass
 @export_flags(
 	"core", "script", "physics", "render", "render_gpu", "audio",
 	"nav", "io", "shader", "editor", "net", "thread", "gdextension",
-) var categories:int = 0x1FFF:
+	"scene_tree",
+) var categories:int = 0x3FFF:
 	set( value ):
 		if categories == value:
 			return

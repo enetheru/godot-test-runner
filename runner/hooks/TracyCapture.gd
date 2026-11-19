@@ -58,11 +58,14 @@ var _profiler_was_enabled:bool = false
 # True when this capture turned the profiler on and must restore it.
 var _arm_profiler:bool = false
 
-# Category name to the value from before this capture. Empty until the handshake.
-var _saved_categories:Dictionary = {}
+# Category bits from before this capture. Meaningful while _masks_saved is true.
+var _saved_category_mask:int = 0
 
-# Feature name to the value from before this capture. Empty until the handshake.
-var _saved_features:Dictionary = {}
+# Feature bits from before this capture. Meaningful while _masks_saved is true.
+var _saved_feature_mask:int = 0
+
+# True once this capture has snapshotted the profiler mask.
+var _masks_saved:bool = false
 
 # True when another Tracy server was already attached.
 var _server_already_connected:bool = false
@@ -487,8 +490,7 @@ func _arm_recording() -> void:
 	if opts == _local_opts:
 		return
 
-	_apply_mask( TracyOpts.CATEGORY_NAMES, opts.categories, _saved_categories, &"is_category_enabled", &"set_category_enabled" )
-	_apply_mask( TracyOpts.FEATURE_NAMES, opts.features, _saved_features, &"is_feature_enabled", &"set_feature_enabled" )
+	_apply_masks( opts )
 	_profiler.call( &'set_enabled', true )
 
 
@@ -751,39 +753,67 @@ func                        __Profiler_______________              ()->void:pass
 # │|_| |_| \___/_| |_|_\___|_|
 # ╰──────────────────────────────
 
-## Snapshot [param names], then write each bit of [param mask]. A second call keeps the first snapshot.
-func _apply_mask( names:PackedStringArray, mask:int, saved:Dictionary, read_name:StringName, write_name:StringName ) -> void:
-	if _profiler == null \
-	or not saved.is_empty():
+## Snapshot the live mask, then write the selected categories and features.
+## A second call keeps the first snapshot.
+func _apply_masks( opts:TracyOpts ) -> void:
+	if _masks_saved:
 		return
 
-	for index:int in names.size():
-		var entry:String = names[ index ]
-		var on_v:Variant = _profiler.call( read_name, entry )
-		var was_on:bool = on_v if on_v is bool else false
-		saved[ entry ] = was_on
-
-		var want:bool = ( mask & ( 1 << index ) ) != 0
-		_profiler.call( write_name, entry, want )
+	_saved_category_mask = _read_mask( TracyOpts.CATEGORY_BITS )
+	_saved_feature_mask = _read_mask( TracyOpts.FEATURE_BITS )
+	_masks_saved = true
+	_write_mask( TracyOpts.CATEGORY_BITS, _flags_to_mask( opts.categories, TracyOpts.CATEGORY_BITS ) )
+	_write_mask( TracyOpts.FEATURE_BITS, _flags_to_mask( opts.features, TracyOpts.FEATURE_BITS ) )
 
 
-## Write [param saved] back, then clear it.
-func _restore_mask( saved:Dictionary, write_name:StringName ) -> void:
-	if _profiler == null:
-		saved.clear()
-		return
+## Stored bits among [param bits]. One query per bit: [method Profiler.is_mask_enabled] is true only when every bit in the argument is on.
+func _read_mask( bits:PackedInt32Array ) -> int:
+	var mask:int = 0
+	for bit:int in bits:
+		if Profiler.is_mask_enabled( bit ):
+			mask |= bit
 
-	for entry:String in saved:
-		var stored:Variant = saved[entry]
-		var was_on:bool = stored if stored is bool else false
-		_profiler.call( write_name, entry, was_on )
-
-	saved.clear()
+	return mask
 
 
+## Turn [param bits] on or off so the stored field matches [param enabled].
+## [constant Profiler.FEATURE_MEMORY] is ignored by the engine after startup.
+func _write_mask( bits:PackedInt32Array, enabled:int ) -> void:
+	var on:int = 0
+	var off:int = 0
+	for bit:int in bits:
+		if ( enabled & bit ) != 0:
+			on |= bit
+		else:
+			off |= bit
+
+	if on != 0:
+		Profiler.set_mask_enabled( on, true )
+
+	if off != 0:
+		Profiler.set_mask_enabled( off, false )
+
+
+## Packed inspector flags to engine bits. Flag i selects [param bits] index i.
+func _flags_to_mask( flags:int, bits:PackedInt32Array ) -> int:
+	var mask:int = 0
+	for index:int in bits.size():
+		if ( flags & ( 1 << index ) ) != 0:
+			mask |= bits[ index ]
+
+	return mask
+
+
+## Write the snapshotted categories and features back.
 func _restore_masks() -> void:
-	_restore_mask( _saved_categories, &"set_category_enabled" )
-	_restore_mask( _saved_features, &"set_feature_enabled" )
+	if _profiler == null \
+	or not _masks_saved:
+		_masks_saved = false
+		return
+
+	_write_mask( TracyOpts.CATEGORY_BITS, _saved_category_mask )
+	_write_mask( TracyOpts.FEATURE_BITS, _saved_feature_mask )
+	_masks_saved = false
 
 
 ## Put the profiler back and drop the connection listeners.
