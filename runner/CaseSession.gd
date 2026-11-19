@@ -181,6 +181,9 @@ var output:PackedStringArray = PackedStringArray()
 ## Hook blocks from [method TR_Hook._section]. Each entry is [code]name[/code] and [code]text[/code].
 var sections:Array = []
 
+## Child outcomes, hook failures, skips, and repeats. Not log text.
+var extra:Dictionary = {}
+
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
@@ -403,12 +406,11 @@ func _note_fail( msg:String ) -> void:
 func _fail_site() -> String:
 	var stack:Array = get_stack()
 	for frame:Dictionary in stack:
-		var source:String = str( frame.get( &"source", "" ) )
+		var source:String = str( frame.source )
 		if source.is_empty() or source.ends_with( "/CaseSession.gd" ) or source.ends_with( "/logging.gd" ):
 			continue
 
-		var line_v:Variant = frame.get( &"line", 0 )
-		var line_no:int = line_v if line_v is int else 0
+		var line_no:int = frame.line
 		return "%s:%d" % [ source, line_no ]
 
 	return ""
@@ -510,58 +512,51 @@ func refuse( why:String, script_path:String = "" ) -> void:
 	_close()
 
 
-## One editor run. [code]ok[/code] is false when the case never started.
-## [code]status[/code] is OK, FAILED, or TIMEOUT.
+## One editor run. A missing tree is [constant Status.REFUSED].
 static func run_editor(
 			script:GDScript,
 			scene_tree:SceneTree,
 			run_host:Host = Host.EDITOR,
 			path:String = "",
-			slot:Control = null ) -> Dictionary:
+			slot:Control = null ) -> TR_Result:
 	var session:TR_CaseSession = new()
 	session.host = run_host
 	session.card = slot
 	var where:String = path if path != "" else "case"
 	if scene_tree == null:
-		return _editor_stop( "No SceneTree for %s" % where )
+		var missing := TR_Result.new()
+		missing.status = Status.REFUSED
+		missing.runcode = TEST_FAILED
+		missing.host = run_host
+		missing.reason = "No SceneTree for %s" % where
+		missing.path = where
+		if missing.output.append( missing.reason ):
+			push_error( "TR_CaseSession.run_editor: append failed" )
+		return missing
 
 	session.attach_tree( scene_tree )
 	var body:TR_Case = session.instantiate( script )
 	assert( body != null )
 
 	await session.run_await( body )
-	var label:String = "OK" if session.runcode == TEST_OK else "FAILED"
-	if session.status == Status.TIMEOUT:
-		label = "TIMEOUT"
-	var lines:Array = []
-	for row:String in session.line().split( "\n" ):
-		lines.append( row )
-	return {
-		"ok": true,
-		"retcode": session.runcode,
-		"status": label,
-		"output": _cap_lines( lines ),
-		"sections": session.sections.duplicate( true ),
-	}
+	var row:TR_Result = session.record()
+	row.output = _cap_output( row.output )
+	return row
 
 
-static func _editor_stop( why:String ) -> Dictionary:
-	return {
-		"ok": false,
-		"retcode": TEST_FAILED,
-		"status": "FAILED",
-		"output": [ why ],
-	}
-
-
-static func _cap_lines( lines:Array ) -> Array:
+static func _cap_output( lines:PackedStringArray ) -> PackedStringArray:
 	if lines.size() <= MAX_OUTPUT_LINES:
 		return lines.duplicate()
 
 	var skip:int = lines.size() - MAX_OUTPUT_LINES
-	var capped:Array = [ "… (%d earlier lines omitted)" % skip ]
+	var capped:PackedStringArray = PackedStringArray()
+	if capped.append( "… (%d earlier lines omitted)" % skip ):
+		push_error( "TR_CaseSession._cap_output: append failed" )
 	for i:int in range( skip, lines.size() ):
-		capped.append( lines[ i ] )
+		if capped.append( lines[ i ] ):
+			push_error( "TR_CaseSession._cap_output: append failed" )
+			break
+
 	return capped
 
 
@@ -689,20 +684,20 @@ func run_await( case:TR_Case ) -> void:
 	await _finish_await()
 
 
-func line() -> String:
-	var text:String = "case status=%s runcode=%d host=%s flavour=%s hint=%s" % [
-		Status.find_key(status), runcode, _host_name(), flavour, hint,
-	]
-	if reason != "":
-		text += " reason=%s" % reason
-
-	if case_path != "":
-		text += " path=%s" % case_path
-
-	for entry:String in output:
-		text += "\n" + entry
-
-	return text
+## Fields the hosts share.
+func record() -> TR_Result:
+	var row := TR_Result.new()
+	row.status = status
+	row.runcode = runcode
+	row.host = host
+	row.flavour = flavour
+	row.hint = hint
+	row.reason = reason
+	row.path = case_path
+	row.output = output.duplicate()
+	row.sections = sections.duplicate( true )
+	row.extra = extra.duplicate( true )
+	return row
 
 #endregion Run
 
@@ -834,9 +829,9 @@ static func clear_report() -> void:
 		push_error( "TR_CaseSession.clear_report: %s" % error_string( err ) )
 
 
-## Print [param text] and append it to the report. The panel builds a card from it.
-static func report( text:String ) -> void:
-	print( text )
+## Print [param row] for a person and append one JSON line. The panel reads the line back.
+static func report( row:TR_Result ) -> void:
+	print( row.line() )
 
 	var report_path:String = OS.get_environment( REPORT_ENV )
 	if report_path == "":
@@ -855,12 +850,34 @@ static func report( text:String ) -> void:
 	if prior != "" and not prior.ends_with( "\n" ) and not file.store_string( "\n" ):
 		return
 
-	if not file.store_string( text ):
+	var encoded:String = JSON.stringify( row.to_dict() )
+	if not file.store_string( encoded ):
 		push_error( "TR_CaseSession.report: write failed" )
 		return
 
-	if not text.ends_with( "\n" ) and not file.store_string( "\n" ):
+	if not file.store_string( "\n" ):
 		push_error( "TR_CaseSession.report: write failed" )
+
+
+## Records written by [method report] since [method clear_report].
+static func load_report() -> Array[TR_Result]:
+	var rows:Array[TR_Result] = []
+	var report_path:String = report_file()
+	if not FileAccess.file_exists( report_path ):
+		return rows
+
+	var text:String = FileAccess.get_file_as_string( report_path )
+	for raw_line:String in text.split( "\n" ):
+		var line:String = raw_line.strip_edges()
+		if line == "":
+			continue
+
+		var parsed:Variant = JSON.parse_string( line )
+		if parsed is Dictionary:
+			var raw:Dictionary = parsed
+			rows.append( TR_Result.from_dict( raw ) )
+
+	return rows
 
 #endregion Report
 
@@ -1060,6 +1077,7 @@ func _pre_sync() -> bool:
 		if hook.get_retcode() != OK:
 			status = Status.FAIL
 			runcode = TEST_FAILED
+			extra.hook_pre = true
 			_note( "hooks._pre() failed" )
 			_close()
 			_release_hooks()
@@ -1081,6 +1099,7 @@ func _pre_await() -> bool:
 		if hook.get_retcode() != OK:
 			status = Status.FAIL
 			runcode = TEST_FAILED
+			extra.hook_pre = true
 			_note( "hooks._pre() failed" )
 			_close()
 			_release_hooks()
@@ -1113,6 +1132,7 @@ func _post_sync() -> void:
 		if hook.get_retcode() != OK and runcode == TEST_OK:
 			status = Status.FAIL
 			runcode = TEST_FAILED
+			extra.hook_post = true
 			_note( "hooks._post() failed" )
 
 
@@ -1136,9 +1156,11 @@ func _finish_await() -> void:
 		hook.post()
 		if not hook.is_finished():
 			await hook.settled
+
 		if hook.get_retcode() != OK and runcode == TEST_OK:
 			status = Status.FAIL
 			runcode = TEST_FAILED
+			extra.hook_post = true
 			_note( "hooks._post() failed" )
 
 	_release_hooks()
@@ -1161,11 +1183,11 @@ func _collect_sections() -> void:
 		if not got is Dictionary:
 			continue
 		var row:Dictionary = got
-		var title:String = str( row.get( "name", "" ) ).strip_edges()
-		var text:String = str( row.get( "text", "" ) ).strip_edges()
+		var title:String = str( row.name ).strip_edges()
+		var text:String = str( row.text ).strip_edges()
 		if title == "" or text == "":
 			continue
-		sections.append( { "name": title, "text": text } )
+		sections.append( { &"name": title, &"text": text } )
 
 
 ## Each hook may add controls to [member card]. An empty slot stays hidden.

@@ -513,7 +513,7 @@ static func add_callable_as_button(
 static func erase_prefix( prefix:String ) -> void:
 	Log.lvl( Log.Level.TRACE, "erase_prefix" )
 	for property:Dictionary in ProjectSettings.get_property_list():
-		var setting_name:String = property.get(&"name")
+		var setting_name:String = property.name
 		if not setting_name.begins_with(prefix):
 			continue
 		# Callables: cannot clear usage flags; erasing can error — skip.

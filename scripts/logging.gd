@@ -365,7 +365,7 @@ static func call_site( depth:int = 1 ) -> String:
 
 	var frame:Dictionary = stack[ 0 ]
 	var place:String = "{source}:{line}".format( frame )
-	var fn:String = str( frame.get( &"function", "" ) )
+	var fn:String = str( frame.function )
 	return link( place, "%s:%s()" % [ place, fn ] )
 
 

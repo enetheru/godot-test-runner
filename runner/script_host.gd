@@ -53,7 +53,7 @@ func _initialize() -> void:
 	var session := CaseSessionScript.new()
 	session.host = CaseSessionScript.Host.SCRIPT
 	session.refuse( "no path" )
-	CaseSessionScript.report( session.line() )
+	CaseSessionScript.report( session.record() )
 
 
 func _process( _delta: float ) -> bool:
@@ -85,7 +85,7 @@ func _run_path( path: String ) -> void:
 		var walk := TR_StrategySession.new()
 		walk.host = CaseSessionScript.Host.SCRIPT
 		await walk.run_path_await( path )
-		CaseSessionScript.report( walk.line() )
+		CaseSessionScript.report( walk.record() )
 		return
 
 	var session := CaseSessionScript.new()
@@ -102,4 +102,4 @@ func _run_path( path: String ) -> void:
 	else:
 		session.refuse( "not a script", path )
 
-	CaseSessionScript.report( session.line() )
+	CaseSessionScript.report( session.record() )

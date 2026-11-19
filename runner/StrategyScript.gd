@@ -27,7 +27,7 @@ func _children() -> Array:
 
 ## True when [param got] is the status this child was built to produce.
 func _accept( child:Dictionary, got:Status ) -> bool:
-	var expect:Status = child.get( "expect", Status.UNKNOWN )
+	var expect:Status = child.get( &"expect", Status.UNKNOWN )
 	if expect == Status.UNKNOWN:
 		expect = Status.PASS
 

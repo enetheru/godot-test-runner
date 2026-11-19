@@ -625,44 +625,28 @@ func _join_lines( rows:Array ) -> String:
 func run_case( script:GDScript, result:TestResult, info_box:InfoBox ) -> void:
 	_apply_opts()
 	var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR if Engine.is_editor_hint() else TR_CaseSession.Host.PLAY
-	var ran:Dictionary = await TR_CaseSession.run_editor( script, get_tree(), host, "", info_box.hook_slot() )
+	var ran:TR_Result = await TR_CaseSession.run_editor( script, get_tree(), host, "", info_box.hook_slot() )
 	_store_editor_run( script.resource_path, ran )
-	result.retcode = ran.get( &"retcode", TR_CaseSession.TEST_FAILED )
-	result.status = ran.get( &"status", Status.FAIL )
-
-	var lines:PackedStringArray = PackedStringArray()
-	var raw:Variant = ran.get( &"output", [] )
-	if raw is Array:
-		var rows:Array = raw
-		for row:Variant in rows:
-			if lines.append( str( row ) ):
-				push_error( "main_panel.run_case: append failed" )
-				break
-
+	result.retcode = ran.runcode
+	result.status = ran.status
 	result.output = []
 	if result.retcode == TR_CaseSession.TEST_OK:
-		for row:String in lines:
+		for row:String in ran.output:
 			result.output.append( row )
 	else:
-		result.output.append( _failure_reason( lines ) )
+		result.output.append( _failure_text( ran ) )
 
 
 func run_strategy( script:GDScript, result:TestResult ) -> void:
 	_apply_opts()
 	var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR if Engine.is_editor_hint() else TR_CaseSession.Host.PLAY
-	var ran:Dictionary = await TR_StrategySession.run_editor( script, get_tree(), host, script.resource_path )
+	var ran:TR_Result = await TR_StrategySession.run_editor( script, get_tree(), host, script.resource_path )
 	_store_editor_run( script.resource_path, ran )
-	var code_v:Variant = ran.get( &"retcode", TR_CaseSession.TEST_FAILED )
-	result.retcode = code_v if code_v is int else TR_CaseSession.TEST_FAILED
-	result.status = ran.get( &"status", Status.FAIL )
-	var lines:Array[String] = []
-	var raw:Variant = ran.get( &"output", [] )
-	if raw is Array:
-		var rows:Array = raw
-		for row:Variant in rows:
-			lines.append( str( row ) )
-
-	result.output = lines
+	result.retcode = ran.runcode
+	result.status = ran.status
+	result.output = []
+	for row:String in ran.output:
+		result.output.append( row )
 
 
 ## Clear InfoBoxes and tree status. The rows, the filter, and which folders are open stay.
@@ -713,7 +697,7 @@ func _clear_stored_results( defs:Array ) -> void:
 		_clear_stored_results( test_def.children )
 
 
-func _store_editor_run( script_path:String, ran:Dictionary ) -> void:
+func _store_editor_run( script_path:String, ran:TR_Result ) -> void:
 	if not is_instance_valid( _service ) \
 	or not _service.has_method( &"store_editor_run" ):
 		return
@@ -880,10 +864,10 @@ func _gd_file_filter( filename:String ) -> bool:
 
 func _test_def_from_node( node:Dictionary ) -> TestDef:
 	var def:TestDef = TestDef.new()
-	def.name = str( node.get( "name", "" ) )
-	def.folder_path = str( node.get( "folder_path", "" ) )
-	def.test_scripts = node.get( "test_scripts", [] )
-	for child_v:Variant in node.get( "children", [] ):
+	def.name = str( node.name )
+	def.folder_path = str( node.folder_path )
+	def.test_scripts = node.test_scripts
+	for child_v:Variant in node.children:
 		if child_v is Dictionary:
 			var child:Dictionary = child_v
 			def.children.append( _test_def_from_node( child ) )
@@ -986,62 +970,32 @@ func _wait_for_play() -> void:
 
 func _apply_report( kind_id:int, paths:PackedStringArray ) -> void:
 	var seen:Dictionary = {}
-	var text:String = FileAccess.get_file_as_string( TR_CaseSession.report_file() )
-	var current_path:String = ""
-	var current_status:Status = Status.UNKNOWN
-	var current_lines:PackedStringArray = PackedStringArray()
-	for raw:String in text.split( "\n" ):
-		var line:String = raw.strip_edges()
-		if line.begins_with( "case status=" ):
-			if current_path != "":
-				await _card_for_case( kind_id, current_path, current_status, current_lines )
-				seen[current_path] = true
-
-			current_status = Status.UNKNOWN
-			current_path = ""
-			current_lines = PackedStringArray()
-			# status can be two words. path is the rest of the line, spaces included.
-			var status_at:int = line.find( "status=" )
-			var runcode_at:int = line.find( " runcode=" )
-			if status_at >= 0 and runcode_at > status_at:
-				var status_string:String = line.substr( status_at + 7, runcode_at - status_at - 7 )
-				current_status = Status.get(status_string.to_upper())
-			var path_at:int = line.find( " path=" )
-
-			if path_at >= 0:
-				current_path = line.substr( path_at + 6 )
-			if current_lines.append( line ):
-				push_error( "main_panel._apply_report: append failed" )
+	for row:TR_Result in TR_CaseSession.load_report():
+		if row.path == "":
 			continue
 
-		if current_path == "" or line == "":
-			continue
-
-		if current_lines.append( line ):
-			push_error( "main_panel._apply_report: append failed" )
-
-	if current_path != "":
-		await _card_for_case( kind_id, current_path, current_status, current_lines )
-		seen[current_path] = true
+		await _card_for_case( kind_id, row )
+		seen[row.path] = true
 
 	for path:String in paths:
 		if seen.has( path ):
 			continue
 
-		var missing:PackedStringArray = PackedStringArray()
-		if missing.append( "No case line." ):
+		var missing := TR_Result.new()
+		missing.path = path
+		missing.status = Status.FAIL
+		missing.runcode = TR_CaseSession.TEST_FAILED
+		missing.reason = "No result."
+		if missing.output.append( missing.reason ):
 			push_error( "main_panel._apply_report: append failed" )
-		await _card_for_case( kind_id, path, Status.FAIL, missing )
+		await _card_for_case( kind_id, missing )
 	update_stats()
 
 
 ## One card for a play or headless case. A failure log is the reason. A pass log follows the editor level rule.
-func _card_for_case(
-			kind_id:int,
-			path:String,
-			status:Status,
-			lines:PackedStringArray ) -> void:
-	var passed:bool = status == Status.PASS
+func _card_for_case( kind_id:int, row:TR_Result ) -> void:
+	var path:String = row.path
+	var passed:bool = row.status == Status.PASS
 	var mark:TestTree.Mark = TestTree.Mark.OK if passed else TestTree.Mark.FAIL
 	_tests_tree.remember( path, kind_id, mark )
 	_tests_tree.repaint_path( path )
@@ -1080,9 +1034,9 @@ func _card_for_case(
 	var word:String = "OK" if passed else "FAILED"
 	var info_text:String = ""
 	if not passed:
-		info_text = _failure_reason( lines )
+		info_text = _failure_text( row )
 	elif Log.allows( _test_lvl, Log.Level.INFO ):
-		info_text = "\n".join( lines )
+		info_text = "\n".join( row.output )
 	info_box.set_content( word, info_text )
 
 	if item == null:
@@ -1091,7 +1045,8 @@ func _card_for_case(
 	var test_def:TestDef = item.get_metadata( 0 )
 	var result:TestResult = test_def.results.get_or_add( item, TestResult.new() )
 	result.latest = info_box
-	result.retcode = TR_CaseSession.TEST_OK if passed else TR_CaseSession.TEST_FAILED
+	result.retcode = row.runcode
+	result.status = row.status
 	result.output = []
 	if info_text != "":
 		result.output.append( info_text )
@@ -1126,50 +1081,23 @@ func _open_case( script_path:String ) -> Variant:
 	return null
 
 
-## Notes under the case line, otherwise the refused reason, otherwise the status.
-func _failure_reason( lines:PackedStringArray ) -> String:
-	var header:String = ""
-	var notes:PackedStringArray = PackedStringArray()
-	for line:String in lines:
-		if line.begins_with( "case status=" ):
-			header = line
-			continue
+## Log lines, otherwise the refused reason, otherwise the status label.
+func _failure_text( row:TR_Result ) -> String:
+	if not row.output.is_empty():
+		return "\n".join( row.output )
 
-		if line == "":
-			continue
+	var label:String = TR_Result.word( row.status )
+	if row.reason != "" and row.status != Status.FAIL and row.status != Status.UNKNOWN:
+		return "%s: %s" % [ label, row.reason ]
 
-		if notes.append( line ):
-			push_error( "main_panel._failure_reason: append failed" )
+	if row.reason != "":
+		return row.reason
 
-	if not notes.is_empty():
-		return "\n".join( notes )
-
-	var reason:String = ""
-	var reason_at:int = header.find( " reason=" )
-	var path_at:int = header.find( " path=" )
-	if reason_at >= 0:
-		var end:int = path_at if path_at > reason_at else header.length()
-		reason = header.substr( reason_at + 8, end - reason_at - 8 )
-
-	var status:String = ""
-	var status_at:int = header.find( "status=" )
-	var runcode_at:int = header.find( " runcode=" )
-	if status_at >= 0 and runcode_at > status_at:
-		status = header.substr( status_at + 7, runcode_at - status_at - 7 )
-	if reason != "" and status != "" and status != "fail":
-		return "%s: %s" % [ status, reason ]
-
-	if reason != "":
-		return reason
-
-	if status != "" and status != "fail":
-		return status
-
-	if status == "fail":
+	if row.status == Status.FAIL:
 		return "body returned fail"
 
-	if header != "":
-		return header
+	if row.status != Status.UNKNOWN:
+		return label
 
 	return "failed"
 
@@ -1192,7 +1120,7 @@ func _finish_editor(
 
 	var label := _tests_tree.status_text( status )
 	if result.status == Status.TIMEOUT:
-		label = "TIMEOUT"
+		label = TR_Result.word( result.status )
 
 	_tests_tree.remember( path, TR_CaseSession.Launch.EDITORSCRIPT, mark )
 	_tests_tree.paint_kind( item, TR_CaseSession.Launch.EDITORSCRIPT )

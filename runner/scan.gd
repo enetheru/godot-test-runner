@@ -124,8 +124,8 @@ static func _scan_test_dir(
 		return {}
 
 	return {
-		"name": folder_path.get_file().to_pascal_case(),
-		"folder_path": folder_path,
-		"test_scripts": scripts,
-		"children": children,
+		&"name": folder_path.get_file().to_pascal_case(),
+		&"folder_path": folder_path,
+		&"test_scripts": scripts,
+		&"children": children,
 	}

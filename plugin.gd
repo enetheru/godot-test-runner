@@ -341,13 +341,10 @@ func _headless_editor_script( paths:PackedStringArray ) -> void:
 	await _filesystem_menu.launch( TR_CaseSession.Launch.EDITORSCRIPT, paths )
 	var ran:int = 0
 	var failed:int = 0
-	var text:String = FileAccess.get_file_as_string( TR_CaseSession.report_file() )
-	for raw:String in text.split( "\n" ):
-		var line:String = raw.strip_edges()
-		if line.begins_with( "case status=" ):
-			ran += 1
-			if not line.begins_with( "case status=pass" ):
-				failed += 1
+	for row:TR_Result in TR_CaseSession.load_report():
+		ran += 1
+		if row.status != TR_CaseSession.Status.PASS:
+			failed += 1
 
 	print( "GDFB_HEADLESS_TESTS: ran %d failed %d" % [ran, failed] )
 

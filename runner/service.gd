@@ -16,6 +16,8 @@ const LAST_JSON_PATH:String = "user://test_runner_last.json"
 const RESULTS_DIR:String = "user://test_runner_results"
 const DEFAULT_CASE_PATH:String = TR_Opts.DEFAULT_CASES_DIR
 
+const Status = TR_CaseSession.Status
+
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
@@ -113,7 +115,7 @@ func list_tests() -> Array:
 ## [code]all[/code] stays legal when the scan has no scripts.
 func can_resolve_targets( spec:String ) -> String:
 	_ensure_roots()
-	return str( _target_match( spec )[&"error"] )
+	return str( _target_match( spec ).error )
 
 
 ## Script paths for a spec [method can_resolve_targets] already accepted.
@@ -121,9 +123,9 @@ func can_resolve_targets( spec:String ) -> String:
 func resolve_targets( spec:String ) -> PackedStringArray:
 	_ensure_roots()
 	var found:Dictionary = _target_match( spec )
-	var why:String = str( found[&"error"] )
+	var why:String = str( found.error )
 	assert( why.is_empty() )
-	var paths:PackedStringArray = found[&"paths"]
+	var paths:PackedStringArray = found.paths
 	return paths
 
 func get_last_results() -> Dictionary:
@@ -174,7 +176,7 @@ func store_results( results:Dictionary, run_id:String ) -> void:
 
 	var json_path:String = RESULTS_DIR.path_join( "%s.json" % run_id )
 	var text_path:String = RESULTS_DIR.path_join( "%s.log" % run_id )
-	results["log_path"] = json_path
+	results.log_path = json_path
 
 	var json_text:String = JSON.stringify( results, "\t" )
 	_write_text( json_path, json_text )
@@ -183,46 +185,41 @@ func store_results( results:Dictionary, run_id:String ) -> void:
 
 
 ## Write one editor run into [constant RESULTS_DIR]. A batch writes its own file.
-func store_editor_run( script_path:String, ran:Dictionary ) -> void:
+func store_editor_run( script_path:String, row:TR_Result ) -> void:
 	var stamp:String = Time.get_datetime_string_from_system( false, true )
 	stamp = stamp.replace( ":", "-" ).replace( " ", "_" )
 	var run_id:String = "run_%s" % stamp
-	var retcode:int = TR_CaseSession.TEST_FAILED
-	var got:Variant = ran.get( "retcode", TR_CaseSession.TEST_FAILED )
-	if got is int:
-		retcode = got
-	var passed:bool = retcode == TR_CaseSession.TEST_OK
-	var output:Array = []
-	var raw:Variant = ran.get( "output", [] )
-	if raw is Array:
-		output = raw
+	var passed:bool = row.runcode == TR_CaseSession.TEST_OK
 	var entry:Dictionary = {
-		"path": script_path,
-		"group": group_for_path( script_path ),
-		"retcode": retcode,
-		"status": str( ran.get( "status", "FAILED" ) ),
-		"output": output,
+		&"path": script_path,
+		&"group": group_for_path( script_path ),
+		&"retcode": row.runcode,
+		&"status": row.status,
+		&"output": row.output,
+		&"reason": row.reason,
+		&"host": row.host,
+		&"flavour": row.flavour,
+		&"hint": row.hint,
+		&"extra": row.extra,
 	}
-	var got_sections:Variant = ran.get( "sections", [] )
-	if got_sections is Array:
-		var rows:Array = got_sections
-		if not rows.is_empty():
-			entry["sections"] = rows
+	if not row.sections.is_empty():
+		entry.sections = row.sections
+
 	var results:Dictionary = {
-		"ok": passed,
-		"ran": 1,
-		"passed": 1 if passed else 0,
-		"failed": 0 if passed else 1,
-		"lvl": lvl,
-		"parallel": false,
-		"run_id": run_id,
-		"godot": str( Engine.get_version_info().get( "string", "" ) ),
-		"log_path": "",
-		"tests": [ entry ],
+		&"ok": passed,
+		&"ran": 1,
+		&"passed": 1 if passed else 0,
+		&"failed": 0 if passed else 1,
+		&"lvl": lvl,
+		&"parallel": false,
+		&"run_id": run_id,
+		&"godot": str( Engine.get_version_info().string ),
+		&"log_path": "",
+		&"tests": [ entry ],
 	}
 	store_results( results, run_id )
 	last_results = results
-	last_log_path = str( results.get( "log_path", "" ) )
+	last_log_path = str( results.log_path )
 
 
 ## Group whose folder contains [param script_path]. The parent folder name otherwise.
@@ -231,11 +228,11 @@ func group_for_path( script_path:String ) -> String:
 	var best_len:int = -1
 	for g:Variant in groups:
 		var gd:Dictionary = g
-		var folder:String = str( gd.get( "folder", "" ) )
+		var folder:String = str( gd.folder )
 		if script_path.begins_with( folder + "/" ) \
 		or script_path.begins_with( folder + "\\" ):
 			if folder.length() > best_len:
-				best = str( gd.get( "group", "" ) )
+				best = str( gd.group )
 				best_len = folder.length()
 	if not best.is_empty():
 		return best
@@ -249,47 +246,51 @@ func format_list_text() -> String:
 	var cases:String = ", ".join( case_paths )
 	if list.is_empty():
 		return "OK: no groups under %s" % cases
+
 	var lines:Array = []
 	lines.append( "OK: cases under %s" % cases )
 	for g:Variant in list:
 		var gd:Dictionary = g
-		var scripts:Array = gd.get( "scripts", [] )
+		var scripts:Array = gd.scripts
 		lines.append( "  [%s] %s (%d)" % [
-				str( gd.get( "group", "" ) ),
-				str( gd.get( "folder", "" ) ),
+				str( gd.group ),
+				str( gd.folder ),
 				scripts.size(),
 		] )
 		for s:Variant in scripts:
 			var sd:Dictionary = s
-			lines.append( "    - %s" % str( sd.get( "file", "" ) ) )
+			lines.append( "    - %s" % str( sd.file ) )
 	return "\n".join( lines )
 
 
 ## One line per suite + recap. Used by TCP/MCP and log files.
 func format_summary_table( results:Dictionary, bbcode:bool = true ) -> String:
-	var tests_v:Array = results.get( "tests", [] )
+	var tests_v:Array = results.tests
 	var passed:int = 0
-	passed = results.get( "passed", 0 )
+	passed = results.passed
 	var failed:int = 0
-	failed = results.get( "failed", 0 )
+	failed = results.failed
 	var lines:PackedStringArray = PackedStringArray()
 	var _n:int = lines.append( "[b]Summary[/b]" if bbcode else "Summary" )
 	for t:Variant in tests_v:
 		if not ( t is Dictionary ):
 			continue
+
 		var td:Dictionary = t
-		var status:String = str( td.get( "status", "" ) )
-		var group:String = str( td.get( "group", "" ) )
-		var path:String = str( td.get( "path", "" ) )
+		var status:Status = td.status
+		var group:String = str( td.group )
+		var path:String = str( td.path )
 		var file:String = path.get_file()
 		if file.is_empty():
 			file = path
+		var label:String = TR_Result.word( status )
 		if bbcode:
-			var color:String = "yellowgreen" if status == "OK" else "tomato"
+			var color:String = "yellowgreen" if status == Status.PASS else "tomato"
 			_n = lines.append( "  [color=%s]%s[/color]  %s  [i]%s[/i]" % [
-					color, status, group, file ] )
+					color, label, group, file ] )
 		else:
-			_n = lines.append( "  %s  %s  %s" % [status, group, file] )
+			_n = lines.append( "  %s  %s  %s" % [label, group, file] )
+
 	var recap:String = "%d passed, %d failed" % [passed, failed]
 	_n = lines.append( "" )
 	if bbcode:
@@ -297,14 +298,18 @@ func format_summary_table( results:Dictionary, bbcode:bool = true ) -> String:
 		_n = lines.append( "[b][color=%s]%s[/color][/b]" % [recap_color, recap] )
 	else:
 		_n = lines.append( recap )
+
 	if failed > 0:
 		for t:Variant in tests_v:
 			if not ( t is Dictionary ):
 				continue
+
 			var td:Dictionary = t
-			if str( td.get( "status", "" ) ) == "OK":
+			var skipped:Status = td.status
+			if skipped == Status.PASS:
 				continue
-			var path:String = str( td.get( "path", "" ) )
+
+			var path:String = str( td.path )
 			if bbcode:
 				_n = lines.append( "  [color=tomato]FAIL[/color]  %s" % path )
 			else:
@@ -318,23 +323,24 @@ func format_summary_table( results:Dictionary, bbcode:bool = true ) -> String:
 ## Full JSON stays in [member last_log_path] — do not dump it here; `[` in
 ## JSON arrays is not BBCode and [method @GlobalScope.print_rich] would eat it.
 func format_results_reply( results:Dictionary, heading:String = "TESTS_RUN complete" ) -> String:
-	if results.has( "error" ) and str( results.get( "error", "" ) ) != "":
-		var err:String = str( results["error"] )
-		var tests:Array = results.get( "tests" )
+	if results.has( &"error" ) and str( results.get( &"error", "" ) ) != "":
+		var err:String = str( results.error )
+		var tests:Array = results.get( &"tests" )
 		if tests.is_empty():
 			return "ERROR: %s" % err
+
 	# Always OK: prefix for parseable multi-line; body carries status in BBCode.
 	# Agent exit codes: godot-cmd treats OK: as success of the *command*, not tests.
 	var header:String = "OK: %s ran=%s passed=%s failed=%s log=%s" % [
 			heading,
-			str( results.get( "ran", 0 ) ),
-			str( results.get( "passed", 0 ) ),
-			str( results.get( "failed", 0 ) ),
-			str( results.get( "log_path", last_log_path ) ),
+			str( results.get( &"ran", 0 ) ),
+			str( results.get( &"passed", 0 ) ),
+			str( results.get( &"failed", 0 ) ),
+			str( results.get( &"log_path", last_log_path ) ),
 	]
 	var lines:PackedStringArray = PackedStringArray()
 	var _n:int = lines.append( header )
-	var tests_v:Array = results.get( "tests", [] )
+	var tests_v:Array = results.get( &"tests", [] )
 	var use_lvl:int = _result_lvl( results )
 	var dump_all:bool = Log.allows( use_lvl, Log.Level.INFO ) \
 			or tests_v.size() <= 1
@@ -345,32 +351,35 @@ func format_results_reply( results:Dictionary, heading:String = "TESTS_RUN compl
 	for t:Variant in tests_v:
 		if not ( t is Dictionary ):
 			continue
+
 		var td:Dictionary = t
-		var status:String = str( td.get( "status", "" ) )
-		if not dump_all and status == "OK":
+		var status:Status = td.status
+		if not dump_all and status == Status.PASS:
 			continue
+
 		dumped = true
-		var color:String = "yellowgreen" if status == "OK" else "tomato"
+		var color:String = "yellowgreen" if status == Status.PASS else "tomato"
 		_n = lines.append( "" )
 		_n = lines.append( "[b]%s[/b]  [color=%s]%s[/color]  [i]%s[/i]" % [
-				str( td.get( "group", "" ) ),
+				str( td.group ),
 				color,
-				status,
-				str( td.get( "path", "" ) ),
+				TR_Result.word( status ),
+				str( td.path ),
 		] )
-		for o:Variant in td.get( "output", [] ):
+		for o:Variant in td.output:
 			_n = lines.append( "\t%s" % _color_output_line( str( o ) ) )
-		for extra:Variant in _section_lines( td.get( "sections", [] ) ):
+		for extra:Variant in _section_lines( td.get( &"sections", [] ) ):
 			var extra_text:String = str( extra )
 			if extra_text == "":
 				_n = lines.append( "" )
 			else:
 				_n = lines.append( "\t%s" % extra_text )
+
 	if dumped and tests_v.size() > 1:
 		var failed:int = 0
-		failed = results.get( "failed", 0 )
+		failed = results.get( &"failed", 0 )
 		var passed:int = 0
-		passed = results.get( "passed", 0 )
+		passed = results.get( &"passed", 0 )
 		var recap:String = "%d passed, %d failed" % [passed, failed]
 		var recap_color:String = "yellowgreen" if failed == 0 else "tomato"
 		_n = lines.append( "" )
@@ -388,6 +397,7 @@ func _runner() -> Node:
 	var found:Node = get_node_or_null( ^"Runner" )
 	if found != null:
 		return found
+
 	var batch_scr:GDScript = load( _BATCH_UID ) as GDScript
 	var created:Node = batch_scr.new()
 	created.name = "Runner"
@@ -407,9 +417,9 @@ func _target_match( spec:String ) -> Dictionary:
 		var all_paths := PackedStringArray()
 		for g:Variant in groups:
 			var gd:Dictionary = g
-			for s:Variant in gd.get( "scripts", [] ):
+			for s:Variant in gd.scripts:
 				var sd:Dictionary = s
-				if all_paths.append( str( sd.get( "path", "" ) ) ):
+				if all_paths.append( str( sd.path ) ):
 					push_error( "TestRunnerService._target_match: append failed" )
 		return { &"paths": all_paths, &"error": "" }
 
@@ -422,9 +432,9 @@ func _target_match( spec:String ) -> Dictionary:
 			var gd:Dictionary = g
 			if not _group_spec_matches( gd, gname ):
 				continue
-			for s:Variant in gd.get( "scripts", [] ):
+			for s:Variant in gd.scripts:
 				var sd:Dictionary = s
-				if matched.append( str( sd.get( "path", "" ) ) ):
+				if matched.append( str( sd.path ) ):
 					push_error( "TestRunnerService._target_match: append failed" )
 		if matched.is_empty():
 			return {
@@ -450,10 +460,10 @@ func _target_match( spec:String ) -> Dictionary:
 	var hits := PackedStringArray()
 	for g:Variant in groups:
 		var gd:Dictionary = g
-		for s:Variant in gd.get( "scripts", [] ):
+		for s:Variant in gd.scripts:
 			var sd:Dictionary = s
-			var f:String = str( sd.get( "file", "" ) )
-			var p:String = str( sd.get( "path", "" ) )
+			var f:String = str( sd.file )
+			var p:String = str( sd.path )
 			if f == basename or f == token or p.ends_with( "/" + basename ):
 				if hits.append( p ):
 					push_error( "TestRunnerService._target_match: append failed" )
@@ -483,23 +493,23 @@ func _groups_from_tree( nodes:Array, prefix:String ) -> Array:
 		if not node_v is Dictionary:
 			continue
 		var node:Dictionary = node_v
-		var leaf:String = str( node.get( "name", "" ) )
+		var leaf:String = str( node.name )
 		var gname:String = leaf if prefix.is_empty() else prefix + "/" + leaf
-		var scripts_raw:Array = node.get( "test_scripts", [] )
+		var scripts_raw:Array = node.test_scripts
 		if not scripts_raw.is_empty():
 			var scripts:Array = []
-			var folder_path:String = str( node.get( "folder_path", "" ) )
+			var folder_path:String = str( node.folder_path )
 			for f:Variant in scripts_raw:
 				scripts.append( {
-					"file": str( f ),
-					"path": folder_path.path_join( str( f ) ),
+					&"file": str( f ),
+					&"path": folder_path.path_join( str( f ) ),
 				} )
 			out.append( {
-				"group": gname,
-				"folder": folder_path,
-				"scripts": scripts,
+				&"group": gname,
+				&"folder": folder_path,
+				&"scripts": scripts,
 			} )
-		var kids:Array = node.get( "children", [] )
+		var kids:Array = node.children
 		if not kids.is_empty():
 			out.append_array( _groups_from_tree( kids, gname ) )
 	return out
@@ -526,9 +536,9 @@ func _case_groups_under( root:String, label:String ) -> Array:
 	var root_files:Array[String] = TR_StrategySession.row_files( root )
 	if not root_files.is_empty():
 		out.append( {
-			"group": label,
-			"folder": root,
-			"scripts": _script_rows( root, root_files ),
+			&"group": label,
+			&"folder": root,
+			&"scripts": _script_rows( root, root_files ),
 		} )
 	var tree:Array[Dictionary] = TestScan.collect_test_tree(
 			root, max_scan_depth, _gd_file_filter, _folder_filter )
@@ -537,11 +547,11 @@ func _case_groups_under( root:String, label:String ) -> Array:
 		if not ( g is Dictionary ):
 			continue
 		var gd:Dictionary = g
-		var folder:String = str( gd.get( "folder", "" ) )
+		var folder:String = str( gd.folder )
 		var files:Array[String] = TR_StrategySession.row_files( folder )
 		if files.is_empty():
 			continue
-		gd["scripts"] = _script_rows( folder, files )
+		gd.scripts = _script_rows( folder, files )
 		out.append( gd )
 	return out
 
@@ -551,8 +561,8 @@ func _script_rows( folder:String, files:Array ) -> Array:
 	for f:Variant in files:
 		var file_name:String = str( f )
 		scripts.append( {
-			"file": file_name,
-			"path": folder.path_join( file_name ),
+			&"file": file_name,
+			&"path": folder.path_join( file_name ),
 		} )
 	return scripts
 
@@ -563,17 +573,17 @@ func _gd_file_filter( filename:String ) -> bool:
 
 func _group_spec_matches( gd:Dictionary, spec:String ) -> bool:
 	var want:String = spec.to_lower()
-	var gn:String = str( gd.get( "group", "" ) ).to_lower()
+	var gn:String = str( gd.group ).to_lower()
 	if gn == want \
 	or gn.begins_with( want + "/" ):
 		return true
-	var folder:String = str( gd.get( "folder", "" ) )
+	var folder:String = str( gd.folder )
 	return folder.get_file().to_lower() == want \
 	or folder.get_file().to_pascal_case().to_lower() == want
 
 
 func _result_lvl( results:Dictionary ) -> int:
-	var got:Variant = results.get( "lvl", Log.Level.DEFAULT )
+	var got:Variant = results.get( &"lvl", Log.Level.DEFAULT )
 	if got is int:
 		return got
 	return Log.Level.DEFAULT
@@ -582,16 +592,16 @@ func _result_lvl( results:Dictionary ) -> int:
 func _format_log( results:Dictionary ) -> String:
 	var lines:Array = []
 	lines.append( "run_id=%s ok=%s ran=%s passed=%s failed=%s lvl=%s parallel=%s godot=%s" % [
-			str( results.get( "run_id", "" ) ),
-			str( results.get( "ok", false ) ),
-			str( results.get( "ran", 0 ) ),
-			str( results.get( "passed", 0 ) ),
-			str( results.get( "failed", 0 ) ),
+			str( results.run_id ),
+			str( results.ok ),
+			str( results.ran ),
+			str( results.passed ),
+			str( results.failed ),
 			Log.level_name( _result_lvl( results ) ),
-			str( results.get( "parallel", false ) ),
-			str( results.get( "godot", "" ) ),
+			str( results.parallel ),
+			str( results.godot ),
 	] )
-	var tests_v:Array = results.get( "tests", [] )
+	var tests_v:Array = results.tests
 	if tests_v.size() > 1:
 		lines.append( "" )
 		lines.append( format_summary_table( results, false ) )
@@ -599,15 +609,19 @@ func _format_log( results:Dictionary ) -> String:
 		if not ( t is Dictionary ):
 			continue
 		var td:Dictionary = t
+		var status:Status = td.status
 		lines.append( "" )
 		lines.append( "=== %s [%s] retcode=%s ===" % [
-				str( td.get( "path", "" ) ),
-				str( td.get( "status", "" ) ),
-				str( td.get( "retcode", "" ) ),
+				str( td.path ),
+				TR_Result.word( status ),
+				str( td.retcode ),
 		] )
-		for line:Variant in td.get( "output", [] ):
+		var why:String = str( td.get( &"reason", "" ) )
+		if why != "":
+			lines.append( why )
+		for line:Variant in td.output:
 			lines.append( str( line ) )
-		for extra:Variant in _section_lines( td.get( "sections", [] ) ):
+		for extra:Variant in _section_lines( td.get( &"sections", [] ) ):
 			lines.append( str( extra ) )
 	return "\n".join( lines )
 
@@ -622,8 +636,8 @@ func _section_lines( sections:Variant ) -> Array:
 		if not row is Dictionary:
 			continue
 		var hd:Dictionary = row
-		var title:String = str( hd.get( "name", "" ) ).strip_edges()
-		var text:String = str( hd.get( "text", "" ) ).strip_edges()
+		var title:String = str( hd.name ).strip_edges()
+		var text:String = str( hd.text ).strip_edges()
 		if title == "" or text == "":
 			continue
 		lines.append( "" )

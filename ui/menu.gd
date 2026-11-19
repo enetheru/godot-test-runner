@@ -5,7 +5,7 @@ extends EditorContextMenuPlugin
 ##
 ## EditorScript runs in this process. Play launches the player scene on the
 ## editor binary, or on a template binary with the reused pack. Headless -s
-## starts the editor executable with `-s` and waits for its line. The
+## starts the editor executable with `-s` and waits for its result. The
 ## code-editor slot stays empty. Scripts and folders under the configured
 ## cases folder are the cases. A folder is one strategy walk of the scripts inside it.
 
@@ -141,9 +141,10 @@ func run_path( path: String ) -> void:
 		walk.host = TR_CaseSession.Host.EDITOR
 		walk.tree = tree
 		await walk.run_path_await( path )
-		_store_editor_run( path, walk )
-		CaseSessionScript.report( walk.line() )
-		_toast( walk.line() )
+		var row: TR_Result = walk.record()
+		_store_editor_run( path, row )
+		CaseSessionScript.report( row )
+		_toast( row.line() )
 		return
 
 	var loaded: Resource = load( path )
@@ -171,13 +172,15 @@ func run_script( scr: Script ) -> void:
 		return
 
 	await _live.run_await( case )
-	_store_editor_run( scr.resource_path, _live )
-	_report()
+	var row: TR_Result = _live.record()
+	_store_editor_run( scr.resource_path, row )
+	CaseSessionScript.report( row )
+	_toast( row.line() )
 
 
 ## Every [enum TR_CaseSession.Launch] id starts here.
 ## True when EditorScript stopped before the last path. The other ids return false.
-## The report file receives each case, including the lines under it.
+## The report file receives each result.
 func launch( id: int, paths: PackedStringArray ) -> bool:
 	CaseSessionScript.clear_report()
 	OS.set_environment( CaseSessionScript.REPORT_ENV, CaseSessionScript.report_file() )
@@ -271,22 +274,7 @@ func _run_template( paths: PackedStringArray, debug: bool ) -> void:
 
 	var output: Array = []
 	var code := OS.execute( exe, args, output, true )
-	var reported := false
-	for entry: Variant in output:
-		var text := str( entry ).strip_edges()
-		if not text.begins_with( "case " ):
-			continue
-		reported = true
-		print( text )
-		_toast( text )
-
-	if reported:
-		return
-	for entry: Variant in output:
-		var text := str( entry ).strip_edges()
-		if text != "":
-			print( text )
-	_toast( "%s exit %d" % [ which, code ] )
+	_toast_report( output, "%s exit %d" % [ which, code ] )
 
 
 func _run_script_host( paths: PackedStringArray ) -> void:
@@ -303,18 +291,7 @@ func _run_script_host( paths: PackedStringArray ) -> void:
 
 	var output: Array = []
 	var code := OS.execute( OS.get_executable_path(), args, output, true )
-	var reported := false
-	for entry: Variant in output:
-		var text := str( entry ).strip_edges()
-		if not text.begins_with( "case " ):
-			continue
-		reported = true
-		print( text )
-		_toast( text )
-
-	if reported:
-		return
-	_toast( "script host exit %d" % code )
+	_toast_report( output, "script host exit %d" % code )
 
 
 func _mark_project() -> void:
@@ -356,7 +333,7 @@ func _take_case( cases: PackedStringArray, path: String ) -> PackedStringArray:
 	return _arg( cases, path )
 
 
-func _store_editor_run( script_path: String, session: Object ) -> void:
+func _store_editor_run( script_path: String, row: TR_Result ) -> void:
 	var tree: SceneTree = EditorInterface.get_base_control().get_tree()
 	if tree == null:
 		return
@@ -364,36 +341,29 @@ func _store_editor_run( script_path: String, session: Object ) -> void:
 	if svc == null or not svc.has_method( &"store_editor_run" ):
 		return
 
-	var retcode: int = CaseSessionScript.TEST_FAILED
-	var got: Variant = session.get( "runcode" )
-	if got is int:
-		retcode = got
-	var label := "OK" if retcode == CaseSessionScript.TEST_OK else "FAILED"
-	if str( session.get( "status" ) ) == "timeout":
-		label = "TIMEOUT"
-	var lines: Array = []
-	var text := ""
-	if session.has_method( &"line" ):
-		text = str( session.call( &"line" ) )
-	for row: String in text.split( "\n" ):
-		lines.append( row )
-	var ran := {
-		"retcode": retcode,
-		"status": label,
-		"output": lines,
-	}
-	var sections: Variant = session.get( "sections" )
-	if sections is Array:
-		var rows: Array = sections
-		if not rows.is_empty():
-			ran["sections"] = rows
-	svc.call( &"store_editor_run", script_path, ran )
+	svc.call( &"store_editor_run", script_path, row )
 
 
 func _report() -> void:
-	var text := _live.line()
-	CaseSessionScript.report( text )
-	_toast( text )
+	var row := _live.record()
+	CaseSessionScript.report( row )
+	_toast( row.line() )
+
+
+func _toast_report( captured: Array, empty_toast: String ) -> void:
+	var rows: Array[TR_Result] = CaseSessionScript.load_report()
+	if rows.is_empty():
+		for entry: Variant in captured:
+			var text := str( entry ).strip_edges()
+			if text != "":
+				print( text )
+		_toast( empty_toast )
+		return
+
+	for row: TR_Result in rows:
+		var text := row.line()
+		print( text )
+		_toast( text )
 
 
 func _toast( text: String ) -> void:

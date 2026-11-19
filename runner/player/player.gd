@@ -24,7 +24,7 @@ func _ready() -> void:
 		var session := CaseSessionScript.new()
 		session.host = CaseSessionScript.Host.PLAY
 		session.refuse( "no path" )
-		CaseSessionScript.report( session.line() )
+		CaseSessionScript.report( session.record() )
 		get_tree().quit()
 		return
 
@@ -46,7 +46,7 @@ func _run_path( path: String ) -> void:
 		walk.host = CaseSessionScript.Host.PLAY
 		walk.tree = get_tree()
 		await walk.run_path_await( path )
-		CaseSessionScript.report( walk.line() )
+		CaseSessionScript.report( walk.record() )
 		return
 
 	var session := CaseSessionScript.new()
@@ -56,15 +56,15 @@ func _run_path( path: String ) -> void:
 	var loaded: Resource = load( path )
 	if not loaded is GDScript:
 		session.refuse( "not a script", path )
-		CaseSessionScript.report( session.line() )
+		CaseSessionScript.report( session.record() )
 		return
 
 	var scr: GDScript = loaded
 	var case: TR_Case = session.instantiate( scr )
 	if case == null:
 		session.refuse( "not a case", path )
-		CaseSessionScript.report( session.line() )
+		CaseSessionScript.report( session.record() )
 		return
 
 	await session.run_await( case )
-	CaseSessionScript.report( session.line() )
+	CaseSessionScript.report( session.record() )

@@ -35,6 +35,8 @@ const _PIPE_READ:int = 65536
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
 
+static var _local_opts:TracyOpts
+
 # tracy-capture process id. -1 until launch.
 var _capture_pid:int = -1
 
@@ -89,6 +91,7 @@ var _procedure_end_msec:int = 0
 var _gap_reported:bool = false
 
 
+
 #          ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████         #
 #         ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██              #
 #         ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████           #
@@ -118,8 +121,7 @@ func _pre() -> Error:
 		session.log( Log.Level.ERROR, "Profiler singleton is missing. This binary has no Tracy client.")
 		return ERR_UNAVAILABLE
 
-	var was_v:Variant = _profiler.call(&'is_enabled')
-	_profiler_was_enabled = was_v if was_v is bool else false
+	_profiler_was_enabled = _profiler.call(&'is_enabled')
 
 	# Silence before the handshake. Recording turns on before the test's [method _setup].
 	_arm_profiler = true
@@ -162,14 +164,10 @@ func _pre() -> Error:
 	session.log( Log.Level.DEBUG, "tracy-capture " + " ".join( _capture_cmd ) )
 	_capture_launched_msec = Time.get_ticks_msec()
 	var launched:Dictionary = OS.execute_with_pipe( exe, _capture_cmd, false )
-	var pid_v:Variant = launched.get( "pid", -1 )
-	_capture_pid = pid_v if pid_v is int else -1
-	var out_v:Variant = launched.get( "stdio" )
-	if out_v is FileAccess:
-		_capture_out = out_v
-	var err_v:Variant = launched.get( "stderr" )
-	if err_v is FileAccess:
-		_capture_err = err_v
+	if not launched.is_empty():
+		_capture_pid = launched.pid
+		_capture_out = launched.stdio
+		_capture_err = launched.stderr
 	if _capture_pid < 0:
 		_restore_profiler()
 		session.log( Log.Level.ERROR, "tracy-capture failed to start")
@@ -217,15 +215,17 @@ func _post() -> Error:
 	if Engine.is_editor_hint():
 		await _next_iteration()
 
-	# The client commits leftover name bytes once its zone queue stays empty.
-	if _capture_pid >= 0 \
-	and OS.is_process_running( _capture_pid ):
-		OS.delay_msec( _NAME_IDLE_MSEC )
+	## The client commits leftover name bytes once its zone queue stays empty.
+	#if _capture_pid >= 0 \
+	#and OS.is_process_running( _capture_pid ):
+		#OS.delay_msec( _NAME_IDLE_MSEC )
 
 	_restore_masks()
 
 	# [code]SIGINT[/code] is the stop [code]-s[/code] uses. The process writes the file, then exits.
-	_signal_capture()
+	if _capture_pid >= 0 \
+	and OS.is_process_running( _capture_pid ):
+		_signal_capture()
 
 	while _capture_pid >= 0 \
 	and OS.is_process_running(_capture_pid) \
@@ -340,7 +340,12 @@ func                        __Session________________              ()->void:pass
 # ╰────────────────────────────
 
 static func _opts() -> TracyOpts:
-	return TracyOpts.shared() as TracyOpts
+	var opts:TracyOpts = TracyOpts.shared()
+	if opts == null:
+		if _local_opts == null:
+			_local_opts = TracyOpts.new()
+		return _local_opts
+	return opts
 
 
 func _owner() -> Object:
@@ -447,7 +452,7 @@ func _arm_recording() -> void:
 		return
 
 	var opts:TracyOpts = _opts()
-	if opts == null:
+	if opts == _local_opts:
 		return
 
 	_apply_mask( TracyOpts.CATEGORY_NAMES, opts.categories, _saved_categories, &"is_category_enabled", &"set_category_enabled" )
@@ -505,13 +510,15 @@ func                        __Gap____________________              ()->void:pass
 ## Record the procedure end. A server that has already left is stamped from the handshake.
 func _mark_procedure_end() -> void:
 	_procedure_end_msec = Time.get_ticks_msec()
-	if _disconnect_msec > 0 or _profiler == null:
+
+	if _disconnect_msec > 0 \
+	or _profiler == null:
 		_report_gap()
 		return
-	var connected_v:Variant = _profiler.call(&'is_server_connected')
-	var connected:bool = connected_v if connected_v is bool else false
-	if connected:
+
+	if _profiler.call(&'is_server_connected'):
 		return
+
 	_disconnect_msec = _estimate_disconnect_msec()
 	_report_gap()
 
@@ -714,7 +721,8 @@ func                        __Profiler_______________              ()->void:pass
 
 ## Snapshot [param names], then write each bit of [param mask]. A second call keeps the first snapshot.
 func _apply_mask( names:PackedStringArray, mask:int, saved:Dictionary, read_name:StringName, write_name:StringName ) -> void:
-	if _profiler == null or not saved.is_empty():
+	if _profiler == null \
+	or not saved.is_empty():
 		return
 
 	for index:int in names.size():
@@ -722,6 +730,7 @@ func _apply_mask( names:PackedStringArray, mask:int, saved:Dictionary, read_name
 		var on_v:Variant = _profiler.call( read_name, entry )
 		var was_on:bool = on_v if on_v is bool else false
 		saved[ entry ] = was_on
+
 		var want:bool = ( mask & ( 1 << index ) ) != 0
 		_profiler.call( write_name, entry, want )
 
@@ -763,10 +772,6 @@ func _restore_profiler() -> void:
 ## The helper attaches to that process's console and sends Ctrl+C.
 ## A shared console is refused: the signal would hit every process on it.
 func _signal_capture() -> void:
-	if _capture_pid < 0 \
-	or not OS.is_process_running( _capture_pid ):
-		return
-
 	var python:String = _python_exe()
 	if python.is_empty():
 		return
@@ -775,19 +780,20 @@ func _signal_capture() -> void:
 	var exit_code:int = OS.execute(
 			python,
 			PackedStringArray([ "-c", _SIGINT_CODE % _capture_pid ]),
-			captured,
-			true )
+			captured, true )
+
 	if exit_code == 0:
 		return
 
 	var detail:String = ""
 	for chunk:Variant in captured:
-		if chunk is String:
-			detail += chunk
+		detail += str(chunk)
+
 	detail = detail.strip_edges()
 	if detail.is_empty():
 		session.log( Log.Level.WARNING, "tracy-capture stop signal failed (%d)" % exit_code )
 		return
+
 	session.log( Log.Level.WARNING, "tracy-capture stop signal failed (%d) %s" % [exit_code, detail] )
 
 
@@ -800,6 +806,7 @@ func _stop_capture() -> void:
 		var killed:Error = OS.kill(_capture_pid)
 		if killed != OK:
 			session.log( Log.Level.ERROR, "tracy-capture did not die")
+
 	_report_capture_output()
 	_capture_pid = -1
 	_restore_profiler()
@@ -815,16 +822,19 @@ func _pull_capture_output() -> void:
 
 
 func _pull_pipe( pipe:FileAccess, closed:bool ) -> void:
-	if pipe == null or not pipe.is_open():
+	if pipe == null \
+	or not pipe.is_open():
 		return
 
 	if not closed:
 		var available:int = pipe.get_length()
 		if available <= 0:
 			return
+
 		var live:PackedByteArray = pipe.get_buffer( available )
 		if live.is_empty():
 			return
+
 		_capture_log += live.get_string_from_utf8()
 		return
 
@@ -832,6 +842,7 @@ func _pull_pipe( pipe:FileAccess, closed:bool ) -> void:
 		var chunk:PackedByteArray = pipe.get_buffer( _PIPE_READ )
 		if chunk.is_empty():
 			return
+
 		_capture_log += chunk.get_string_from_utf8()
 		if chunk.size() < _PIPE_READ:
 			return
@@ -849,7 +860,8 @@ func _report_capture_output() -> void:
 
 
 func _close_capture_pipe( pipe:FileAccess ) -> void:
-	if pipe != null and pipe.is_open():
+	if pipe != null \
+	and pipe.is_open():
 		pipe.close()
 
 
@@ -860,8 +872,8 @@ func _plain_capture( text:String ) -> String:
 		flat = ansi.sub( flat, "", true )
 	return flat.strip_edges()
 
-
 #endregion Profiler
+
 
 #region Window - Declared window and the measured pad.
 #MARK: Window
@@ -884,7 +896,6 @@ static func _connect_wait_s() -> float:
 	return maxf( opts.connect_wait_s, 0.0 )
 
 
-
 static func _capture_timeout_s() -> float:
 	var opts:TracyOpts = _opts()
 	if opts == null:
@@ -897,7 +908,6 @@ static func _late_allowance_s() -> float:
 	if opts == null:
 		return 1.0
 	return maxf( opts.late_allowance_s, 0.0 )
-
 
 
 ## Stored pad. One second until a measured run replaces it.

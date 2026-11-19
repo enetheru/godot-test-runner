@@ -5,8 +5,8 @@ extends RefCounted
 ## Walks a strategy, or a folder of cases and strategies.
 ##
 ## A case child gets a [TR_CaseSession]. A strategy child gets this walk
-## again. The host is the one the starter set. The result line matches a
-## case report so the panel, play, and the script host can read it.
+## again. The host is the one the starter set. [method record] is the
+## result the panel, play, and the script host read.
 
 const Status = TR_CaseSession.Status
 
@@ -30,6 +30,9 @@ var output:PackedStringArray = PackedStringArray()
 
 ## Hook blocks gathered from the cases this walk ran.
 var sections:Array = []
+
+## Child outcomes, hook failures, skips, and repeats. Not log text.
+var extra:Dictionary = {}
 
 var case_path:String = ""
 
@@ -110,28 +113,16 @@ static func row_files( folder:String ) -> Array[String]:
 
 
 static func run_editor(
-		script:GDScript,
-		scene_tree:SceneTree,
-		run_host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR,
-		path:String = ""
-		) -> Dictionary:
+			script:GDScript,
+			scene_tree:SceneTree,
+			run_host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR,
+			path:String = "" ) -> TR_Result:
 	var walk := TR_StrategySession.new()
 	walk.host = run_host
 	walk.tree = scene_tree
 	var where:String = path if path != "" else script.resource_path
 	await walk.run_path_await( where )
-	var label:String = "OK" if walk.runcode == TR_CaseSession.TEST_OK else "FAILED"
-	var lines:Array = []
-	for row:String in walk.line().split( "\n" ):
-		lines.append( row )
-
-	return {
-		"ok": true,
-		"retcode": walk.runcode,
-		"status": label,
-		"output": lines,
-		"sections": walk.sections.duplicate( true ),
-	}
+	return walk.record()
 
 
 func run_path_sync( path:String ) -> void:
@@ -146,23 +137,19 @@ func run_path_await( path:String ) -> void:
 	_seal()
 
 
-func line() -> String:
-	var host_name:String = "editor"
-	if host == TR_CaseSession.Host.PLAY:
-		host_name = "play"
-	elif host == TR_CaseSession.Host.SCRIPT:
-		host_name = "script"
-
-	var text:String = "case status=%s runcode=%d host=%s flavour=%s hint=%s" % [
-		Status.find_key(status), runcode, host_name, flavour, hint,
-	]
-	if case_path != "":
-		text += " path=%s" % case_path
-
-	for entry:String in output:
-		text += "\n" + entry
-
-	return text
+## Fields the hosts share.
+func record() -> TR_Result:
+	var row := TR_Result.new()
+	row.status = status
+	row.runcode = runcode
+	row.host = host
+	row.flavour = flavour
+	row.hint = hint
+	row.path = case_path
+	row.output = output.duplicate()
+	row.sections = sections.duplicate( true )
+	row.extra = extra.duplicate( true )
+	return row
 
 
 func _begin( path:String ) -> void:
@@ -170,6 +157,7 @@ func _begin( path:String ) -> void:
 	status = Status.UNKNOWN
 	output = PackedStringArray()
 	sections = []
+	extra = {}
 	case_path = path
 	hint = Engine.is_editor_hint()
 	flavour = _flavour()
@@ -187,7 +175,7 @@ func _dispatch_sync( path:String ) -> void:
 	if TR_CaseSession.is_case_path( path ):
 		var ran:TR_CaseSession = _run_case_path_sync( path )
 		_absorb( ran.sections )
-		_take( path.get_file(), Status.PASS, ran.status, ran.output, false )
+		_take( path.get_file(), Status.PASS, ran.record(), false )
 		return
 
 	runcode = TR_CaseSession.TEST_FAILED
@@ -206,7 +194,7 @@ func _dispatch_await( path:String ) -> void:
 	if TR_CaseSession.is_case_path( path ):
 		var ran:TR_CaseSession = await _run_case_path_await( path )
 		_absorb( ran.sections )
-		_take( path.get_file(), Status.PASS, ran.status, ran.output, false )
+		_take( path.get_file(), Status.PASS, ran.record(), false )
 		return
 
 	runcode = TR_CaseSession.TEST_FAILED
@@ -233,14 +221,14 @@ func _walk_names_sync( folder:String ) -> void:
 		var sub:TR_StrategySession = _child_walk()
 		sub.run_path_sync( path )
 		_absorb( sub.sections )
-		_take( file_name, Status.PASS, sub.status, sub.output, false )
+		_take( file_name, Status.PASS, sub.record(), false )
 
 	for dir_name:String in _child_dirs( folder ):
 		var path:String = folder.path_join( dir_name )
 		var sub:TR_StrategySession = _child_walk()
 		sub.run_path_sync( path )
 		_absorb( sub.sections )
-		_take( dir_name, Status.PASS, sub.status, sub.output, false )
+		_take( dir_name, Status.PASS, sub.record(), false )
 
 
 func _walk_names_await( folder:String ) -> void:
@@ -249,14 +237,14 @@ func _walk_names_await( folder:String ) -> void:
 		var sub:TR_StrategySession = _child_walk()
 		await sub.run_path_await( path )
 		_absorb( sub.sections )
-		_take( file_name, Status.PASS, sub.status, sub.output, false )
+		_take( file_name, Status.PASS, sub.record(), false )
 
 	for dir_name:String in _child_dirs( folder ):
 		var path:String = folder.path_join( dir_name )
 		var sub:TR_StrategySession = _child_walk()
 		await sub.run_path_await( path )
 		_absorb( sub.sections )
-		_take( dir_name, Status.PASS, sub.status, sub.output, false )
+		_take( dir_name, Status.PASS, sub.record(), false )
 
 
 func _strategy_sync( path:String ) -> void:
@@ -291,30 +279,26 @@ func _children_sync( body:TR_StrategyScript, path:String ) -> void:
 			continue
 
 		var child:Dictionary = child_v
-		if child.has( "skip" ):
-			_keep( str( child[ "skip" ] ) )
+		if child.has( &"skip" ):
+			_skip( str( child.skip ) )
 			continue
 
-		var ran_status:Status = Status.UNKNOWN
-		var detail:PackedStringArray = PackedStringArray()
-		if child.get( "case" ) is TR_Case:
-			var plant:TR_Case = child[ "case" ]
+		var got:TR_Result = TR_Result.new()
+		if child.get( &"case" ) is TR_Case:
+			var plant:TR_Case = child.case
 			var ran:TR_CaseSession = _run_body_sync( plant, path )
-			ran_status = ran.status
-			detail = ran.output
+			got = ran.record()
 			_absorb( ran.sections )
-		elif child.get( "path" ) is String:
-			var child_path:String = str( child[ "path" ] )
+		elif child.get( &"path" ) is String:
+			var child_path:String = child.path
 			if _case_file( child_path ):
 				var ran_file:TR_CaseSession = _run_case_path_sync( child_path )
-				ran_status = ran_file.status
-				detail = ran_file.output
+				got = ran_file.record()
 				_absorb( ran_file.sections )
 			else:
 				var sub:TR_StrategySession = _child_walk()
 				sub.run_path_sync( child_path )
-				ran_status = sub.status
-				detail = sub.output
+				got = sub.record()
 				_absorb( sub.sections )
 		else:
 			runcode = TR_CaseSession.TEST_FAILED
@@ -326,10 +310,9 @@ func _children_sync( body:TR_StrategyScript, path:String ) -> void:
 		_take(
 			str( child.get( &"name", path ) ),
 			expect,
-			ran_status,
-			detail,
+			got,
 			hook_plant )
-		if not body._accept( child, ran_status ):
+		if not body._accept( child, got.status ):
 			runcode = TR_CaseSession.TEST_FAILED
 
 
@@ -339,30 +322,26 @@ func _children_await( body:TR_StrategyScript, path:String ) -> void:
 			continue
 
 		var child:Dictionary = child_v
-		if child.has( "skip" ):
-			_keep( str( child[ "skip" ] ) )
+		if child.has( &"skip" ):
+			_skip( str( child.skip ) )
 			continue
 
-		var ran_status:Status = Status.UNKNOWN
-		var detail:PackedStringArray = PackedStringArray()
-		if child.get( "case" ) is TR_Case:
-			var plant:TR_Case = child[ "case" ]
+		var got:TR_Result = TR_Result.new()
+		if child.get( &"case" ) is TR_Case:
+			var plant:TR_Case = child.case
 			var ran:TR_CaseSession = await _run_body_await( plant, path )
-			ran_status = ran.status
-			detail = ran.output
+			got = ran.record()
 			_absorb( ran.sections )
-		elif child.get( "path" ) is String:
-			var child_path:String = str( child[ "path" ] )
+		elif child.get( &"path" ) is String:
+			var child_path:String = child.path
 			if _case_file( child_path ):
 				var ran_file:TR_CaseSession = await _run_case_path_await( child_path )
-				ran_status = ran_file.status
-				detail = ran_file.output
+				got = ran_file.record()
 				_absorb( ran_file.sections )
 			else:
 				var sub:TR_StrategySession = _child_walk()
 				await sub.run_path_await( child_path )
-				ran_status = sub.status
-				detail = sub.output
+				got = sub.record()
 				_absorb( sub.sections )
 		else:
 			runcode = TR_CaseSession.TEST_FAILED
@@ -372,12 +351,11 @@ func _children_await( body:TR_StrategyScript, path:String ) -> void:
 		var expect:Status = child.get( &"expect", Status.PASS )
 		var hook_plant:bool = child.get( &"hook_plant", false )
 		_take(
-			str( child.get( "name", path ) ),
+			str( child.get( &"name", path ) ),
 			expect,
-			ran_status,
-			detail,
+			got,
 			hook_plant )
-		if not body._accept( child, ran_status ):
+		if not body._accept( child, got.status ):
 			runcode = TR_CaseSession.TEST_FAILED
 
 
@@ -475,36 +453,37 @@ func _absorb( rows:Array ) -> void:
 func _take(
 		child_name:String,
 		expect:Status,
-		got:Status,
-		detail:PackedStringArray,
+		got:TR_Result,
 		hook_plant:bool
 		) -> void:
 	var wanted:Status = expect if expect != Status.UNKNOWN else Status.PASS
-	_keep( "%s status=%s expected=%s" % [ child_name, got, wanted ] )
-	for row:String in detail:
-		if row.begins_with( "case status=" ):
-			continue
+	var child:Dictionary = {
+		&"name": child_name,
+		&"status": got.status,
+		&"expected": wanted,
+		&"path": got.path,
+		&"reason": got.reason,
+		&"extra": got.extra.duplicate( true ),
+	}
+	var kids:Array = extra.get( &"children", [] )
+	kids.append( child )
+	extra.children = kids
 
+	_keep( "%s status=%s expected=%s" % [
+		child_name, Status.find_key( got.status ), Status.find_key( wanted ),
+	] )
+	for row:String in got.output:
 		_keep( "\t" + row )
 
-	if got != wanted:
+	if got.status != wanted:
 		runcode = TR_CaseSession.TEST_FAILED
 
 	if hook_plant:
 		return
 
-	if _hook_failed( detail ):
+	var nested:Dictionary = child.extra
+	if nested.get( &"hook_pre", false ) or nested.get( &"hook_post", false ):
 		runcode = TR_CaseSession.TEST_FAILED
-
-
-func _hook_failed( detail:PackedStringArray ) -> bool:
-	for row:String in detail:
-		if row.begins_with( "\t" ):
-			continue
-		if row.contains( "hooks._pre() failed" ) or row.contains( "hooks._post() failed" ):
-			return true
-
-	return false
 
 
 func _enter( path:String ) -> bool:
@@ -513,12 +492,26 @@ func _enter( path:String ) -> bool:
 		return true
 
 	if _seen.has( key ):
-		_keep( "repeat %s" % key )
-		runcode = TR_CaseSession.TEST_FAILED
+		_repeat( key )
 		return false
 
 	_seen[ key ] = true
 	return true
+
+
+func _skip( why:String ) -> void:
+	var skips:Array = extra.get( &"skips", [] )
+	skips.append( why )
+	extra.skips = skips
+	_keep( why )
+
+
+func _repeat( key:String ) -> void:
+	var repeats:Array = extra.get( &"repeats", [] )
+	repeats.append( key )
+	extra.repeats = repeats
+	_keep( "repeat %s" % key )
+	runcode = TR_CaseSession.TEST_FAILED
 
 
 func _child_files( folder:String ) -> Array[String]:

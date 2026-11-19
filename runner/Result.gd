@@ -1,0 +1,163 @@
+@tool
+class_name TR_Result
+extends RefCounted
+
+##[codeblock lang=text]
+##│ _____ ___   ___             _ _
+##│|_   _| _ \ | _ \___ ____  _| | |_
+##│  | | |   / |   / -_|_-< || | |  _|
+##│  |_| |_|_\ |_|_\___/__/\_,_|_|\__|
+##╰─────────────────────────────────────
+##[/codeblock]One finished run. Every host passes this record.
+##
+## Known fields are the members. [member extra] holds the rest. [member output] is the log text. [method line] is only for a person to read.
+
+const Status = TR_CaseSession.Status
+const Host = TR_CaseSession.Host
+
+
+# ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
+# ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
+# ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
+# ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
+# ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
+func                        ________PROPERTIES_______              ()->void:pass
+
+## [enum TR_CaseSession.Status] for this run.
+var status:Status = Status.UNKNOWN
+
+## [constant TR_CaseSession.TEST_OK] or [constant TR_CaseSession.TEST_FAILED].
+var runcode:int = TR_CaseSession.TEST_FAILED
+
+## Process that ran this record.
+var host:Host = Host.EDITOR
+
+## [code]editor[/code], [code]template_debug[/code], or [code]template_release[/code].
+var flavour:String = ""
+
+## [method Engine.is_editor_hint] at prepare time.
+var hint:bool = false
+
+## Why a refused run did not start. Empty once a run has started.
+var reason:String = ""
+
+## Case, strategy, or folder path.
+var path:String = ""
+
+## Child outcomes, hook failures, skips, and repeats.
+var extra:Dictionary = {}
+
+## Log lines. Decisions do not read these.
+var output:PackedStringArray = PackedStringArray()
+
+## Hook blocks. Each entry is [code]name[/code] and [code]text[/code].
+var sections:Array = []
+
+
+#         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
+#         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
+#         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
+#         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
+#         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
+func                        _________METHODS_________              ()->void:pass
+
+## [constant Status.PASS] is OK. [constant Status.FAIL] is FAILED. The other names stay.
+static func word( code:Status ) -> String:
+	match code:
+		Status.PASS:
+			return "OK"
+
+		Status.FAIL:
+			return "FAILED"
+
+		_:
+			var key:Variant = Status.find_key( code )
+			if key == null:
+				return str( code )
+
+			return str( key )
+
+
+
+## Toast and editor Output text. Nothing reads this back.
+func line() -> String:
+	var host_name:String = "editor"
+	match host:
+		Host.PLAY:
+			host_name = "play"
+
+		Host.SCRIPT:
+			host_name = "script"
+
+	var text:String = "case status=%s runcode=%d host=%s flavour=%s hint=%s" % [
+		Status.find_key( status ), runcode, host_name, flavour, hint,
+	]
+	if reason != "":
+		text += " reason=%s" % reason
+
+	if path != "":
+		text += " path=%s" % path
+
+	for entry:String in output:
+		text += "\n" + entry
+
+	return text
+
+
+
+## One JSON object. [method TR_CaseSession.report] writes it as a line.
+func to_dict() -> Dictionary:
+	var lines:Array = []
+	for entry:String in output:
+		lines.append( entry )
+
+	return {
+		&"status": status,
+		&"runcode": runcode,
+		&"host": host,
+		&"flavour": flavour,
+		&"hint": hint,
+		&"reason": reason,
+		&"path": path,
+		&"extra": extra.duplicate( true ),
+		&"output": lines,
+		&"sections": sections.duplicate( true ),
+	}
+
+
+
+## [param raw] is one object from the report file.
+static func from_dict( raw:Dictionary ) -> TR_Result:
+	var row := TR_Result.new()
+	row.status = raw.get( &"status", Status.UNKNOWN )
+	var code_v:Variant = raw.get( &"runcode", TR_CaseSession.TEST_FAILED )
+	if code_v is int:
+		var code_i:int = code_v
+		row.runcode = code_i
+	elif code_v is float:
+		var code_f:float = code_v
+		row.runcode = int( code_f )
+	row.host = raw.get( &"host", Host.EDITOR )
+	row.flavour = str( raw.get( &"flavour", "" ) )
+	var hint_v:Variant = raw.get( &"hint", false )
+	row.hint = hint_v if hint_v is bool else false
+	row.reason = str( raw.get( &"reason", "" ) )
+	row.path = str( raw.get( &"path", "" ) )
+
+	var more:Variant = raw.get( &"extra", {} )
+	if more is Dictionary:
+		row.extra = more
+
+	var lines:Variant = raw.get( &"output", [] )
+	if lines is Array:
+		var rows:Array = lines
+		for item:Variant in rows:
+			if row.output.append( str( item ) ):
+				push_error( "TR_Result.from_dict: append failed" )
+				break
+
+	var blocks:Variant = raw.get( &"sections", [] )
+	if blocks is Array:
+		row.sections = blocks
+
+	return row

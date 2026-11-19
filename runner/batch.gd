@@ -31,25 +31,25 @@ func start(
 		opts:Dictionary,
 		on_done:Callable ) -> void:
 	var use_lvl:int = service.lvl
-	var got_lvl:Variant = opts.get( "lvl", service.lvl )
+	var got_lvl:Variant = opts.get( &"lvl", service.lvl )
 	if got_lvl is int:
 		use_lvl = got_lvl
-	var use_parallel:bool = opts.get( "parallel", false )
+	var use_parallel:bool = opts.get( &"parallel", false )
 	var stamp:String = Time.get_datetime_string_from_system( false, true )
 	stamp = stamp.replace( ":", "-" ).replace( " ", "_" )
 	var run_id:String = "run_%s" % stamp
 
 	var results:Dictionary = {
-		"ok": true,
-		"ran": 0,
-		"passed": 0,
-		"failed": 0,
-		"lvl": use_lvl,
-		"parallel": use_parallel,
-		"run_id": run_id,
-		"godot": str( Engine.get_version_info().get( "string", "" ) ),
-		"log_path": "",
-		"tests": [],
+		&"ok": true,
+		&"ran": 0,
+		&"passed": 0,
+		&"failed": 0,
+		&"lvl": use_lvl,
+		&"parallel": use_parallel,
+		&"run_id": run_id,
+		&"godot": str( Engine.get_version_info().string ),
+		&"log_path": "",
+		&"tests": [],
 	}
 
 	if use_parallel:
@@ -76,14 +76,14 @@ func _run_sequential(
 	for path:String in paths:
 		i += 1
 		var entry:Dictionary = await _run_one( path, use_lvl )
-		var tests_arr:Array = results["tests"]
+		var tests_arr:Array = results.tests
 		tests_arr.append( entry )
-		results["ran"] = results["ran"] + 1
-		if entry.get( "retcode", TR_CaseSession.TEST_FAILED ) == TR_CaseSession.TEST_OK:
-			results["passed"] = results["passed"] + 1
+		results.ran = results.ran + 1
+		if entry.retcode == TR_CaseSession.TEST_OK:
+			results.passed = results.passed + 1
 		else:
-			results["failed"] = results["failed"] + 1
-			results["ok"] = false
+			results.failed = results.failed + 1
+			results.ok = false
 		service.report_progress( i, total, entry )
 		# Persist after each test so a crash mid-batch keeps partial progress.
 		service.store_results( results, run_id )
@@ -107,7 +107,7 @@ func _run_parallel(
 	assert( resize_err )
 	for i:int in total:
 		slots[i] = null
-	results["tests"] = slots
+	results.tests = slots
 
 	if total == 0:
 		_finish( results, on_done )
@@ -138,17 +138,17 @@ func _run_slot(
 			left:Array,
 			on_done:Callable ) -> void:
 	var entry:Dictionary = await _run_one( path, use_lvl )
-	var tests_arr:Array = results["tests"]
+	var tests_arr:Array = results.tests
 	tests_arr[index] = entry
 
-	if entry.get( "retcode", TR_CaseSession.TEST_FAILED ) == TR_CaseSession.TEST_OK:
-		results["passed"] = results["passed"] + 1
+	if entry.retcode == TR_CaseSession.TEST_OK:
+		results.passed = results.passed + 1
 	else:
-		results["failed"] = results["failed"] + 1
-		results["ok"] = false
-	results["ran"] = results["ran"] + 1
+		results.failed = results.failed + 1
+		results.ok = false
+	results.ran = results.ran + 1
 
-	var done_n:int = results["ran"]
+	var done_n:int = results.ran
 	service.report_progress( done_n, total, entry )
 	service.store_results( results, run_id )
 
@@ -159,7 +159,7 @@ func _run_slot(
 
 func _finish( results:Dictionary, on_done:Callable ) -> void:
 	service.last_results = results
-	service.last_log_path = str( results.get( "log_path", "" ) )
+	service.last_log_path = str( results.log_path )
 	service.is_running = false
 	service.report_finished( results )
 	if on_done.is_valid():
@@ -169,16 +169,16 @@ func _finish( results:Dictionary, on_done:Callable ) -> void:
 func _run_one( script_path:String, _use_lvl:int ) -> Dictionary:
 	var group_name:String = _group_for_path( script_path )
 	var entry:Dictionary = {
-		"path": script_path,
-		"group": group_name,
-		"retcode": TR_CaseSession.TEST_FAILED,
-		"status": "FAILED",
-		"output": [],
+		&"path": script_path,
+		&"group": group_name,
+		&"retcode": TR_CaseSession.TEST_FAILED,
+		&"status": TR_CaseSession.Status.FAIL,
+		&"output": [],
 	}
 
 	if not ResourceLoader.exists( script_path ) \
 	and not FileAccess.file_exists( script_path ):
-		entry["output"] = ["Resource not found: %s" % script_path]
+		entry.output = ["Resource not found: %s" % script_path]
 		return entry
 
 	var script_res:Resource = ResourceLoader.load(
@@ -188,12 +188,12 @@ func _run_one( script_path:String, _use_lvl:int ) -> Dictionary:
 	)
 	if script_res == null \
 	or not ( script_res is GDScript ):
-		entry["output"] = ["Failed to load GDScript: %s" % script_path]
+		entry.output = ["Failed to load GDScript: %s" % script_path]
 		return entry
 
 	var script:GDScript = script_res
 	if not script.can_instantiate():
-		entry["output"] = ["Cannot instantiate: %s" % script_path]
+		entry.output = ["Cannot instantiate: %s" % script_path]
 		return entry
 
 	if TR_CaseSession.is_case_script( script ):
@@ -202,7 +202,7 @@ func _run_one( script_path:String, _use_lvl:int ) -> Dictionary:
 	if TR_StrategySession.is_strategy_script( script ):
 		return await _run_strategy( script, entry )
 
-	entry["output"] = ["Not a case: %s" % script_path]
+	entry.output = ["Not a case: %s" % script_path]
 	return entry
 
 
@@ -212,21 +212,14 @@ func _run_case( script:GDScript, entry:Dictionary ) -> Dictionary:
 		var loop:MainLoop = Engine.get_main_loop()
 		if loop is SceneTree:
 			scene_tree = loop
-	var path:String = str( entry.get( "path", "" ) )
-	var ran:Dictionary = await TR_CaseSession.run_editor(
+	var path:String = entry.path
+	var ran:TR_Result = await TR_CaseSession.run_editor(
 			script,
 			scene_tree,
 			TR_CaseSession.Host.EDITOR,
 			path
 	)
-	if not ran.get( "ok", false ):
-		entry["output"] = ran.get( "output", [] )
-		return entry
-	entry["retcode"] = ran["retcode"]
-	entry["status"] = ran["status"]
-	entry["output"] = ran["output"]
-	_keep_sections( entry, ran )
-	return entry
+	return _took( entry, ran )
 
 
 func _run_strategy( script:GDScript, entry:Dictionary ) -> Dictionary:
@@ -236,30 +229,25 @@ func _run_strategy( script:GDScript, entry:Dictionary ) -> Dictionary:
 		if loop is SceneTree:
 			scene_tree = loop
 
-	var path:String = str( entry.get( "path", "" ) )
-	var ran:Dictionary = await TR_StrategySession.run_editor(
+	var path:String = entry.path
+	var ran:TR_Result = await TR_StrategySession.run_editor(
 			script,
 			scene_tree,
 			TR_CaseSession.Host.EDITOR,
 			path
 	)
-	if not ran.get( "ok", false ):
-		entry["output"] = ran.get( "output", [] )
-		return entry
+	return _took( entry, ran )
 
-	entry["retcode"] = ran["retcode"]
-	entry["status"] = ran["status"]
-	entry["output"] = ran["output"]
-	_keep_sections( entry, ran )
+
+func _took( entry:Dictionary, ran:TR_Result ) -> Dictionary:
+	entry.retcode = ran.runcode
+	entry.status = ran.status
+	entry.output = ran.output
+	entry.reason = ran.reason
+	entry.extra = ran.extra
+	if not ran.sections.is_empty():
+		entry.sections = ran.sections
 	return entry
-
-
-func _keep_sections( entry:Dictionary, ran:Dictionary ) -> void:
-	var got:Variant = ran.get( "sections", [] )
-	if got is Array:
-		var rows:Array = got
-		if not rows.is_empty():
-			entry["sections"] = rows
 
 
 func _group_for_path( script_path:String ) -> String:
