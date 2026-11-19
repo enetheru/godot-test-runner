@@ -31,7 +31,7 @@ var output:PackedStringArray = PackedStringArray()
 ## Hook blocks gathered from the cases this walk ran.
 var sections:Array = []
 
-## Child outcomes, hook failures, skips, and repeats. Not log text.
+## Hook failures copied from a child. [code]hook_pre[/code] and [code]hook_post[/code].
 var extra:Dictionary = {}
 
 var case_path:String = ""
@@ -125,12 +125,6 @@ static func run_editor(
 	return walk.record()
 
 
-func run_path_sync( path:String ) -> void:
-	_begin( path )
-	_dispatch_sync( path )
-	_seal()
-
-
 func run_path_await( path:String ) -> void:
 	_begin( path )
 	await _dispatch_await( path )
@@ -139,17 +133,9 @@ func run_path_await( path:String ) -> void:
 
 ## Fields the hosts share.
 func record() -> TR_Result:
-	var row := TR_Result.new()
-	row.status = status
-	row.runcode = runcode
-	row.host = host
-	row.flavour = flavour
-	row.hint = hint
-	row.path = case_path
-	row.output = output.duplicate()
-	row.sections = sections.duplicate( true )
-	row.extra = extra.duplicate( true )
-	return row
+	return TR_Result.from_run(
+			status, runcode, host, flavour, hint, case_path,
+			output, sections, extra )
 
 
 func _begin( path:String ) -> void:
@@ -161,25 +147,6 @@ func _begin( path:String ) -> void:
 	case_path = path
 	hint = Engine.is_editor_hint()
 	flavour = _flavour()
-
-
-func _dispatch_sync( path:String ) -> void:
-	if is_dir( path ):
-		_folder_sync( path )
-		return
-
-	if is_strategy_path( path ):
-		_strategy_sync( path )
-		return
-
-	if TR_CaseSession.is_case_path( path ):
-		var ran:TR_CaseSession = _run_case_path_sync( path )
-		_absorb( ran.sections )
-		_take( path.get_file(), Status.PASS, ran.record(), false )
-		return
-
-	runcode = TR_CaseSession.TEST_FAILED
-	_keep( "not a case or strategy" )
 
 
 func _dispatch_await( path:String ) -> void:
@@ -201,13 +168,6 @@ func _dispatch_await( path:String ) -> void:
 	_keep( "not a case or strategy" )
 
 
-func _folder_sync( folder:String ) -> void:
-	if not _enter( folder ):
-		return
-
-	_walk_names_sync( folder )
-
-
 func _folder_await( folder:String ) -> void:
 	if not _enter( folder ):
 		return
@@ -215,24 +175,8 @@ func _folder_await( folder:String ) -> void:
 	await _walk_names_await( folder )
 
 
-func _walk_names_sync( folder:String ) -> void:
-	for file_name:String in _child_files( folder ):
-		var path:String = folder.path_join( file_name )
-		var sub:TR_StrategySession = _child_walk()
-		sub.run_path_sync( path )
-		_absorb( sub.sections )
-		_take( file_name, Status.PASS, sub.record(), false )
-
-	for dir_name:String in _child_dirs( folder ):
-		var path:String = folder.path_join( dir_name )
-		var sub:TR_StrategySession = _child_walk()
-		sub.run_path_sync( path )
-		_absorb( sub.sections )
-		_take( dir_name, Status.PASS, sub.record(), false )
-
-
 func _walk_names_await( folder:String ) -> void:
-	for file_name:String in _child_files( folder ):
+	for file_name:String in row_files( folder ):
 		var path:String = folder.path_join( file_name )
 		var sub:TR_StrategySession = _child_walk()
 		await sub.run_path_await( path )
@@ -245,19 +189,6 @@ func _walk_names_await( folder:String ) -> void:
 		await sub.run_path_await( path )
 		_absorb( sub.sections )
 		_take( dir_name, Status.PASS, sub.record(), false )
-
-
-func _strategy_sync( path:String ) -> void:
-	if not _enter( path ):
-		return
-
-	var body:TR_StrategyScript = _load_strategy( path )
-	if body == null:
-		runcode = TR_CaseSession.TEST_FAILED
-		_keep( "not a strategy" )
-		return
-
-	_children_sync( body, path )
 
 
 func _strategy_await( path:String ) -> void:
@@ -273,49 +204,6 @@ func _strategy_await( path:String ) -> void:
 	await _children_await( body, path )
 
 
-func _children_sync( body:TR_StrategyScript, path:String ) -> void:
-	for child_v:Variant in body._children():
-		if not child_v is Dictionary:
-			continue
-
-		var child:Dictionary = child_v
-		if child.has( &"skip" ):
-			_skip( str( child.skip ) )
-			continue
-
-		var got:TR_Result = TR_Result.new()
-		if child.get( &"case" ) is TR_Case:
-			var plant:TR_Case = child.case
-			var ran:TR_CaseSession = _run_body_sync( plant, path )
-			got = ran.record()
-			_absorb( ran.sections )
-		elif child.get( &"path" ) is String:
-			var child_path:String = child.path
-			if _case_file( child_path ):
-				var ran_file:TR_CaseSession = _run_case_path_sync( child_path )
-				got = ran_file.record()
-				_absorb( ran_file.sections )
-			else:
-				var sub:TR_StrategySession = _child_walk()
-				sub.run_path_sync( child_path )
-				got = sub.record()
-				_absorb( sub.sections )
-		else:
-			runcode = TR_CaseSession.TEST_FAILED
-			_keep( "child has no case" )
-			continue
-
-		var expect:Status = child.get( &"expect", Status.PASS )
-		var hook_plant:bool = child.get( &"hook_plant", false )
-		_take(
-			str( child.get( &"name", path ) ),
-			expect,
-			got,
-			hook_plant )
-		if not body._accept( child, got.status ):
-			runcode = TR_CaseSession.TEST_FAILED
-
-
 func _children_await( body:TR_StrategyScript, path:String ) -> void:
 	for child_v:Variant in body._children():
 		if not child_v is Dictionary:
@@ -323,7 +211,7 @@ func _children_await( body:TR_StrategyScript, path:String ) -> void:
 
 		var child:Dictionary = child_v
 		if child.has( &"skip" ):
-			_skip( str( child.skip ) )
+			_keep( str( child.skip ) )
 			continue
 
 		var got:TR_Result = TR_Result.new()
@@ -348,7 +236,7 @@ func _children_await( body:TR_StrategyScript, path:String ) -> void:
 			_keep( "child has no case" )
 			continue
 
-		var expect:Status = child.get( &"expect", Status.PASS )
+		var expect:Status = TR_CaseSession.status_from( child.get( &"expect", Status.PASS ), Status.PASS )
 		var hook_plant:bool = child.get( &"hook_plant", false )
 		_take(
 			str( child.get( &"name", path ) ),
@@ -389,17 +277,6 @@ func _load_strategy( path:String ) -> TR_StrategyScript:
 	return null
 
 
-func _run_case_path_sync( path:String ) -> TR_CaseSession:
-	var session:TR_CaseSession = _prepared( path )
-	var body:TR_Case = _instantiate( session, path )
-	if body == null:
-		session.refuse( "not a case", path )
-		return session
-
-	session.run_sync( body )
-	return session
-
-
 func _run_case_path_await( path:String ) -> TR_CaseSession:
 	var session:TR_CaseSession = _prepared( path )
 	var body:TR_Case = _instantiate( session, path )
@@ -408,12 +285,6 @@ func _run_case_path_await( path:String ) -> TR_CaseSession:
 		return session
 
 	await session.run_await( body )
-	return session
-
-
-func _run_body_sync( body:TR_Case, path:String ) -> TR_CaseSession:
-	var session:TR_CaseSession = _prepared( path )
-	session.run_sync( body )
 	return session
 
 
@@ -457,18 +328,6 @@ func _take(
 		hook_plant:bool
 		) -> void:
 	var wanted:Status = expect if expect != Status.UNKNOWN else Status.PASS
-	var child:Dictionary = {
-		&"name": child_name,
-		&"status": got.status,
-		&"expected": wanted,
-		&"path": got.path,
-		&"reason": got.reason,
-		&"extra": got.extra.duplicate( true ),
-	}
-	var kids:Array = extra.get( &"children", [] )
-	kids.append( child )
-	extra.children = kids
-
 	_keep( "%s status=%s expected=%s" % [
 		child_name, Status.find_key( got.status ), Status.find_key( wanted ),
 	] )
@@ -481,8 +340,7 @@ func _take(
 	if hook_plant:
 		return
 
-	var nested:Dictionary = child.extra
-	if nested.get( &"hook_pre", false ) or nested.get( &"hook_post", false ):
+	if got.extra.get( &"hook_pre", false ) or got.extra.get( &"hook_post", false ):
 		runcode = TR_CaseSession.TEST_FAILED
 
 
@@ -492,30 +350,12 @@ func _enter( path:String ) -> bool:
 		return true
 
 	if _seen.has( key ):
-		_repeat( key )
+		_keep( "repeat %s" % key )
+		runcode = TR_CaseSession.TEST_FAILED
 		return false
 
 	_seen[ key ] = true
 	return true
-
-
-func _skip( why:String ) -> void:
-	var skips:Array = extra.get( &"skips", [] )
-	skips.append( why )
-	extra.skips = skips
-	_keep( why )
-
-
-func _repeat( key:String ) -> void:
-	var repeats:Array = extra.get( &"repeats", [] )
-	repeats.append( key )
-	extra.repeats = repeats
-	_keep( "repeat %s" % key )
-	runcode = TR_CaseSession.TEST_FAILED
-
-
-func _child_files( folder:String ) -> Array[String]:
-	return row_files( folder )
 
 
 func _child_dirs( folder:String ) -> Array[String]:

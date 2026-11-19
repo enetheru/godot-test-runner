@@ -44,7 +44,7 @@ var reason:String = ""
 ## Case, strategy, or folder path.
 var path:String = ""
 
-## Child outcomes, hook failures, skips, and repeats.
+## Hook failures. [code]hook_pre[/code] and [code]hook_post[/code].
 var extra:Dictionary = {}
 
 ## Log lines. Decisions do not read these.
@@ -102,6 +102,33 @@ func line() -> String:
 		text += "\n" + entry
 
 	return text
+
+
+
+## Copy of one finished session. [param reason] stays empty for a strategy walk.
+static func from_run(
+		run_status:Status,
+		run_code:int,
+		run_host:Host,
+		run_flavour:String,
+		run_hint:bool,
+		run_path:String,
+		run_output:PackedStringArray,
+		run_sections:Array,
+		run_extra:Dictionary,
+		run_reason:String = "" ) -> TR_Result:
+	var row := TR_Result.new()
+	row.status = run_status
+	row.runcode = run_code
+	row.host = run_host
+	row.flavour = run_flavour
+	row.hint = run_hint
+	row.reason = run_reason
+	row.path = run_path
+	row.output = run_output.duplicate()
+	row.sections = run_sections.duplicate( true )
+	row.extra = run_extra.duplicate( true )
+	return row
 
 
 

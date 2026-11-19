@@ -1086,20 +1086,10 @@ func _failure_text( row:TR_Result ) -> String:
 	if not row.output.is_empty():
 		return "\n".join( row.output )
 
-	var label:String = TR_Result.word( row.status )
-	if row.reason != "" and row.status != Status.FAIL and row.status != Status.UNKNOWN:
-		return "%s: %s" % [ label, row.reason ]
-
 	if row.reason != "":
 		return row.reason
 
-	if row.status == Status.FAIL:
-		return "body returned fail"
-
-	if row.status != Status.UNKNOWN:
-		return label
-
-	return "failed"
+	return TR_Result.word( row.status )
 
 
 func _finish_editor(

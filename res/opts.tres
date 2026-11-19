@@ -1,15 +1,13 @@
 [gd_resource type="Resource" script_class="TR_Opts" format=3 uid="uid://cj00aakht01yo"]
 
 [ext_resource type="Script" uid="uid://c3rwpcm55iy6r" path="res://addons/enetheru.test-runner/runner/Opts.gd" id="1_opts"]
-[ext_resource type="Resource" uid="uid://cqlxf6tfcdgum" path="res://addons/enetheru.test-runner/res/tracy_opts.tres" id="2_d6yyb"]
 
 [resource]
 script = ExtResource("1_opts")
-tree_folded = PackedStringArray("res://cases/TR Features/failure")
-split_offset = 236
-lvl = 127
+tree_folded = PackedStringArray("res://cases/regression/failure")
+split_offset = 259
+lvl = 0
 cases_dirs = PackedStringArray("res://cases/")
 hook_dirs = PackedStringArray("res://addons/enetheru.test-runner/runner/hooks")
 template_debug = "C:/Godot/Projects/Enetheru.test-runner-project/godot.windows.template_debug.x86_64.llvm.tracy.exe"
 template_release = "C:/Godot/Projects/Enetheru.test-runner-project/godot.windows.template_release.x86_64.llvm.tracy.exe"
-test = ExtResource("2_d6yyb")

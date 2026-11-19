@@ -181,7 +181,7 @@ var output:PackedStringArray = PackedStringArray()
 ## Hook blocks from [method TR_Hook._section]. Each entry is [code]name[/code] and [code]text[/code].
 var sections:Array = []
 
-## Child outcomes, hook failures, skips, and repeats. Not log text.
+## Hook failures. [code]hook_pre[/code] and [code]hook_post[/code].
 var extra:Dictionary = {}
 
 
@@ -560,71 +560,6 @@ static func _cap_output( lines:PackedStringArray ) -> PackedStringArray:
 	return capped
 
 
-func run_sync( case:TR_Case ) -> void:
-	if not _open( case ):
-		return
-
-	if not _install_hooks():
-		return
-
-	_configure_case( case )
-	_bind_hooks()
-
-	if not _pre_sync():
-		return
-
-	harness_mark_msec = Time.get_ticks_msec()
-	_arm()
-	var setup_t:int = Time.get_ticks_msec()
-	var setup_v:int = case._setup()
-	setup_s = ( Time.get_ticks_msec() - setup_t ) / 1000.0
-	if typeof( setup_v ) != TYPE_INT:
-		_awaited()
-		_finish_sync()
-		return
-
-	if status == Status.TIMEOUT:
-		_finish_sync()
-		return
-
-	if setup_v != OK:
-		status = Status.SETUP_FAILED
-		runcode = TEST_FAILED
-		_finish_sync()
-		return
-
-	runcode = TEST_OK
-	var body_t:int = Time.get_ticks_msec()
-	var body_v:int = case._run_test()
-	run_s = ( Time.get_ticks_msec() - body_t ) / 1000.0
-	if typeof( body_v ) != TYPE_INT:
-		_awaited()
-		_finish_sync()
-		return
-
-	if status == Status.TIMEOUT:
-		_finish_sync()
-		return
-
-	if runcode == TEST_OK:
-		runcode = body_v
-	status = Status.PASS if runcode == TEST_OK else Status.FAIL
-
-	var cleanup_t:int = Time.get_ticks_msec()
-	var cleanup_v:int = case._cleanup()
-	cleanup_s = ( Time.get_ticks_msec() - cleanup_t ) / 1000.0
-	if typeof( cleanup_v ) != TYPE_INT:
-		_awaited()
-		_finish_sync()
-		return
-
-	if cleanup_v != OK \
-	and status == Status.PASS:
-		status = Status.CLEANUP_FAILED
-		runcode = TEST_FAILED
-	_finish_sync()
-
-
 func run_await( case:TR_Case ) -> void:
 	if not _open( case ):
 		return
@@ -684,20 +619,32 @@ func run_await( case:TR_Case ) -> void:
 	await _finish_await()
 
 
+## [param value] is a [enum Status], or a word such as [code]pass[/code] or [code]setup failed[/code].
+static func status_from( value:Variant, fallback:Status = Status.UNKNOWN ) -> Status:
+	if value is int:
+		var code:int = value
+		return code as Status
+
+	var word:String = str( value ).strip_edges().to_lower().replace( " ", "_" )
+	if word == "" or word == "unknown":
+		return fallback
+
+	if word == "ok":
+		word = "pass"
+
+	var key:String = word.to_upper()
+	if Status.keys().has( key ):
+		var named:int = Status[ key ]
+		return named as Status
+
+	return fallback
+
+
 ## Fields the hosts share.
 func record() -> TR_Result:
-	var row := TR_Result.new()
-	row.status = status
-	row.runcode = runcode
-	row.host = host
-	row.flavour = flavour
-	row.hint = hint
-	row.reason = reason
-	row.path = case_path
-	row.output = output.duplicate()
-	row.sections = sections.duplicate( true )
-	row.extra = extra.duplicate( true )
-	return row
+	return TR_Result.from_run(
+			status, runcode, host, flavour, hint, case_path,
+			output, sections, extra, reason )
 
 #endregion Run
 
@@ -1062,32 +1009,6 @@ func                        __Phases_________________              ()->void:pass
 # │|_| |_||_\__,_/__/\___/__/
 # ╰───────────────────────────
 
-func _pre_sync() -> bool:
-	_live = []
-	for hook:TR_Hook in hooks:
-		# pre awaits inside. This wait is [signal TR_Hook.settled].
-		@warning_ignore( "missing_await" )
-		hook.pre()
-		if not hook.is_finished():
-			refuse( "awaited without a tree" )
-			hook.drop_wait()
-			_release_hooks()
-			return false
-
-		if hook.get_retcode() != OK:
-			status = Status.FAIL
-			runcode = TEST_FAILED
-			extra.hook_pre = true
-			_note( "hooks._pre() failed" )
-			_close()
-			_release_hooks()
-			return false
-
-		_live.append( hook )
-
-	return true
-
-
 func _pre_await() -> bool:
 	_live = []
 	for hook:TR_Hook in hooks:
@@ -1107,41 +1028,6 @@ func _pre_await() -> bool:
 
 		_live.append( hook )
 	return true
-
-
-func _awaited() -> void:
-	status = Status.REFUSED
-	reason = "awaited without a tree"
-	runcode = TEST_FAILED
-
-
-func _post_sync() -> void:
-	var index:int = _live.size()
-	while index > 0:
-		index -= 1
-		var hook:TR_Hook = _live[ index ]
-		# post awaits inside. This wait is [signal TR_Hook.settled].
-		@warning_ignore( "missing_await" )
-		hook.post()
-		if not hook.is_finished():
-			if status != Status.REFUSED:
-				_awaited()
-			hook.drop_wait()
-			return
-
-		if hook.get_retcode() != OK and runcode == TEST_OK:
-			status = Status.FAIL
-			runcode = TEST_FAILED
-			extra.hook_post = true
-			_note( "hooks._post() failed" )
-
-
-func _finish_sync() -> void:
-	_close()
-
-	_post_sync()
-
-	_release_hooks()
 
 
 func _finish_await() -> void:
@@ -1183,8 +1069,8 @@ func _collect_sections() -> void:
 		if not got is Dictionary:
 			continue
 		var row:Dictionary = got
-		var title:String = str( row.name ).strip_edges()
-		var text:String = str( row.text ).strip_edges()
+		var title:String = str( row.get( &"name", "" ) ).strip_edges()
+		var text:String = str( row.get( &"text", "" ) ).strip_edges()
 		if title == "" or text == "":
 			continue
 		sections.append( { &"name": title, &"text": text } )
@@ -1268,18 +1154,6 @@ func _read_flavour() -> String:
 		return "editor"
 
 	return "unknown"
-
-
-func _host_name() -> String:
-	match host:
-		Host.PLAY:
-			return "play"
-
-		Host.SCRIPT:
-			return "script"
-
-		_:
-			return "editor"
 
 
 ## Token stored in the trace filename. [member flavour] splits the three play rows.

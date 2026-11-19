@@ -299,21 +299,6 @@ func format_summary_table( results:Dictionary, bbcode:bool = true ) -> String:
 	else:
 		_n = lines.append( recap )
 
-	if failed > 0:
-		for t:Variant in tests_v:
-			if not ( t is Dictionary ):
-				continue
-
-			var td:Dictionary = t
-			var skipped:Status = td.status
-			if skipped == Status.PASS:
-				continue
-
-			var path:String = str( td.path )
-			if bbcode:
-				_n = lines.append( "  [color=tomato]FAIL[/color]  %s" % path )
-			else:
-				_n = lines.append( "  FAIL  %s" % path )
 	return "\n".join( lines )
 
 
@@ -347,7 +332,6 @@ func format_results_reply( results:Dictionary, heading:String = "TESTS_RUN compl
 	if tests_v.size() > 1:
 		_n = lines.append( "" )
 		_n = lines.append( format_summary_table( results, true ) )
-	var dumped:bool = false
 	for t:Variant in tests_v:
 		if not ( t is Dictionary ):
 			continue
@@ -357,7 +341,6 @@ func format_results_reply( results:Dictionary, heading:String = "TESTS_RUN compl
 		if not dump_all and status == Status.PASS:
 			continue
 
-		dumped = true
 		var color:String = "yellowgreen" if status == Status.PASS else "tomato"
 		_n = lines.append( "" )
 		_n = lines.append( "[b]%s[/b]  [color=%s]%s[/color]  [i]%s[/i]" % [
@@ -375,15 +358,6 @@ func format_results_reply( results:Dictionary, heading:String = "TESTS_RUN compl
 			else:
 				_n = lines.append( "\t%s" % extra_text )
 
-	if dumped and tests_v.size() > 1:
-		var failed:int = 0
-		failed = results.get( &"failed", 0 )
-		var passed:int = 0
-		passed = results.get( &"passed", 0 )
-		var recap:String = "%d passed, %d failed" % [passed, failed]
-		var recap_color:String = "yellowgreen" if failed == 0 else "tomato"
-		_n = lines.append( "" )
-		_n = lines.append( "[b][color=%s]%s[/color][/b]" % [recap_color, recap] )
 	return "\n".join( lines )
 
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
@@ -636,8 +610,8 @@ func _section_lines( sections:Variant ) -> Array:
 		if not row is Dictionary:
 			continue
 		var hd:Dictionary = row
-		var title:String = str( hd.name ).strip_edges()
-		var text:String = str( hd.text ).strip_edges()
+		var title:String = str( hd.get( &"name", "" ) ).strip_edges()
+		var text:String = str( hd.get( &"text", "" ) ).strip_edges()
 		if title == "" or text == "":
 			continue
 		lines.append( "" )
