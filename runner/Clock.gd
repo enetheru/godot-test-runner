@@ -39,6 +39,10 @@ signal fired
 #              ████   ██ ██   ██    ██     ██████  ██   ██ ███████             #
 func                        _________VIRTUAL_________              ()->void:pass
 
+func prepare( _seconds: float ) -> void:
+	pass
+
+
 func start( _seconds: float ) -> void:
 	running = true
 

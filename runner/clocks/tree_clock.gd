@@ -33,19 +33,19 @@ func _on_timeout() -> void:
 #      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
 func                        ________OVERRIDES________              ()->void:pass
 
-func start( seconds: float ) -> void:
-	running = true
-	_timer.start( maxf( seconds, 0.001 ) )
+func prepare( seconds: float ) -> void:
+	# start() writes the wait and the warnings. Pause keeps that work off the case.
+	_timer.paused = true
+	_timer.wait_time = maxf( seconds, 0.001 )
+	_timer.start()
+
+
+func start( _seconds: float ) -> void:
+	_timer.paused = false
 
 
 func stop() -> void:
-	running = false
-	if not is_instance_valid( _timer ):
-		return
-
-	_timer.stop()
-	_timer.queue_free()
-	_timer = null
+	_timer.paused = true
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -57,8 +57,15 @@ func                        _________METHODS_________              ()->void:pass
 
 func bind( tree: SceneTree ) -> void:
 	var prior: Node = tree.root.get_node_or_null( "CaseClock" )
-	if prior != null:
-		prior.queue_free()
+	if prior is Timer:
+		_timer = prior
+		for conn: Dictionary in _timer.timeout.get_connections():
+			_timer.timeout.disconnect( conn.callable )
+		var adopt := _timer.timeout.connect( _on_timeout )
+		if adopt != OK:
+			push_error( "tree_clock.bind: adopt failed (%s)" % error_string( adopt ) )
+		_timer.stop()
+		return
 
 	_timer = Timer.new()
 	_timer.name = "CaseClock"

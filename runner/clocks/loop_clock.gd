@@ -22,8 +22,11 @@ var _left: float = 0.0
 #      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
 func                        ________OVERRIDES________              ()->void:pass
 
-func start( seconds: float ) -> void:
+func prepare( seconds: float ) -> void:
 	_left = maxf( seconds, 0.001 )
+
+
+func start( _seconds: float ) -> void:
 	running = true
 
 

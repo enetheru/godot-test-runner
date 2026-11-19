@@ -221,6 +221,7 @@ func attach_tree( scene_tree:SceneTree ) -> void:
 	var made := TreeClockScript.new()
 	made.bind( scene_tree )
 	clock = made
+	_listen_clock()
 	_note_main_scene()
 
 
@@ -228,6 +229,7 @@ func attach_loop() -> void:
 	tree = null
 	main_scene_started = false
 	clock = LoopClockScript.new()
+	_listen_clock()
 
 
 func instantiate( scr:Script ) -> TR_Case:
@@ -569,6 +571,8 @@ func run_await( case:TR_Case ) -> void:
 
 	_configure_case( case )
 	_bind_hooks()
+	budget_s = maxf( budget_s, 0.001 )
+	clock.prepare( budget_s )
 
 	var opened:bool = await _pre_await()
 	if not opened:
@@ -1076,12 +1080,16 @@ func _bind_hooks() -> void:
 		hook.bind_host( self )
 
 
-func _arm() -> void:
-	if not clock.fired.is_connected( _on_clock ):
-		var err:int = clock.fired.connect( _on_clock )
-		if err != OK:
-			push_error( "TR_CaseSession._arm: connect failed (%s)" % error_string( err ) )
+func _listen_clock() -> void:
+	if clock.fired.is_connected( _on_clock ):
+		return
 
+	var err:int = clock.fired.connect( _on_clock )
+	if err != OK:
+		push_error( "TR_CaseSession._listen_clock: connect failed (%s)" % error_string( err ) )
+
+
+func _arm() -> void:
 	clock.start( budget_s )
 
 #endregion Open
