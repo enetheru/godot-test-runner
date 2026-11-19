@@ -223,9 +223,13 @@ func _post() -> Error:
 	_restore_masks()
 
 	# [code]SIGINT[/code] is the stop [code]-s[/code] uses. The process writes the file, then exits.
+	# Python is optional here. Without it, [code]-s[/code] still closes the file.
 	if _capture_pid >= 0 \
 	and OS.is_process_running( _capture_pid ):
-		_signal_capture()
+		if _python_exe().is_empty():
+			session.log( Log.Level.WARNING, "python was not found. capture left until -s ends" )
+		else:
+			_signal_capture()
 
 	while _capture_pid >= 0 \
 	and OS.is_process_running(_capture_pid) \
@@ -773,8 +777,7 @@ func _restore_profiler() -> void:
 ## A shared console is refused: the signal would hit every process on it.
 func _signal_capture() -> void:
 	var python:String = _python_exe()
-	if python.is_empty():
-		return
+	assert( not python.is_empty() )
 
 	var captured:Array = []
 	var exit_code:int = OS.execute(
