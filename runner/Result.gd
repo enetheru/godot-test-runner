@@ -79,7 +79,7 @@ static func word( code:Status ) -> String:
 
 
 
-## Toast and editor Output text. Nothing reads this back.
+## Editor Output text. Nothing reads this back.
 func line() -> String:
 	var host_name:String = "editor"
 	match host:
@@ -103,6 +103,14 @@ func line() -> String:
 
 	return text
 
+
+## Write [method line] to the editor Output. A pass is plain. Any other status is an error.
+func show() -> void:
+	var text:String = line()
+	if status == Status.PASS:
+		print( text )
+		return
+	printerr( text )
 
 
 ## Copy of one finished session. [param reason] stays empty for a strategy walk.

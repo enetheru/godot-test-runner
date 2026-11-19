@@ -115,6 +115,7 @@ func _on_run_pressed() -> void:
 			return
 		if _walks > 0:
 			_halt_walk = true
+			CaseMenu.halt_set = true
 		if CaseMenu.set_count > 0:
 			CaseMenu.halt_set = true
 		_apply_run_button()
@@ -902,70 +903,19 @@ func _launch_kind( kind_id:int, files:Array[TreeItem] ) -> bool:
 
 	_walks += 1
 	_apply_run_button()
-	var play_each:bool = kind_id == TR_CaseSession.Launch.PLAY_EDITOR \
-			or kind_id == TR_CaseSession.Launch.PLAY_DEBUG \
-			or kind_id == TR_CaseSession.Launch.PLAY_RELEASE
+	for path:String in paths:
+		_tests_tree.remember( path, kind_id, TestTree.Mark.RUN )
+		_tests_tree.repaint_path( path )
 
-	var stopped:bool = false
-	if play_each:
-		# One game at a time. The next case waits until this game has quit.
-		for path:String in paths:
-			if _halt_walk or CaseMenu.halt_set:
-				stopped = true
-				break
-
-			var one:PackedStringArray = PackedStringArray()
-			if one.append( path ):
-				push_error( "main_panel._launch_kind: append failed" )
-				break
-
-			for file_item:TreeItem in files:
-				if not is_instance_valid( file_item ):
-					continue
-
-				if _tests_tree.row_path( file_item ) != path:
-					continue
-
-				_tests_tree.remember( path, kind_id, TestTree.Mark.RUN )
-				_tests_tree.paint_kind( file_item, kind_id )
-			var launched:bool = await _run_menu.launch( kind_id, one )
-			if launched:
-				stopped = true
-
-			if kind_id == TR_CaseSession.Launch.PLAY_EDITOR:
-				await _wait_for_play()
-
-			await _apply_report( kind_id, one )
-	else:
-		for file_item:TreeItem in files:
-			if is_instance_valid( file_item ) and _tests_tree.kind_allows( kind_id, file_item ):
-				_tests_tree.remember( _tests_tree.row_path( file_item ), kind_id, TestTree.Mark.RUN )
-				_tests_tree.paint_kind( file_item, kind_id )
-		var launched:bool = await _run_menu.launch( kind_id, paths )
-		await _apply_report( kind_id, paths )
-		stopped = launched or _halt_walk
-
+	var stopped:bool = await _run_menu.launch( kind_id, paths, _apply_report )
 	_walks = maxi( _walks - 1, 0 )
 	if _walks == 0:
 		_halt_walk = false
+		if CaseMenu.set_count == 0:
+			CaseMenu.halt_set = false
 
 	_apply_run_button()
 	return stopped
-
-
-func _wait_for_play() -> void:
-	var scene_tree:SceneTree = get_tree()
-	if scene_tree == null:
-		return
-
-	var deadline:int = Time.get_ticks_msec() + 8000
-	while not EditorInterface.is_playing_scene() and Time.get_ticks_msec() < deadline:
-		await scene_tree.process_frame
-
-	while EditorInterface.is_playing_scene():
-		if _halt_walk:
-			EditorInterface.stop_playing_scene()
-		await scene_tree.process_frame
 
 
 func _apply_report( kind_id:int, paths:PackedStringArray ) -> void:
@@ -974,6 +924,7 @@ func _apply_report( kind_id:int, paths:PackedStringArray ) -> void:
 		if row.path == "":
 			continue
 
+		row.show()
 		await _card_for_case( kind_id, row )
 		seen[row.path] = true
 
@@ -988,6 +939,7 @@ func _apply_report( kind_id:int, paths:PackedStringArray ) -> void:
 		missing.reason = "No result."
 		if missing.output.append( missing.reason ):
 			push_error( "main_panel._apply_report: append failed" )
+		missing.show()
 		await _card_for_case( kind_id, missing )
 	update_stats()
 

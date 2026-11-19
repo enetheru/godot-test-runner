@@ -726,6 +726,48 @@ static func script_flag( scr:Script, key:String ) -> bool:
 	return false
 
 
+## True when [param path] declares [code]OWN_PROCESS[/code].
+## A directory stays in the executable that opened it.
+static func owns_process( path:String ) -> bool:
+	if not path.ends_with( ".gd" ) or not ResourceLoader.exists( path ):
+		return false
+
+	var loaded:Resource = load( path )
+	if not loaded is Script:
+		return false
+
+	var scr:Script = loaded
+	return script_flag( scr, "OWN_PROCESS" )
+
+
+## Groups [param paths] into executable launches.
+## Consecutive cases share one launch. [code]OWN_PROCESS[/code] is its own launch.
+static func launch_batches( paths:PackedStringArray ) -> Array[PackedStringArray]:
+	var batches:Array[PackedStringArray] = []
+	var shared:PackedStringArray = PackedStringArray()
+	for path:String in paths:
+		if owns_process( path ):
+			if not shared.is_empty():
+				batches.append( shared )
+				shared = PackedStringArray()
+
+			var alone:PackedStringArray = PackedStringArray()
+			if alone.append( path ):
+				push_error( "TR_CaseSession.launch_batches: append failed" )
+				continue
+
+			batches.append( alone )
+			continue
+
+		if shared.append( path ):
+			push_error( "TR_CaseSession.launch_batches: append failed" )
+
+	if not shared.is_empty():
+		batches.append( shared )
+
+	return batches
+
+
 static func script_seconds( scr:Script, key:String, fallback:float ) -> float:
 	var found:Variant = script_const( scr, key, fallback )
 	if found is float:
@@ -825,6 +867,27 @@ static func load_report() -> Array[TR_Result]:
 			rows.append( TR_Result.from_dict( raw ) )
 
 	return rows
+
+
+## Paths in [param paths] with no line in the report file.
+static func unreported( paths:PackedStringArray ) -> PackedStringArray:
+	var seen:Dictionary = {}
+	for row:TR_Result in load_report():
+		if row.path == "":
+			continue
+
+		seen[ row.path ] = true
+
+	var missing:PackedStringArray = PackedStringArray()
+	for path:String in paths:
+		if seen.has( path ):
+			continue
+
+		if missing.append( path ):
+			push_error( "TR_CaseSession.unreported: append failed" )
+			break
+
+	return missing
 
 #endregion Report
 
@@ -1012,11 +1075,7 @@ func                        __Phases_________________              ()->void:pass
 func _pre_await() -> bool:
 	_live = []
 	for hook:TR_Hook in hooks:
-		# pre awaits inside. This wait is [signal TR_Hook.settled].
-		@warning_ignore( "missing_await" )
-		hook.pre()
-		if not hook.is_finished():
-			await hook.settled
+		await hook.pre()
 		if hook.get_retcode() != OK:
 			status = Status.FAIL
 			runcode = TEST_FAILED
@@ -1037,11 +1096,7 @@ func _finish_await() -> void:
 	while index > 0:
 		index -= 1
 		var hook:TR_Hook = _live[ index ]
-		# post awaits inside. This wait is [signal TR_Hook.settled].
-		@warning_ignore( "missing_await" )
-		hook.post()
-		if not hook.is_finished():
-			await hook.settled
+		await hook.post()
 
 		if hook.get_retcode() != OK and runcode == TEST_OK:
 			status = Status.FAIL

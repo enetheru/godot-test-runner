@@ -18,7 +18,10 @@ extends RefCounted
 ##[br][br]
 ## A case that needs a different host declares that as a constant the
 ## session can read: NEEDS_TREE, EDITOR_ONLY, NEEDS_MAIN_SCENE, NATIVE,
-## BUDGET_S. Absent means no, empty, or five seconds. [method _title] is
+## BUDGET_S. Absent means no, empty, or five seconds.
+## [code]OWN_PROCESS[/code] asks the launcher for a fresh executable.
+## Absent means this case shares the executable. The session and its
+## hooks still belong to this case alone. [method _title] is
 ## the name on the result card. Empty lets the card use the script path
 ## without its extension.
 ## [method _description] is the text the result card header opens. The

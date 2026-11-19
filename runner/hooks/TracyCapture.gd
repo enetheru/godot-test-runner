@@ -127,13 +127,19 @@ func _pre() -> Error:
 	_arm_profiler = true
 	_profiler.call(&'set_enabled', false)
 
+	# A capture still attached from the previous case shares this console, and
+	# the stopper then refuses Ctrl+C. Wait for it to drop. A server that
+	# stays is someone else's profiler.
 	if Profiler.is_server_connected():
-		session.log( Log.Level.WARNING, "Tracy server is already connected")
-		_capture_connected = true
-		_arm_recording()
-		_server_already_connected = true
-		_listen_server_disconnected()
-		return OK
+		var quiet_at:int = Time.get_ticks_msec() + int( _connect_wait_s() * 1000.0 )
+		var quiet:bool = await _wait_server_quiet( quiet_at )
+		if not quiet:
+			session.log( Log.Level.WARNING, "Tracy server is already connected" )
+			_capture_connected = true
+			_arm_recording()
+			_server_already_connected = true
+			_listen_server_disconnected()
+			return OK
 
 	var connected_sig:Signal = Signal(_profiler, &'server_connected')
 	if not connected_sig.is_connected(_on_server_connected):
@@ -176,24 +182,23 @@ func _pre() -> Error:
 		capture_file, _capture_pid, Profiler.get_port(), window_sec,
 	])
 
-	# The handshake is a poll of the client. The wait yields one main-loop
-	# iteration at a time, so the frame mark can apply a queued enable.
+	# The handshake is a poll of the client. The tool's own "Timer resolution"
+	# line stays in the pipe buffer until the process exits, so it is not a connect check.
 	var connected:bool = false
 	if _capture_pid >= 0 \
-	and OS.is_process_running(_capture_pid):
+	and OS.is_process_running( _capture_pid ):
 		connected = await _wait_connected()
 
 	if not connected:
-		_stop_capture()
-		session.log( Log.Level.ERROR, "timed out waiting for tracy-capture to connect on port %d." % Profiler.get_port())
+		await _stop_capture()
+		_keep_capture( "timed out waiting for tracy-capture to connect on port %d" % Profiler.get_port() )
 		return ERR_CANT_CONNECT
 
 	_capture_started_msec = Time.get_ticks_msec()
 	_arm_recording()
 	# set_enabled lands on the next frame mark. That mark is the platform
 	# loop, whether or not a scene tree is running.
-	if Engine.is_editor_hint():
-		await _next_iteration()
+	await _next_iteration()
 	_listen_server_disconnected()
 	return OK
 
@@ -212,8 +217,7 @@ func _post() -> Error:
 	# Silence before the wait. The next frame mark applies it.
 	_arm_profiler = false
 	_profiler.call(&'set_enabled', false)
-	if Engine.is_editor_hint():
-		await _next_iteration()
+	await _next_iteration()
 
 	## The client commits leftover name bytes once its zone queue stays empty.
 	#if _capture_pid >= 0 \
@@ -221,6 +225,13 @@ func _post() -> Error:
 		#OS.delay_msec( _NAME_IDLE_MSEC )
 
 	_restore_masks()
+
+	# Let the client commit queued names before the stop signal.
+	var idle_at:int = Time.get_ticks_msec() + _NAME_IDLE_MSEC
+	while _capture_pid >= 0 \
+	and OS.is_process_running( _capture_pid ) \
+	and Time.get_ticks_msec() < idle_at:
+		await _next_iteration()
 
 	# [code]SIGINT[/code] is the stop [code]-s[/code] uses. The process writes the file, then exits.
 	# Python is optional here. Without it, [code]-s[/code] still closes the file.
@@ -231,23 +242,19 @@ func _post() -> Error:
 		else:
 			_signal_capture()
 
-	while _capture_pid >= 0 \
-	and OS.is_process_running(_capture_pid) \
-	and Time.get_ticks_msec() - _capture_launched_msec < _capture_budget_msec:
+	# -s or the stop signal ends the process. Stay here until that PID is gone
+	# so the next case does not start on a live capture.
+	var pid:int = _capture_pid
+	while pid >= 0 \
+	and OS.is_process_running( pid ):
 		_pull_capture_output()
-		if Engine.is_editor_hint():
-			await _next_iteration()
-
-	var still_running:bool = _capture_pid >= 0 \
-	and OS.is_process_running(_capture_pid)
-
-	if still_running:
-		_stop_capture()
-		return ERR_TIMEOUT
+		await _next_iteration()
 
 	_capture_ended_msec = Time.get_ticks_msec()
 	if _disconnect_msec <= 0:
 		_disconnect_msec = _capture_ended_msec
+	var quiet_at:int = Time.get_ticks_msec() + int( _connect_wait_s() * 1000.0 )
+	await _wait_server_quiet( quiet_at )
 	_report_capture_output()
 	_report_gap()
 	_remember_pad()
@@ -388,6 +395,27 @@ func _wait_connected() -> bool:
 		await _next_iteration()
 
 	return _sees_server()
+
+
+## Put [param why] and the capture text on the case. The result line prints both.
+func _keep_capture( why:String ) -> void:
+	if _capture_output.is_empty() \
+	and not _capture_log.is_empty():
+		_report_capture_output()
+
+	var text:String = why
+	if not _capture_output.is_empty():
+		text += "\n" + _capture_output
+	session._note( text )
+
+
+## True when no Tracy server is attached. Yields until [param deadline].
+func _wait_server_quiet( deadline:int ) -> bool:
+	while Profiler.is_server_connected() \
+	and Time.get_ticks_msec() < deadline:
+		await _next_iteration()
+
+	return not Profiler.is_server_connected()
 
 
 func _sees_server() -> bool:
@@ -800,15 +828,22 @@ func _signal_capture() -> void:
 	session.log( Log.Level.WARNING, "tracy-capture stop signal failed (%d) %s" % [exit_code, detail] )
 
 
-## End a capture that will not save.
+## End a capture that will not save. Returns once that process has exited.
 func _stop_capture() -> void:
 	# [method OS.kill] does not flush the trace. Use it only when the process failed to connect.
 	_pull_capture_output()
-	if _capture_pid >= 0 \
-	and OS.is_process_running(_capture_pid):
-		var killed:Error = OS.kill(_capture_pid)
+	var pid:int = _capture_pid
+	if pid >= 0 \
+	and OS.is_process_running( pid ):
+		var killed:Error = OS.kill( pid )
 		if killed != OK:
-			session.log( Log.Level.ERROR, "tracy-capture did not die")
+			session.log( Log.Level.ERROR, "tracy-capture did not die" )
+
+	var reap_at:int = Time.get_ticks_msec() + int( _connect_wait_s() * 1000.0 )
+	while pid >= 0 \
+	and OS.is_process_running( pid ) \
+	and Time.get_ticks_msec() < reap_at:
+		await _next_iteration()
 
 	_report_capture_output()
 	_capture_pid = -1
@@ -989,7 +1024,7 @@ func                        __Crop___________________              ()->void:pass
 func _crop_trace() -> Error:
 	# Both scripts refuse an output path equal to the input, so the crop lands in temps first.
 	if _trace_path.is_empty() or not FileAccess.file_exists(_trace_path):
-		session.log( Log.Level.ERROR, "tracy capture was not saved")
+		_keep_capture( "tracy capture was not saved" )
 		return ERR_FILE_NOT_FOUND
 	if not _capture_crop():
 		session.log( Log.Level.NOTICE, "crop off. raw capture left at " + _trace_path )
@@ -1004,8 +1039,14 @@ func _crop_trace() -> Error:
 		session.log( Log.Level.WARNING, "tracy python scripts were not found. Set TRACY_SCRIPTS to that folder.")
 		return ERR_FILE_NOT_FOUND
 
-	var trimmed:String = _trace_path + ".tail"
-	var tight:String = _trace_path + ".tight"
+	# Temps stay out of the project. A new file under res:// reloads the editor
+	# script that is still waiting on this run.
+	var work:String = _crop_dir()
+	if work.is_empty():
+		session._note( "could not create the crop folder" )
+		return ERR_CANT_CREATE
+	var trimmed:String = work.path_join( _trace_path.get_file() + ".tail" )
+	var tight:String = work.path_join( _trace_path.get_file() + ".tight" )
 	var trim_code:Error = _run_tracy_script(python, scripts.path_join("trim_tracy_tail.py"), PackedStringArray([
 		_trace_path, "-o", trimmed, "--force",
 	]))
@@ -1027,6 +1068,17 @@ func _crop_trace() -> Error:
 		_drop_file(tight)
 		return installed
 	return OK
+
+
+## Absolute folder for crop temps. Outside the project, so the editor does not rescan.
+func _crop_dir() -> String:
+	var folder:String = ProjectSettings.globalize_path( "user://case_crop" )
+	if DirAccess.dir_exists_absolute( folder ):
+		return folder
+	var made:Error = DirAccess.make_dir_recursive_absolute( folder )
+	if made != OK and not DirAccess.dir_exists_absolute( folder ):
+		return ""
+	return folder
 
 
 ## Both crop scripts are in [param folder].
@@ -1051,7 +1103,11 @@ func _run_tracy_script(python:String, script:String, args:PackedStringArray) -> 
 			text += chunk
 	text = text.strip_edges()
 	if exit_code != 0:
-		session.log( Log.Level.WARNING, "tracy script failed (" + str(exit_code) + ") " + script.get_file() + "\n" + _crop_note(text))
+		var detail:String = "%s failed (%d)" % [ script.get_file(), exit_code ]
+		var note:String = _crop_note( text )
+		if not note.is_empty():
+			detail += "\n" + note
+		session._note( detail )
 		return ERR_SCRIPT_FAILED
 	if not text.is_empty():
 		session.log( Log.Level.NOTICE, _crop_note(text))
