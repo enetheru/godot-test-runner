@@ -81,8 +81,22 @@ var _capture_ended_msec:int = 0
 # How long post waits for -s to close the file.
 var _capture_budget_msec:int = 0
 
-# True once the capture process has connected.
-var _capture_connected:bool = false
+# True while _pre is waiting for this capture's server.
+var _handshake_open:bool = false
+
+# True while _pre or _post is waiting for the current server to leave.
+var _quiet_open:bool = false
+
+# Fired from the connect signal, or from the deadline when that signal does not come.
+signal _handshake_settled( ok:bool )
+
+# Fired when the server leaves, or from the deadline when it stays.
+signal _quiet_settled( dropped:bool )
+
+# Failure clock for the handshake and the quiet wait. The success path does not await it.
+var _deadline_timer:Timer
+var _deadline_msec:int = 0
+var _deadline_fire:Callable
 
 # Milliseconds when the Tracy server left. Zero until that is known.
 var _disconnect_msec:int = 0
@@ -101,18 +115,24 @@ var _gap_reported:bool = false
 func                        __________EVENTS_________              ()->void:pass
 
 ## [signal Profiler.server_connected]. The capture process is that server.
-## [method _pre] arms after the wait. This only records the socket.
+## [method _arm_recording] queues the enable and returns. The frame flush
+## applies that queue, then the deferred resolve starts the case.
 func _on_server_connected() -> void:
-	_capture_connected = true
+	if not _handshake_open:
+		return
+
+	_capture_started_msec = Time.get_ticks_msec()
+	_arm_recording()
+	_resolve_handshake.call_deferred( true )
 
 
-## [signal Profiler.server_disconnected]. Stamp the time and report once the procedure has ended.
+## [signal Profiler.server_disconnected]. Stamp the time. [method _post] reports the gap after silence.
 func _on_server_disconnected() -> void:
+	if _quiet_open:
+		_resolve_quiet.call_deferred( true )
 	if _disconnect_msec > 0:
 		return
 	_disconnect_msec = Time.get_ticks_msec()
-	if _procedure_end_msec > 0:
-		_report_gap()
 
 
 #          ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████         #
@@ -146,35 +166,35 @@ func _pre() -> Error:
 
 	_profiler_was_enabled = _profiler.call(&'is_enabled')
 
-	# A fresh process is already silent. Silence an engine that was recording so the handshake stays out of the trace.
-	# The request lands on the next frame mark.
+	# A fresh process is already silent. A queued silence lands on the next
+	# frame mark, before a later connect signal arms this capture.
 	_arm_profiler = true
 	if _profiler_was_enabled:
-		_profiler.call(&'set_enabled', false)
-		await _next_iteration()
+		_profiler.call( &'set_enabled', false )
+
+	_listen_server_connected()
+	_listen_server_disconnected()
+
+	# Masks land before the arm, so the connect flush only queues the enable.
+	var opts:TracyOpts = _opts()
+	if opts != _local_opts:
+		_apply_masks( opts )
 
 	# A capture still attached from the previous case shares this console, and
 	# the stopper then refuses Ctrl+C. Wait for it to drop. A server that
 	# stays is someone else's profiler.
 	if Profiler.is_server_connected():
-		var quiet_at:int = Time.get_ticks_msec() + int( _connect_wait_s() * 1000.0 )
-		var quiet:bool = await _wait_server_quiet( quiet_at )
+		var quiet:bool = await _await_server_quiet()
 		if not quiet:
 			session.log( Log.Level.WARNING, "Tracy server is already connected" )
-			_capture_connected = true
-			_arm_recording()
 			_server_already_connected = true
-			_listen_server_disconnected()
+			_arm_recording()
 			return OK
-
-	var connected_sig:Signal = Signal(_profiler, &'server_connected')
-	if not connected_sig.is_connected(_on_server_connected):
-		@warning_ignore("return_value_discarded")
-		connected_sig.connect(_on_server_connected)
 
 	var exe:String = _capture_exe()
 	if exe.is_empty():
 		session.log( Log.Level.ERROR, "tracy-capture was not found")
+		_restore_profiler()
 		return ERR_FILE_NOT_FOUND
 
 	var script_path:String = _script_path()
@@ -182,7 +202,6 @@ func _pre() -> Error:
 	_trace_path = _absolute_trace( capture_file )
 	session.log( Log.Level.NOTICE, "script %s" % script_path)
 
-	_capture_connected = false
 	var window_sec:int = _capture_window_sec()
 	_window_sec = window_sec
 	_capture_budget_msec = window_sec * 1000 + roundi( _capture_timeout_s() * 1000.0 )
@@ -210,25 +229,14 @@ func _pre() -> Error:
 		capture_file, _capture_pid, Profiler.get_port(), window_sec,
 	])
 
-	# The handshake is a poll of the client. The tool's own "Timer resolution"
-	# line stays in the pipe buffer until the process exits, so it is not a connect check.
-	var connected:bool = false
-	if _capture_pid >= 0 \
-	and OS.is_process_running( _capture_pid ):
-		connected = await _wait_connected()
-
+	# The connect signal queues the enable. The resolve runs after that flush
+	# applies it. The deadline is only the path where the signal does not come.
+	var connected:bool = await _await_handshake()
 	if not connected:
 		await _stop_capture()
 		_keep_capture( "timed out waiting for tracy-capture to connect on port %d" % Profiler.get_port() )
 		return ERR_CANT_CONNECT
 
-	# One arm, after the socket is up. The connect signal only records that.
-	_capture_started_msec = Time.get_ticks_msec()
-	_arm_recording()
-	# set_enabled lands on the next frame mark. That mark is the platform
-	# loop, whether or not a scene tree is running.
-	await _next_iteration()
-	_listen_server_disconnected()
 	return OK
 
 
@@ -238,15 +246,20 @@ func _post() -> Error:
 	# The listener stays up so a disconnect during the capture wait is timed too.
 	_mark_procedure_end()
 	if _server_already_connected:
+		_profiler.call( &'set_enabled', _profiler_was_enabled )
+		await _next_iteration()
+		_drop_deadline()
 		_drop_server_disconnected()
 		_restore_masks()
-		_profiler.call(&'set_enabled', _profiler_was_enabled)
+		_report_gap()
 		return OK
 
 	# Silence before the wait. The next frame mark applies it.
+	# The deadline node is freed after that, so its teardown stays out of the trace.
 	_arm_profiler = false
 	_profiler.call(&'set_enabled', false)
 	await _next_iteration()
+	_drop_deadline()
 
 	## The client commits leftover name bytes once its zone queue stays empty.
 	#if _capture_pid >= 0 \
@@ -282,8 +295,7 @@ func _post() -> Error:
 	_capture_ended_msec = Time.get_ticks_msec()
 	if _disconnect_msec <= 0:
 		_disconnect_msec = _capture_ended_msec
-	var quiet_at:int = Time.get_ticks_msec() + int( _connect_wait_s() * 1000.0 )
-	await _wait_server_quiet( quiet_at )
+	await _await_server_quiet()
 	_report_capture_output()
 	_report_gap()
 	_remember_pad()
@@ -414,16 +426,6 @@ func _next_iteration() -> void:
 		return
 
 
-func _wait_connected() -> bool:
-	var limit:int = Time.get_ticks_msec() + int( _connect_wait_s() * 1000.0 )
-	while Time.get_ticks_msec() < limit:
-		if _sees_server():
-			return true
-		await _next_iteration()
-
-	return _sees_server()
-
-
 ## Put [param why] and the capture text on the case. The result line prints both.
 func _keep_capture( why:String ) -> void:
 	if _capture_output.is_empty() \
@@ -436,25 +438,122 @@ func _keep_capture( why:String ) -> void:
 	session._note( text )
 
 
-## True when no Tracy server is attached. Yields until [param deadline].
-func _wait_server_quiet( deadline:int ) -> bool:
-	while Profiler.is_server_connected() \
-	and Time.get_ticks_msec() < deadline:
-		await _next_iteration()
-
-	return not Profiler.is_server_connected()
-
-
-func _sees_server() -> bool:
-	if _capture_connected:
+## True when the server leaves before [method _connect_wait_s] elapses.
+## The resume is deferred until the frame flush that reported the disconnect has returned.
+func _await_server_quiet() -> bool:
+	if not Profiler.is_server_connected():
 		return true
 
-	if _profiler != null \
-	and _profiler.call( &"is_server_connected" ):
-		_capture_connected = true
-		return true
+	var wait_s:float = _connect_wait_s()
+	if wait_s <= 0.0:
+		return false
 
-	return false
+	_quiet_open = true
+	_arm_deadline( wait_s, _resolve_quiet.bind( false ) )
+	return await _quiet_settled
+
+
+## True when [signal Profiler.server_connected] arrives before [method _connect_wait_s] elapses.
+## The resume is deferred until the frame flush has applied the queued enable.
+func _await_handshake() -> bool:
+	var wait_s:float = _connect_wait_s()
+	if wait_s <= 0.0:
+		return false
+
+	_handshake_open = true
+	_arm_deadline( wait_s, _resolve_handshake.bind( false ) )
+	return await _handshake_settled
+
+
+func _resolve_handshake( ok:bool ) -> void:
+	if not _handshake_open:
+		return
+
+	_handshake_open = false
+	# A connected capture is recording by the time this runs. Stop the deadline
+	# here and free its node in [method _post], after silence has landed.
+	if ok:
+		_disarm_deadline()
+	else:
+		_drop_deadline()
+	_handshake_settled.emit( ok )
+
+
+func _resolve_quiet( dropped:bool ) -> void:
+	if not _quiet_open:
+		return
+
+	_quiet_open = false
+	_drop_deadline()
+	_quiet_settled.emit( dropped )
+
+
+## Wake the failure path. A scene tree uses a one-shot timer. The script host uses [signal iterated].
+func _arm_deadline( wait_s:float, fire:Callable ) -> void:
+	_drop_deadline()
+	_deadline_fire = fire
+	_deadline_msec = Time.get_ticks_msec() + int( wait_s * 1000.0 )
+
+	var tree:SceneTree = _scene_tree()
+	if tree != null:
+		var timer := Timer.new()
+		timer.one_shot = true
+		timer.name = "TracyCaptureDeadline"
+		var err:int = timer.timeout.connect( _fire_deadline )
+		if err != OK:
+			push_error( "TracyCapture deadline connect failed (%s)" % error_string( err ) )
+			return
+
+		tree.root.add_child( timer )
+		timer.start( wait_s )
+		_deadline_timer = timer
+		return
+
+	var loop:MainLoop = Engine.get_main_loop()
+	if loop != null \
+	and loop.has_signal( &'iterated' ):
+		var tick_err:int = Signal( loop, &'iterated' ).connect( _on_deadline_tick )
+		if tick_err != OK:
+			push_error( "TracyCapture deadline tick failed (%s)" % error_string( tick_err ) )
+
+
+func _fire_deadline() -> void:
+	var fire:Callable = _deadline_fire
+	# Failure never armed, so freeing the node here is outside the trace.
+	_drop_deadline()
+	if fire.is_valid():
+		fire.call()
+
+
+func _on_deadline_tick() -> void:
+	if Time.get_ticks_msec() < _deadline_msec:
+		return
+
+	_fire_deadline()
+
+
+## Stop the deadline without freeing its node.
+func _disarm_deadline() -> void:
+	_deadline_fire = Callable()
+	if _deadline_timer != null \
+	and is_instance_valid( _deadline_timer ):
+		_deadline_timer.stop()
+
+	var loop:MainLoop = Engine.get_main_loop()
+	if loop != null \
+	and loop.has_signal( &'iterated' ):
+		var sig:Signal = Signal( loop, &'iterated' )
+		if sig.is_connected( _on_deadline_tick ):
+			sig.disconnect( _on_deadline_tick )
+
+
+## Free the deadline node. [method _post] does this after silence has landed.
+func _drop_deadline() -> void:
+	_disarm_deadline()
+	if _deadline_timer != null:
+		if is_instance_valid( _deadline_timer ):
+			_deadline_timer.queue_free()
+		_deadline_timer = null
 
 
 ## [code]res://[/code] trace path. The run kind keeps each launch's file.
@@ -504,21 +603,29 @@ func                        __Connect________________              ()->void:pass
 # │ \___\___/_||_|_||_\___\__|\__|
 # ╰────────────────────────────────
 
-## Apply the selected categories and features, then enable the profiler.
+## Queue the profiler enable. Masks are already written.
 ## The profiler stays a singleton call.
 func _arm_recording() -> void:
-	if not _arm_profiler or _profiler == null:
+	if not _arm_profiler \
+	or _profiler == null:
 		return
 
-	var opts:TracyOpts = _opts()
-	if opts == _local_opts:
+	if _opts() == _local_opts:
 		return
 
-	_apply_masks( opts )
 	_profiler.call( &'set_enabled', true )
 
 
-
+## Listen for [signal Profiler.server_connected] for this capture's handshake.
+func _listen_server_connected() -> void:
+	if _profiler == null:
+		return
+	var connected_sig:Signal = Signal( _profiler, &'server_connected' )
+	if connected_sig.is_connected( _on_server_connected ):
+		return
+	var err:int = connected_sig.connect( _on_server_connected )
+	if err != OK:
+		push_error( "TracyCapture connect listen failed (%s)" % error_string( err ) )
 
 
 ## Listen for [signal Profiler.server_disconnected] until the capture wait ends.
@@ -540,10 +647,8 @@ func _drop_server_disconnected() -> void:
 	if disconnected_sig.is_connected(_on_server_disconnected):
 		disconnected_sig.disconnect(_on_server_disconnected)
 
-
-
-
 #endregion Connect
+
 
 #region Gap - Disconnect against the procedure.
 #MARK: Gap
@@ -560,14 +665,12 @@ func _mark_procedure_end() -> void:
 
 	if _disconnect_msec > 0 \
 	or _profiler == null:
-		_report_gap()
 		return
 
 	if _profiler.call(&'is_server_connected'):
 		return
 
 	_disconnect_msec = _estimate_disconnect_msec()
-	_report_gap()
 
 
 ## [code]-s[/code] deadline when the frame mark has not emitted the signal yet.
@@ -672,8 +775,8 @@ func _window_for( harness:float, pad:float ) -> int:
 func _budget_label() -> String:
 	return "budget_s"
 
-
 #endregion Gap
+
 
 #region Tools - Capture executable, Python, and the crop scripts.
 #MARK: Tools
@@ -754,8 +857,8 @@ static func _path_ok( path:String, directory:bool ) -> bool:
 
 	return FileAccess.file_exists( path )
 
-
 #endregion Tools
+
 
 #region Profiler - Category and feature masks.
 #MARK: Profiler
@@ -832,6 +935,9 @@ func _restore_masks() -> void:
 ## Put the profiler back and drop the connection listeners.
 func _restore_profiler() -> void:
 	# [method _pre] silenced the engine. Put the previous enabled state back.
+	_handshake_open = false
+	_quiet_open = false
+	_drop_deadline()
 	_drop_server_disconnected()
 	_arm_profiler = false
 	if _profiler != null:
@@ -1051,8 +1157,8 @@ func _remember_pad() -> void:
 	])
 	_store_pad(sample)
 
-
 #endregion Window
+
 
 #region Crop - Trim the tail and shift the start.
 #MARK: Crop
