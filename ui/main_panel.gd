@@ -12,6 +12,7 @@ const TestScan = preload( "uid://dk7mscanwalk1" )
 const TestRows = preload( "uid://dk7mtestrows1" )
 const Log = preload( "uid://br7jtx5cntuan" )
 const CaseMenu = preload( "uid://bmxtuig6f1i7d" )
+const ServiceScript = preload( "uid://dmaf85hvsuhon" )
 const TestTree = preload( "uid://dvvnrjmjouxec" )
 const CaseInspector = preload( "case_inspector.gd" )
 
@@ -597,9 +598,9 @@ func process_test( file_item:TreeItem ) -> void:
 	if script == null or not script.can_instantiate():
 		result.output = ["Cannot instantiate '%s'" % script_path ]
 	elif TR_CaseSession.is_case_path( script_path ):
-		await run_case( script, result, info_box )
+		await _run_loaded( script, result, info_box.hook_slot() )
 	elif TR_StrategySession.is_strategy_path( script_path ):
-		await run_strategy( script, result )
+		await _run_loaded( script, result )
 		info_text = "Empty" if result.output.is_empty() else _join_lines( result.output )
 	else:
 		result.output = ["Not a case: %s" % script_path ]
@@ -623,29 +624,22 @@ func _join_lines( rows:Array ) -> String:
 
 
 ## Editor host while this dock is in the editor. Play host while a game is running.
-func run_case( script:GDScript, result:TestResult, info_box:InfoBox ) -> void:
+## A card slot marks a case. A strategy has no slot, and keeps its full output.
+func _run_loaded( script:GDScript, result:TestResult, slot:Control = null ) -> void:
 	_apply_opts()
 	var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR if Engine.is_editor_hint() else TR_CaseSession.Host.PLAY
-	var ran:TR_Result = await TR_CaseSession.run_editor( script, get_tree(), host, "", info_box.hook_slot() )
-	_store_editor_run( script.resource_path, ran )
-	result.retcode = ran.runcode
-	result.status = ran.status
-	result.output = []
-	if result.retcode == TR_CaseSession.TEST_OK:
-		for row:String in ran.output:
-			result.output.append( row )
+	var ran:TR_Result
+	if slot != null:
+		ran = await TR_CaseSession.run_editor( script, get_tree(), host, script.resource_path, slot )
 	else:
-		result.output.append( _failure_text( ran ) )
-
-
-func run_strategy( script:GDScript, result:TestResult ) -> void:
-	_apply_opts()
-	var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR if Engine.is_editor_hint() else TR_CaseSession.Host.PLAY
-	var ran:TR_Result = await TR_StrategySession.run_editor( script, get_tree(), host, script.resource_path )
+		ran = await TR_StrategySession.run_editor( script, get_tree(), host, script.resource_path )
 	_store_editor_run( script.resource_path, ran )
 	result.retcode = ran.runcode
 	result.status = ran.status
 	result.output = []
+	if slot != null and ran.runcode != TR_CaseSession.TEST_OK:
+		result.output.append( _failure_text( ran ) )
+		return
 	for row:String in ran.output:
 		result.output.append( row )
 
@@ -699,11 +693,7 @@ func _clear_stored_results( defs:Array ) -> void:
 
 
 func _store_editor_run( script_path:String, ran:TR_Result ) -> void:
-	if not is_instance_valid( _service ) \
-	or not _service.has_method( &"store_editor_run" ):
-		return
-
-	_service.call( &"store_editor_run", script_path, ran )
+	ServiceScript.deliver_editor_run( _service, script_path, ran )
 
 
 ## Copy [member opts] onto the service.
@@ -834,7 +824,7 @@ func _fill_case_root( def:TestDef, root:String ) -> void:
 	def.folder_path = root
 	def.test_scripts = TR_StrategySession.row_files( root )
 	var tree:Array[Dictionary] = TestScan.collect_test_tree(
-			root, _max_scan_depth, _gd_file_filter )
+			root, _max_scan_depth, TR_StrategySession.is_row_name )
 
 	for node:Dictionary in tree:
 		var child:TestDef = _prune_case_def( _test_def_from_node( node ) )
@@ -843,7 +833,6 @@ func _fill_case_root( def:TestDef, root:String ) -> void:
 
 
 func _prune_case_def( def:TestDef ) -> TestDef:
-	def.test_scripts = TR_StrategySession.row_files( def.folder_path )
 	var kept:Array = []
 	for child_v:Variant in def.children:
 		if child_v is TestDef:
@@ -857,10 +846,6 @@ func _prune_case_def( def:TestDef ) -> TestDef:
 		return null
 
 	return def
-
-
-func _gd_file_filter( filename:String ) -> bool:
-	return filename.ends_with( ".gd" )
 
 
 func _test_def_from_node( node:Dictionary ) -> TestDef:

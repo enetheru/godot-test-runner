@@ -184,6 +184,25 @@ func store_results( results:Dictionary, run_id:String ) -> void:
 	_write_text( text_path, _format_log( results ) )
 
 
+## The plugin's service, found from the editor tree.
+static func editor_service() -> Node:
+	var base:Control = EditorInterface.get_base_control()
+	if base == null:
+		return null
+	var scene_tree:SceneTree = base.get_tree()
+	if scene_tree == null or scene_tree.root == null:
+		return null
+	return scene_tree.root.find_child( "TestRunnerService", true, false )
+
+
+## [method store_editor_run] when [param svc] is the plugin service.
+static func deliver_editor_run( svc:Node, script_path:String, row:TR_Result ) -> void:
+	if not is_instance_valid( svc ) \
+	or not svc.has_method( &"store_editor_run" ):
+		return
+	svc.call( &"store_editor_run", script_path, row )
+
+
 ## Write one editor run into [constant RESULTS_DIR]. A batch writes its own file.
 func store_editor_run( script_path:String, row:TR_Result ) -> void:
 	var stamp:String = Time.get_datetime_string_from_system( false, true )
@@ -515,17 +534,15 @@ func _case_groups_under( root:String, label:String ) -> Array:
 			&"scripts": _script_rows( root, root_files ),
 		} )
 	var tree:Array[Dictionary] = TestScan.collect_test_tree(
-			root, max_scan_depth, _gd_file_filter, _folder_filter )
+			root, max_scan_depth, TR_StrategySession.is_row_name, _folder_filter )
 	var nested:Array = _groups_from_tree( tree, label )
 	for g:Variant in nested:
 		if not ( g is Dictionary ):
 			continue
 		var gd:Dictionary = g
-		var folder:String = str( gd.folder )
-		var files:Array[String] = TR_StrategySession.row_files( folder )
-		if files.is_empty():
+		var scripts:Array = gd.scripts
+		if scripts.is_empty():
 			continue
-		gd.scripts = _script_rows( folder, files )
 		out.append( gd )
 	return out
 
@@ -539,10 +556,6 @@ func _script_rows( folder:String, files:Array ) -> Array:
 			&"path": folder.path_join( file_name ),
 		} )
 	return scripts
-
-
-func _gd_file_filter( filename:String ) -> bool:
-	return filename.ends_with( ".gd" )
 
 
 func _group_spec_matches( gd:Dictionary, spec:String ) -> bool:

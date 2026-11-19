@@ -196,47 +196,35 @@ func _run_one( script_path:String, _use_lvl:int ) -> Dictionary:
 		entry.output = ["Cannot instantiate: %s" % script_path]
 		return entry
 
-	if TR_CaseSession.is_case_script( script ):
-		return await _run_case( script, entry )
-
-	if TR_StrategySession.is_strategy_script( script ):
-		return await _run_strategy( script, entry )
+	if TR_CaseSession.is_case_script( script ) \
+	or TR_StrategySession.is_strategy_script( script ):
+		return await _run_loaded( script, entry )
 
 	entry.output = ["Not a case: %s" % script_path]
 	return entry
 
 
-func _run_case( script:GDScript, entry:Dictionary ) -> Dictionary:
-	var scene_tree:SceneTree = get_tree()
-	if scene_tree == null:
-		var loop:MainLoop = Engine.get_main_loop()
-		if loop is SceneTree:
-			scene_tree = loop
+func _run_loaded( script:GDScript, entry:Dictionary ) -> Dictionary:
+	var scene_tree:SceneTree = _host_tree()
 	var path:String = entry.path
-	var ran:TR_Result = await TR_CaseSession.run_editor(
-			script,
-			scene_tree,
-			TR_CaseSession.Host.EDITOR,
-			path
-	)
+	var ran:TR_Result
+	if TR_CaseSession.is_case_script( script ):
+		ran = await TR_CaseSession.run_editor(
+				script, scene_tree, TR_CaseSession.Host.EDITOR, path )
+	else:
+		ran = await TR_StrategySession.run_editor(
+				script, scene_tree, TR_CaseSession.Host.EDITOR, path )
 	return _took( entry, ran )
 
 
-func _run_strategy( script:GDScript, entry:Dictionary ) -> Dictionary:
+func _host_tree() -> SceneTree:
 	var scene_tree:SceneTree = get_tree()
-	if scene_tree == null:
-		var loop:MainLoop = Engine.get_main_loop()
-		if loop is SceneTree:
-			scene_tree = loop
-
-	var path:String = entry.path
-	var ran:TR_Result = await TR_StrategySession.run_editor(
-			script,
-			scene_tree,
-			TR_CaseSession.Host.EDITOR,
-			path
-	)
-	return _took( entry, ran )
+	if scene_tree != null:
+		return scene_tree
+	var loop:MainLoop = Engine.get_main_loop()
+	if loop is SceneTree:
+		return loop
+	return null
 
 
 func _took( entry:Dictionary, ran:TR_Result ) -> Dictionary:

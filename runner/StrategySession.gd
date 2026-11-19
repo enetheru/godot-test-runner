@@ -86,27 +86,21 @@ static func is_dir( path:String ) -> bool:
 	return DirAccess.open( path ) != null
 
 
-static func strategy_files( folder:String ) -> Array[String]:
-	var out:Array[String] = []
-	for file_name:String in DirAccess.get_files_at( folder ):
-		if file_name.ends_with( ".gd" ) and is_strategy_path( folder.path_join( file_name ) ):
-			out.append( file_name )
+## True when [param file_name] in [param folder] is a case or a strategy.
+static func is_row_name( folder:String, file_name:String ) -> bool:
+	if not file_name.ends_with( ".gd" ):
+		return false
 
-	out.sort()
-	return out
+	var path:String = folder.path_join( file_name )
+	return TR_CaseSession.is_case_path( path ) or is_strategy_path( path )
 
 
 ## Case scripts and strategy scripts in [param folder], sorted by name.
 static func row_files( folder:String ) -> Array[String]:
 	var names:Array[String] = []
-	for file_name:String in TR_CaseSession.case_files( folder ):
-		names.append( file_name )
-
-	for file_name:String in strategy_files( folder ):
-		if names.has( file_name ):
-			continue
-
-		names.append( file_name )
+	for file_name:String in DirAccess.get_files_at( folder ):
+		if is_row_name( folder, file_name ):
+			names.append( file_name )
 
 	names.sort()
 	return names
@@ -117,12 +111,42 @@ static func run_editor(
 			scene_tree:SceneTree,
 			run_host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR,
 			path:String = "" ) -> TR_Result:
-	var walk := TR_StrategySession.new()
-	walk.host = run_host
-	walk.tree = scene_tree
 	var where:String = path if path != "" else script.resource_path
-	await walk.run_path_await( where )
-	return walk.record()
+	return await run_recorded( where, run_host, scene_tree )
+
+
+## One path on [param run_host]. A null tree uses the script host's loop.
+static func run_recorded(
+			path:String,
+			run_host:TR_CaseSession.Host,
+			scene_tree:SceneTree = null ) -> TR_Result:
+	if is_dir( path ) or is_strategy_path( path ):
+		var walk := TR_StrategySession.new()
+		walk.host = run_host
+		walk.tree = scene_tree
+		await walk.run_path_await( path )
+		return walk.record()
+
+	var session := TR_CaseSession.new()
+	session.host = run_host
+	if scene_tree != null:
+		session.attach_tree( scene_tree )
+	else:
+		session.attach_loop()
+
+	var loaded:Resource = load( path )
+	if not loaded is GDScript:
+		session.refuse( "not a script", path )
+		return session.record()
+
+	var scr:GDScript = loaded
+	var case:TR_Case = session.instantiate( scr )
+	if case == null:
+		session.refuse( "not a case", path )
+		return session.record()
+
+	await session.run_await( case )
+	return session.record()
 
 
 func run_path_await( path:String ) -> void:

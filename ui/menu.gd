@@ -13,6 +13,7 @@ extends EditorContextMenuPlugin
 
 const CaseSessionScript = preload( "uid://blrcpfnrs606p" )
 const HostLaunch = preload( "uid://beiudomeovuew" )
+const ServiceScript = preload( "uid://dmaf85hvsuhon" )
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -49,10 +50,6 @@ var _picked: PackedStringArray = PackedStringArray()
 
 # The menu parents this after _popup_menu returns. A local would be the only holder until then.
 var _context_popup: PopupMenu
-
-# Session for the walk that is running.
-var _live: TR_CaseSession
-
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
@@ -134,45 +131,10 @@ func make_run_menu( paths: PackedStringArray, title: String = "" ) -> PopupMenu:
 
 
 func run_path( path: String ) -> void:
-	if TR_StrategySession.is_dir( path ) or TR_StrategySession.is_strategy_path( path ):
-		var tree: SceneTree = EditorInterface.get_base_control().get_tree()
-		var walk := TR_StrategySession.new()
-		walk.host = TR_CaseSession.Host.EDITOR
-		walk.tree = tree
-		await walk.run_path_await( path )
-		var row: TR_Result = walk.record()
-		_store_editor_run( path, row )
-		CaseSessionScript.report( row )
-		row.show()
-		return
-
-	var loaded: Resource = load( path )
-	if not loaded is Script:
-		_live = CaseSessionScript.new()
-		_live.host = CaseSessionScript.Host.EDITOR
-		_live.refuse( "not a script", path )
-		_report()
-		return
-
-	var scr: Script = loaded
-	await run_script( scr )
-
-
-func run_script( scr: Script ) -> void:
 	var tree: SceneTree = EditorInterface.get_base_control().get_tree()
-	_live = CaseSessionScript.new()
-	_live.host = CaseSessionScript.Host.EDITOR
-	_live.attach_tree( tree )
-
-	var case: TR_Case = _live.instantiate( scr )
-	if case == null:
-		_live.refuse( "not a case", scr.resource_path )
-		_report()
-		return
-
-	await _live.run_await( case )
-	var row: TR_Result = _live.record()
-	_store_editor_run( scr.resource_path, row )
+	var row: TR_Result = await TR_StrategySession.run_recorded(
+			path, TR_CaseSession.Host.EDITOR, tree )
+	_store_editor_run( path, row )
 	CaseSessionScript.report( row )
 	row.show()
 
@@ -328,20 +290,7 @@ func _take_case( cases: PackedStringArray, path: String ) -> PackedStringArray:
 
 
 func _store_editor_run( script_path: String, row: TR_Result ) -> void:
-	var tree: SceneTree = EditorInterface.get_base_control().get_tree()
-	if tree == null:
-		return
-	var svc: Node = tree.root.find_child( "TestRunnerService", true, false )
-	if svc == null or not svc.has_method( &"store_editor_run" ):
-		return
-
-	svc.call( &"store_editor_run", script_path, row )
-
-
-func _report() -> void:
-	var row := _live.record()
-	CaseSessionScript.report( row )
-	row.show()
+	ServiceScript.deliver_editor_run( ServiceScript.editor_service(), script_path, row )
 
 
 func _toast_report( captured: Array, empty_toast: String ) -> void:

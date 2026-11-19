@@ -41,30 +41,6 @@ func _ready() -> void:
 func                        ________INTERNAL_________              ()->void:pass
 
 func _run_path( path: String ) -> void:
-	if TR_StrategySession.is_dir( path ) or TR_StrategySession.is_strategy_path( path ):
-		var walk := TR_StrategySession.new()
-		walk.host = CaseSessionScript.Host.PLAY
-		walk.tree = get_tree()
-		await walk.run_path_await( path )
-		CaseSessionScript.report( walk.record() )
-		return
-
-	var session := CaseSessionScript.new()
-	session.host = CaseSessionScript.Host.PLAY
-	session.attach_tree( get_tree() )
-
-	var loaded: Resource = load( path )
-	if not loaded is GDScript:
-		session.refuse( "not a script", path )
-		CaseSessionScript.report( session.record() )
-		return
-
-	var scr: GDScript = loaded
-	var case: TR_Case = session.instantiate( scr )
-	if case == null:
-		session.refuse( "not a case", path )
-		CaseSessionScript.report( session.record() )
-		return
-
-	await session.run_await( case )
-	CaseSessionScript.report( session.record() )
+	var row: TR_Result = await TR_StrategySession.run_recorded(
+			path, CaseSessionScript.Host.PLAY, get_tree() )
+	CaseSessionScript.report( row )

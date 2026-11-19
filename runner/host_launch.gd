@@ -16,13 +16,6 @@ const PLAYER_SCENE: String = "res://addons/enetheru.test-runner/runner/player/pl
 const SCRIPT_HOST: String = "res://addons/enetheru.test-runner/runner/script_host.gd"
 
 
-#                 ███████ ████████  █████  ████████ ██  ██████                 #
-#                 ██         ██    ██   ██    ██    ██ ██                      #
-#                 ███████    ██    ███████    ██    ██ ██                      #
-#                      ██    ██    ██   ██    ██    ██ ██                      #
-#                 ███████    ██    ██   ██    ██    ██  ██████                 #
-func                        __________STATIC_________              ()->void:pass
-
 ## Start the host for [param id].
 ## [code]ok[/code] is false when the binary or the pack is missing.
 ## [code]summary[/code] is the exit line for a process that has already finished.

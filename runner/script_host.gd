@@ -80,26 +80,5 @@ func _drive() -> void:
 
 
 func _run_path( path: String ) -> void:
-	if TR_StrategySession.is_dir( path ) \
-	or TR_StrategySession.is_strategy_path( path ):
-		var walk := TR_StrategySession.new()
-		walk.host = CaseSessionScript.Host.SCRIPT
-		await walk.run_path_await( path )
-		CaseSessionScript.report( walk.record() )
-		return
-
-	var session := CaseSessionScript.new()
-	session.host = CaseSessionScript.Host.SCRIPT
-	session.attach_loop()
-	var loaded: Resource = load( path )
-	if loaded is GDScript:
-		var scr: GDScript = loaded
-		var case: TR_Case = session.instantiate( scr )
-		if case == null:
-			session.refuse( "not a case", path )
-		else:
-			await session.run_await( case )
-	else:
-		session.refuse( "not a script", path )
-
-	CaseSessionScript.report( session.record() )
+	var row: TR_Result = await TR_StrategySession.run_recorded( path, CaseSessionScript.Host.SCRIPT )
+	CaseSessionScript.report( row )

@@ -15,12 +15,10 @@ extends RefCounted
 ## by the options list and by [member hook_paths], then calls
 ## [method TR_Hook.pre] and waits on [signal TR_Hook.settled].
 ## [method TR_Case._configure] runs after that load and may append another
-## hook. The clock starts after _pre, using
+## hook. The budget timer starts after _pre, using
 ## [member budget_s]. [method check] and the [code]TEST_[/code] functions
 ## record a miss on this run.
 
-const TreeClockScript = preload( "uid://d1tkhkfbyirfq" )
-const LoopClockScript = preload( "uid://jiyhdb8bmsbq" )
 const Log = preload( "uid://br7jtx5cntuan" )
 
 const TEST_FAILED:int = 0
@@ -106,11 +104,17 @@ func                        ________PROPERTIES_______              ()->void:pass
 ## Process running this record. [enum Host.EDITOR] until the host replaces it.
 var host:Host = Host.EDITOR
 
-## Scene tree for a tree host. Null on the tick clock.
+## Scene tree for a tree host. Null on the script host.
 var tree:SceneTree
 
-## TR_Clock the host installed.
-var clock:TR_Clock
+## Budget timer. Null on the script host, which counts [signal iterated] instead.
+var _budget_timer:Timer
+
+## True when [method attach_loop] installed the script-host budget.
+var _loop_host:bool = false
+
+## Absolute msec when the script-host budget fires. Zero while that budget is stopped.
+var _loop_deadline_msec:int = 0
 
 ## True when this run started the main scene and must stop it afterwards.
 var main_scene_started:bool = false
@@ -218,18 +222,17 @@ func                        __Host___________________              ()->void:pass
 
 func attach_tree( scene_tree:SceneTree ) -> void:
 	tree = scene_tree
-	var made := TreeClockScript.new()
-	made.bind( scene_tree )
-	clock = made
-	_listen_clock()
+	_loop_host = false
+	_budget_timer = _bind_budget_timer( scene_tree )
 	_note_main_scene()
 
 
 func attach_loop() -> void:
 	tree = null
 	main_scene_started = false
-	clock = LoopClockScript.new()
-	_listen_clock()
+	_loop_host = true
+	_budget_timer = null
+	_listen_loop()
 
 
 func instantiate( scr:Script ) -> TR_Case:
@@ -571,8 +574,7 @@ func run_await( case:TR_Case ) -> void:
 
 	_configure_case( case )
 	_bind_hooks()
-	budget_s = maxf( budget_s, 0.001 )
-	clock.prepare( budget_s )
+	_prepare_budget()
 
 	var opened:bool = await _pre_await()
 	if not opened:
@@ -688,15 +690,6 @@ static func is_case_path( script_path:String ) -> bool:
 
 	var scr:Script = loaded
 	return is_case_script( scr )
-
-
-## TR_Case script file names directly inside [param folder].
-static func case_files( folder:String ) -> Array[String]:
-	var out:Array[String] = []
-	for file_name:String in DirAccess.get_files_at( folder ):
-		if file_name.ends_with( ".gd" ) and is_case_path( folder.path_join( file_name ) ):
-			out.append( file_name )
-	return out
 
 
 static func case_paths() -> PackedStringArray:
@@ -946,7 +939,8 @@ func _open( case:TR_Case ) -> bool:
 	_prepare( script_path )
 	case.session = self
 
-	if clock == null:
+	if not _loop_host \
+	and _budget_timer == null:
 		return _deny( "no clock" )
 
 	if script_flag( scr, "EDITOR_ONLY" ) \
@@ -1080,17 +1074,73 @@ func _bind_hooks() -> void:
 		hook.bind_host( self )
 
 
-func _listen_clock() -> void:
-	if clock.fired.is_connected( _on_clock ):
+func _bind_budget_timer( scene_tree:SceneTree ) -> Timer:
+	var prior:Node = scene_tree.root.get_node_or_null( "CaseClock" )
+	if prior is Timer:
+		var timer:Timer = prior
+		for conn:Dictionary in timer.timeout.get_connections():
+			timer.timeout.disconnect( conn.callable )
+		var adopt:int = timer.timeout.connect( _on_clock )
+		if adopt != OK:
+			push_error( "TR_CaseSession._bind_budget_timer: adopt failed (%s)" % error_string( adopt ) )
+		timer.one_shot = true
+		timer.paused = true
+		return timer
+
+	var made := Timer.new()
+	made.name = "CaseClock"
+	made.one_shot = true
+	made.paused = true
+	var err:int = made.timeout.connect( _on_clock )
+	if err != OK:
+		push_error( "TR_CaseSession._bind_budget_timer: connect failed (%s)" % error_string( err ) )
+	scene_tree.root.add_child( made )
+	return made
+
+
+func _listen_loop() -> void:
+	var loop:MainLoop = Engine.get_main_loop()
+	if loop == null \
+	or not loop.has_signal( &'iterated' ):
 		return
 
-	var err:int = clock.fired.connect( _on_clock )
+	var sig:Signal = Signal( loop, &'iterated' )
+	if sig.is_connected( _on_loop_tick ):
+		return
+
+	var err:int = sig.connect( _on_loop_tick )
 	if err != OK:
-		push_error( "TR_CaseSession._listen_clock: connect failed (%s)" % error_string( err ) )
+		push_error( "TR_CaseSession._listen_loop: connect failed (%s)" % error_string( err ) )
+
+
+func _on_loop_tick() -> void:
+	if _loop_deadline_msec == 0:
+		return
+	if Time.get_ticks_msec() < _loop_deadline_msec:
+		return
+
+	_loop_deadline_msec = 0
+	_on_clock()
+
+
+func _prepare_budget() -> void:
+	budget_s = maxf( budget_s, 0.001 )
+	if _budget_timer == null:
+		_loop_deadline_msec = 0
+		return
+
+	# start() writes the wait and the warnings. Pause keeps that work off the case.
+	_budget_timer.paused = true
+	_budget_timer.wait_time = budget_s
+	_budget_timer.start()
 
 
 func _arm() -> void:
-	clock.start( budget_s )
+	if _budget_timer != null:
+		_budget_timer.paused = false
+		return
+
+	_loop_deadline_msec = Time.get_ticks_msec() + int( budget_s * 1000.0 )
 
 #endregion Open
 
@@ -1208,10 +1258,11 @@ func _note( text:String ) -> void:
 
 
 func _close() -> void:
-	if clock == null:
+	if _budget_timer != null:
+		_budget_timer.paused = true
 		return
 
-	clock.stop()
+	_loop_deadline_msec = 0
 
 
 func _note_main_scene() -> void:

@@ -47,9 +47,6 @@ var _host:Object
 # Return code from the last [signal settled].
 var _retcode:Error = OK
 
-# True once [signal settled] has fired for this call.
-var _done:bool = false
-
 # One-shot listener installed by [method _arm].
 var _on_settled:Callable = Callable()
 
@@ -128,11 +125,6 @@ func post() -> void:
 	settled.emit( code )
 
 
-## True when the call in progress has emitted [signal settled].
-func is_finished() -> bool:
-	return _done
-
-
 ## Return code from [signal settled] for the call in progress.
 func get_retcode() -> Error:
 	return _retcode
@@ -160,7 +152,6 @@ func release() -> void:
 func                        ________INTERNAL_________              ()->void:pass
 
 func _arm() -> void:
-	_done = false
 	_retcode = OK
 	drop_wait()
 	_on_settled = _mark_settled
@@ -171,4 +162,3 @@ func _arm() -> void:
 
 func _mark_settled( result:Error ) -> void:
 	_retcode = result
-	_done = true

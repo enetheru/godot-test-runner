@@ -288,12 +288,7 @@ func _run_case_proof( path:String ) -> void:
 
 
 func _arm_headless_tests() -> void:
-	var fs:EditorFileSystem = EditorInterface.get_resource_filesystem()
-	if fs.is_scanning():
-		if not fs.filesystem_changed.is_connected( _begin_headless_tests ):
-			var scan_err:int = fs.filesystem_changed.connect( _begin_headless_tests, CONNECT_ONE_SHOT )
-			if scan_err != OK:
-				push_error( "TestRunner._arm_headless_tests: filesystem_changed connect failed: %d" % scan_err )
+	if _scan_pending( _begin_headless_tests ):
 		return
 
 	_headless_arm_tries += 1
@@ -308,12 +303,7 @@ func _arm_headless_tests() -> void:
 
 
 func _begin_headless_tests() -> void:
-	var fs:EditorFileSystem = EditorInterface.get_resource_filesystem()
-	if fs.is_scanning():
-		if not fs.filesystem_changed.is_connected( _begin_headless_tests ):
-			var scan_err:int = fs.filesystem_changed.connect( _begin_headless_tests, CONNECT_ONE_SHOT )
-			if scan_err != OK:
-				push_error( "TestRunner._begin_headless_tests: filesystem_changed connect failed: %d" % scan_err )
+	if _scan_pending( _begin_headless_tests ):
 		return
 
 	if _service == null:
@@ -335,6 +325,18 @@ func _begin_headless_tests() -> void:
 
 	# Deferred so this coroutine outlives the caller, same as a menu launch.
 	_headless_editor_script.call_deferred( paths )
+
+
+func _scan_pending( resume:Callable ) -> bool:
+	var fs:EditorFileSystem = EditorInterface.get_resource_filesystem()
+	if not fs.is_scanning():
+		return false
+	if fs.filesystem_changed.is_connected( resume ):
+		return true
+	var scan_err:int = fs.filesystem_changed.connect( resume, CONNECT_ONE_SHOT )
+	if scan_err != OK:
+		push_error( "TestRunner._scan_pending: filesystem_changed connect failed: %d" % scan_err )
+	return true
 
 
 func _headless_editor_script( paths:PackedStringArray ) -> void:

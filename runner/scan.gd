@@ -20,7 +20,7 @@ const DEFAULT_MAX_SCAN_DEPTH:int = 32
 func                        ________PROPERTIES_______              ()->void:pass
 
 # Default when a caller passes no script filter. Accepts every file name.
-static var _accept_file:Callable = func( _file_name:Variant ) -> bool: return true
+static var _accept_file:Callable = func( _folder:Variant, _file_name:Variant ) -> bool: return true
 
 
 #                 ███████ ████████  █████  ████████ ██  ██████                 #
@@ -101,8 +101,9 @@ static func _scan_test_dir(
 
 	var scripts:Array = []
 	for file_name:String in DirAccess.get_files_at( folder_path ):
-		if script_filter.is_valid() and script_filter.call( file_name ):
+		if script_filter.is_valid() and script_filter.call( folder_path, file_name ):
 			scripts.append( file_name )
+	scripts.sort()
 
 	var children:Array = []
 	if depth < max_depth:
