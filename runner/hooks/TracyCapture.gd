@@ -93,6 +93,26 @@ var _procedure_end_msec:int = 0
 # True after the budget gap has been reported for this capture.
 var _gap_reported:bool = false
 
+#             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
+#             ██      ██    ██ ██      ████   ██    ██    ██                   #
+#             █████   ██    ██ █████   ██ ██  ██    ██    ███████              #
+#             ██       ██  ██  ██      ██  ██ ██    ██         ██              #
+#             ███████   ████   ███████ ██   ████    ██    ███████              #
+func                        __________EVENTS_________              ()->void:pass
+
+## [signal Profiler.server_connected]. The capture process is that server.
+## [method _pre] arms after the wait. This only records the socket.
+func _on_server_connected() -> void:
+	_capture_connected = true
+
+
+## [signal Profiler.server_disconnected]. Stamp the time and report once the procedure has ended.
+func _on_server_disconnected() -> void:
+	if _disconnect_msec > 0:
+		return
+	_disconnect_msec = Time.get_ticks_msec()
+	if _procedure_end_msec > 0:
+		_report_gap()
 
 
 #          ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████         #
@@ -126,9 +146,12 @@ func _pre() -> Error:
 
 	_profiler_was_enabled = _profiler.call(&'is_enabled')
 
-	# Silence before the handshake. Recording turns on before the test's [method _setup].
+	# A fresh process is already silent. Silence an engine that was recording so the handshake stays out of the trace.
+	# The request lands on the next frame mark.
 	_arm_profiler = true
-	_profiler.call(&'set_enabled', false)
+	if _profiler_was_enabled:
+		_profiler.call(&'set_enabled', false)
+		await _next_iteration()
 
 	# A capture still attached from the previous case shares this console, and
 	# the stopper then refuses Ctrl+C. Wait for it to drop. A server that
@@ -177,10 +200,12 @@ func _pre() -> Error:
 		_capture_pid = launched.pid
 		_capture_out = launched.stdio
 		_capture_err = launched.stderr
+
 	if _capture_pid < 0:
 		_restore_profiler()
 		session.log( Log.Level.ERROR, "tracy-capture failed to start")
 		return ERR_CANT_CREATE
+
 	session.log( Log.Level.NOTICE, "capture %s pid=%d port=%d window=%ds" % [
 		capture_file, _capture_pid, Profiler.get_port(), window_sec,
 	])
@@ -197,6 +222,7 @@ func _pre() -> Error:
 		_keep_capture( "timed out waiting for tracy-capture to connect on port %d" % Profiler.get_port() )
 		return ERR_CANT_CONNECT
 
+	# One arm, after the socket is up. The connect signal only records that.
 	_capture_started_msec = Time.get_ticks_msec()
 	_arm_recording()
 	# set_enabled lands on the next frame mark. That mark is the platform
@@ -387,8 +413,6 @@ func _next_iteration() -> void:
 		await Signal(loop, &"iterated")
 		return
 
-	OS.delay_msec( 1 )
-
 
 func _wait_connected() -> bool:
 	var limit:int = Time.get_ticks_msec() + int( _connect_wait_s() * 1000.0 )
@@ -494,11 +518,7 @@ func _arm_recording() -> void:
 	_profiler.call( &'set_enabled', true )
 
 
-## [signal Profiler.server_connected]. The capture process is that server.
-func _on_server_connected() -> void:
-	# Same mark as the handshake. Unsilence applies in this flush, then the cases run.
-	_capture_connected = true
-	_arm_recording()
+
 
 
 ## Listen for [signal Profiler.server_disconnected] until the capture wait ends.
@@ -521,13 +541,6 @@ func _drop_server_disconnected() -> void:
 		disconnected_sig.disconnect(_on_server_disconnected)
 
 
-## [signal Profiler.server_disconnected]. Stamp the time and report once the procedure has ended.
-func _on_server_disconnected() -> void:
-	if _disconnect_msec > 0:
-		return
-	_disconnect_msec = Time.get_ticks_msec()
-	if _procedure_end_msec > 0:
-		_report_gap()
 
 
 #endregion Connect
