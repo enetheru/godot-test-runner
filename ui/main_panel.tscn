@@ -92,18 +92,6 @@ size_flags_horizontal = 3
 size_flags_vertical = 0
 alignment = 2
 
-[node name="StatsCounter" type="RichTextLabel" parent="Buttons/Right" unique_id=1611664917]
-layout_mode = 2
-size_flags_vertical = 4
-theme_type_variation = &"ResultStats"
-bbcode_enabled = true
-text = "Stats"
-fit_content = true
-scroll_active = false
-autowrap_mode = 0
-horizontal_alignment = 2
-vertical_alignment = 1
-
 [node name="ClearResults" type="Button" parent="Buttons/Right" unique_id=878639755]
 layout_mode = 2
 theme_override_constants/icon_max_width = 24

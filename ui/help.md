@@ -18,10 +18,6 @@ Scans the folders again and rebuilds the list.
 
 Matches row names, and it ignores case. A word matches anywhere in the name. `*` matches any stretch of text, and `?` matches one character. A matching folder name shows that folder's rows. The run menu after Reload also filters the list: a row stays when one checked run can start it. Test scripts stay while EditorScript is checked. Case scripts stay for EditorScript and for Play. A case that needs a scene tree stays off the list when Headless is the only checked run. Run uses the rows still on screen.
 
-## Counts
-
-The right side of the bar reads the counts in words: folders, results, failures, and passes. Those colors come from the panel theme. The counts sit beside Clear Results, Options, and Help.
-
 ## Level
 
 Each run adds its own card, and earlier cards stay in the list. The status word is the card title, colored from the result theme, with the script name beside it. The log sits in that card, under the title, and it renders the failure markup. ERROR and WARNING labels in that log take their colors from the result theme. A failure line is a link to that script. A failure's log is the reason that case failed. A pass includes its log when the level includes Info. The Status column reads the real state of the row. Each run kind is an icon in the column title. A green check or a red cross is that kind's result, and clicking the cell starts that run. A kind the row cannot run shows a minus, and its tooltip says that run is not available for this test.

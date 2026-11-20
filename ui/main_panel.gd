@@ -45,9 +45,6 @@ var opts:TR_Opts
 @onready var _run_kind: MenuButton = $Buttons/Left/RunKind
 @onready var _selection_label: Label = $Buttons/Selection
 
-# Top row, right. Clear and Help are connected in the scene.
-@onready var _stats_counter: RichTextLabel = $Buttons/Right/StatsCounter
-
 # Help popup.
 @onready var _help_popup: PopupPanel = $PopupPanel
 @onready var _help_text: RichTextLabel = $PopupPanel/HelpText
@@ -88,9 +85,6 @@ var _case_popup: PopupMenu
 
 # Rows from the last discovery.
 var _test_list:Array[TestDef]
-
-# True while the tree is being rebuilt.
-var _already_updating:bool = false
 
 # A dock walk.
 
@@ -383,53 +377,6 @@ func collect_tests() -> Array[TestDef]:
 	return tests
 
 
-
-func update_stats() -> void:
-	if _already_updating: return
-	_already_updating = true
-	_stats_counter.clear()
-	var groups:int = 0
-	var results:int = 0
-	var failures:int = 0
-	var successes:int = 0
-	var stack:Array = _test_list.duplicate()
-	while not stack.is_empty():
-		var test_def:TestDef = stack.pop_back()
-		groups += 1
-		for child_v:Variant in test_def.children:
-			if child_v is TestDef:
-				var child_def:TestDef = child_v
-				stack.append( child_def )
-
-	if _info_items:
-		for child:Node in _info_items.get_children():
-			results += 1
-			var word:String = str( child.get_meta( &"run_status", "" ) )
-			if word == "OK":
-				successes += 1
-			elif word == "FAILED":
-				failures += 1
-
-	var plain := _stats_counter.get_theme_color( &"plain" )
-	var bad := _stats_counter.get_theme_color( &"failure" )
-	var good := _stats_counter.get_theme_color( &"pass" )
-	_add_count( groups, "folder", "folders", plain, false )
-	_add_count( results, "result", "results", plain, true )
-	_add_count( failures, "failure", "failures", bad, true )
-	_add_count( successes, "pass", "passes", good, true )
-	_already_updating = false
-
-
-## One count, in [param tint]. A separator stays in the label's own font color.
-func _add_count( count:int, one:String, many:String, tint:Color, separator:bool ) -> void:
-	if separator:
-		_stats_counter.add_text( ", " )
-	var word := one if count == 1 else many
-	_stats_counter.push_color( tint )
-	_stats_counter.add_text( "%d %s" % [count, word] )
-	_stats_counter.pop()
-
-
 func create_info( title:String ) -> InfoBox:
 	var info_box:InfoBox = INFO_BOX.instantiate()
 	_info_items.add_child(info_box)
@@ -653,7 +600,6 @@ func clear_results_ui() -> void:
 		for child in _info_items.get_children():
 			_info_items.remove_child( child )
 			child.queue_free()
-	update_stats()
 
 
 func regenerate_tree() -> void:
@@ -662,7 +608,6 @@ func regenerate_tree() -> void:
 	_tests_tree.rebuild( _test_list )
 	if opts != null:
 		_tests_tree.apply_folded( opts.tree_folded )
-	update_stats()
 	_apply_list_filter()
 	_refresh_selection_label()
 
@@ -1000,7 +945,6 @@ func _apply_report( kind_id:int, paths:PackedStringArray ) -> void:
 		missing.output.append( missing.reason )
 		missing.show()
 		await _card_for_case( kind_id, missing )
-	update_stats()
 
 
 ## One card for a play or headless case. A failure log is the reason. A pass log follows the editor level rule.
@@ -1128,5 +1072,3 @@ func _finish_editor(
 	_tests_tree.set_status( item, status )
 	if info_box != null:
 		info_box.set_content( label, info_text )
-
-	update_stats()
