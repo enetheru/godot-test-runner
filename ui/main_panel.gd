@@ -513,6 +513,9 @@ func process_test( file_item:TreeItem ) -> void:
 	if not _tests_tree.is_file_item( file_item ):
 		return
 
+	if not _tests_tree.kind_allows( TR_CaseSession.Launch.EDITORSCRIPT, file_item ):
+		return
+
 	var test_def:TestDef = file_item.get_metadata(0)
 	var script_path:String = _tests_tree.row_path( file_item )
 	var case_title:String = ""

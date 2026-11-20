@@ -24,6 +24,7 @@ enum RowKind {
 	TREE = 2,
 	EDITOR = 4,
 	STRATEGY = 8,
+	TOOL = 16,
 }
 
 ## In [enum RunKind] order. [code]launch[/code] is a [enum TR_CaseSession.Launch] id.
@@ -322,15 +323,19 @@ func                        __Launch_________________              ()->void:pass
 # │|____\__,_|\_,_|_||_\__|_||_|
 # ╰──────────────────────────────
 
+## EditorScript runs a script the editor can construct. Other hosts use [method TR_CaseSession.launch_allows].
 func kind_allows( kind_id:int, item:TreeItem ) -> bool:
-	if TR_CaseSession.launch_host( kind_id ) == TR_CaseSession.Host.EDITOR:
-		return true
-
 	var path:String = row_path( item )
 	if path.is_empty():
 		return false
 
 	var flags:int = _row_flags( path )
+	if TR_CaseSession.launch_host( kind_id ) == TR_CaseSession.Host.EDITOR:
+		if not ResourceLoader.exists( path ):
+			return true
+
+		return ( flags & RowKind.TOOL ) != 0
+
 	return TR_CaseSession.launch_allows(
 		kind_id,
 		( flags & RowKind.CASE ) != 0,
@@ -775,11 +780,16 @@ func _row_flags( path:String ) -> int:
 		return _row_kind[path]
 
 	var flags:int = 0
+	var loaded:Resource = load( path )
+	if loaded is GDScript:
+		var gd:GDScript = loaded
+		if gd.is_tool() and gd.can_instantiate():
+			flags |= RowKind.TOOL
+
 	if TR_StrategySession.is_strategy_path( path ):
 		flags |= RowKind.STRATEGY
 	elif TR_CaseSession.is_case_path( path ):
 		flags |= RowKind.CASE
-		var loaded:Resource = load( path )
 		if loaded is Script:
 			var scr:Script = loaded
 			if TR_CaseSession.script_flag( scr, "NEEDS_TREE" ):
@@ -866,11 +876,16 @@ func _host_allows( item:TreeItem ) -> bool:
 	if not Engine.is_editor_hint():
 		return true
 
+	var editor_checked:bool = false
 	for kind_id:int in _kind_ids:
+		if TR_CaseSession.launch_host( kind_id ) == TR_CaseSession.Host.EDITOR:
+			editor_checked = true
+			continue
+
 		if kind_allows( kind_id, item ):
 			return true
 
-	return false
+	return editor_checked
 
 #endregion Filter
 
