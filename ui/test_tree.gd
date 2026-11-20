@@ -70,9 +70,6 @@ var _kind_ids:Array[int] = []
 var _row_kind:Dictionary[String, int] = {}
 var _kind_mark:Dictionary = {}
 
-# Selected file rows. Clicks add to it and a rebuild clears it.
-var _selection:Dictionary = {}
-
 # Header icons. Laid out once the tree has a size.
 var _kind_headers:Array[TextureRect] = []
 
@@ -115,15 +112,6 @@ signal fold_changed( paths:PackedStringArray )
 #             ██       ██  ██  ██      ██  ██ ██    ██         ██              #
 #             ███████   ████   ███████ ██   ████    ██    ███████              #
 func                        __________EVENTS_________              ()->void:pass
-
-func _on_multi_selected( item:TreeItem, _column:int, selected:bool ) -> void:
-	if selected:
-		_selection[item] = true
-		return
-
-	@warning_ignore( "return_value_discarded" )
-	_selection.erase( item )
-
 
 func _on_gui_input( event:InputEvent ) -> void:
 	if not event is InputEventMouseButton:
@@ -182,7 +170,6 @@ func                        ________OVERRIDES________              ()->void:pass
 
 func _ready() -> void:
 	_listen( gui_input, _on_gui_input )
-	_listen( multi_selected, _on_multi_selected )
 	_listen( resized, _layout_kind_headers )
 	_listen( item_collapsed, _on_collapsed )
 	_ensure_kind_headers()
@@ -233,7 +220,6 @@ func                        __List___________________              ()->void:pass
 ## Replace the rows with [param defs]. Marks already stored stay.
 func rebuild( defs:Array ) -> void:
 	_row_kind.clear()
-	_selection.clear()
 	clear()
 
 	columns = _run_column( RunKind.size() )
@@ -295,13 +281,24 @@ func files_under( item:TreeItem ) -> Array[TreeItem]:
 	return out
 
 
+## Rows whose cells are selected. Empty when nothing is marked.
+func marked_rows() -> Array[TreeItem]:
+	var picked:Array[TreeItem] = []
+	var marked:TreeItem = get_next_selected( null )
+	while marked != null:
+		picked.append( marked )
+		marked = get_next_selected( marked )
+
+	return picked
+
+
 func selected_files() -> Array[TreeItem]:
 	var files:Array[TreeItem] = []
 	var root:TreeItem = get_root()
 	if root == null:
 		return files
 
-	var picked:Array[TreeItem] = _live_selection()
+	var picked:Array[TreeItem] = marked_rows()
 	if picked.is_empty() \
 	or root in picked:
 		picked = root.get_children()
@@ -771,23 +768,6 @@ func _file_by_path_under( item:TreeItem, path:String ) -> TreeItem:
 			return found
 
 	return null
-
-
-func _live_selection() -> Array[TreeItem]:
-	var live:Array[TreeItem] = []
-	var stale:Array = []
-	for key:Variant in _selection.keys():
-		if not is_instance_valid( key ):
-			stale.append( key )
-			continue
-
-		live.append( key )
-
-	for key:Variant in stale:
-		@warning_ignore( "return_value_discarded" )
-		_selection.erase( key )
-
-	return live
 
 
 func _row_flags( path:String ) -> int:

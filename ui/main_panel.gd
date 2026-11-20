@@ -43,6 +43,7 @@ var opts:TR_Opts
 # Top row, left. Reload is connected in the scene.
 @onready var _run_btn: Button = $Buttons/Left/Run
 @onready var _run_kind: MenuButton = $Buttons/Left/RunKind
+@onready var _selection_label: Label = $Buttons/Selection
 
 # Top row, right. Clear and Help are connected in the scene.
 @onready var _stats_counter: RichTextLabel = $Buttons/Right/StatsCounter
@@ -340,6 +341,7 @@ func _ready() -> void:
 		@warning_ignore( "return_value_discarded" )
 		_split.drag_ended.connect( _on_split_drag_ended )
 	_restore_split.call_deferred()
+	_bind_selection_label()
 	_on_reload_pressed()
 
 
@@ -662,6 +664,7 @@ func regenerate_tree() -> void:
 		_tests_tree.apply_folded( opts.tree_folded )
 	update_stats()
 	_apply_list_filter()
+	_refresh_selection_label()
 
 
 func _apply_list_filter() -> void:
@@ -669,6 +672,82 @@ func _apply_list_filter() -> void:
 	if _list_filter != null:
 		pattern = _list_filter.text
 	_tests_tree.apply_filter( pattern, _checked_run_ids() )
+
+
+func _bind_selection_label() -> void:
+	if not is_instance_valid( _tests_tree ):
+		return
+
+	if not _tests_tree.multi_selected.is_connected( _on_tree_selection ):
+		var multi_err:int = _tests_tree.multi_selected.connect( _on_tree_selection )
+		if multi_err != OK:
+			push_error( "main_panel._bind_selection_label: multi_selected failed (%s)" % error_string( multi_err ) )
+	if not _tests_tree.cell_selected.is_connected( _on_tree_selection ):
+		var cell_err:int = _tests_tree.cell_selected.connect( _on_tree_selection )
+		if cell_err != OK:
+			push_error( "main_panel._bind_selection_label: cell_selected failed (%s)" % error_string( cell_err ) )
+	if not _tests_tree.nothing_selected.is_connected( _on_tree_selection ):
+		var none_err:int = _tests_tree.nothing_selected.connect( _on_tree_selection )
+		if none_err != OK:
+			push_error( "main_panel._bind_selection_label: nothing_selected failed (%s)" % error_string( none_err ) )
+
+	_refresh_selection_label()
+
+
+func _on_tree_selection( _item:Variant = null, _column:int = 0, _selected:bool = false ) -> void:
+	_refresh_selection_label()
+
+
+func _refresh_selection_label() -> void:
+	var label:Label = _ensure_selection_label()
+	if label == null or not is_instance_valid( _tests_tree ):
+		return
+
+	var root:TreeItem = _tests_tree.get_root()
+	var picked:Array[TreeItem] = _tests_tree.marked_rows()
+	if root == null or picked.is_empty() or root in picked:
+		label.text = "All"
+		label.tooltip_text = "Every row still on screen."
+		return
+
+	var names:Array[String] = []
+	for item:TreeItem in picked:
+		names.append( item.get_text( 0 ) )
+
+	var title:String = ", ".join( PackedStringArray( names ) )
+	label.text = title
+	label.tooltip_text = title
+
+
+func _ensure_selection_label() -> Label:
+	if is_instance_valid( _selection_label ):
+		return _selection_label
+
+	var buttons:Node = get_node_or_null( "Buttons" )
+	if buttons == null:
+		return null
+
+	var found:Node = buttons.get_node_or_null( "Selection" )
+	if found is Label:
+		var existing:Label = found
+		_selection_label = existing
+		return existing
+
+	var created := Label.new()
+	created.name = "Selection"
+	created.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	created.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	created.clip_text = true
+	created.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	created.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	created.mouse_filter = Control.MOUSE_FILTER_STOP
+	buttons.add_child( created )
+	var left:Node = buttons.get_node_or_null( "Left" )
+	if left != null:
+		buttons.move_child( created, left.get_index() + 1 )
+
+	_selection_label = created
+	return created
 
 
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #

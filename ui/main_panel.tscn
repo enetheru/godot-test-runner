@@ -75,6 +75,17 @@ popup/item_4/text = "Headless -s"
 popup/item_4/checkable = 1
 popup/item_4/id = 4
 
+[node name="Selection" type="Label" parent="Buttons"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 0
+text = "All"
+clip_text = true
+text_overrun_behavior = 3
+vertical_alignment = 1
+tooltip_text = "Every row still on screen."
+
 [node name="Right" type="HBoxContainer" parent="Buttons" unique_id=726647946]
 layout_mode = 2
 size_flags_horizontal = 3
