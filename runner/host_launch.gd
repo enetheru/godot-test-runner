@@ -5,7 +5,8 @@ extends RefCounted
 ##
 ## Play Editor starts the player scene in this editor. A template row launches
 ## the configured binary with the reused pack. Headless starts this executable
-## with [code]-s[/code]. The report file is cleared first. [code]CASE_REPORT[/code]
+## with [code]-s[/code]. The editor keeps processing while that child runs.
+## The report file is cleared first. [code]CASE_REPORT[/code]
 ## is set for the child and cleared before this returns.
 
 
@@ -14,21 +15,24 @@ const PlayPack = preload( "uid://bmt02dy5hnmht" )
 
 const PLAYER_SCENE: String = "res://addons/enetheru.test-runner/runner/player/player.tscn"
 const SCRIPT_HOST: String = "res://addons/enetheru.test-runner/runner/script_host.gd"
+const _PIPE_READ: int = 4096
 
 
 ## Start the host for [param id].
+## [param should_stop] is checked between frames of a template or headless child.
+## True ends that child.
 ## [code]ok[/code] is false when the binary or the pack is missing.
 ## [code]summary[/code] is the exit line for a process that has already finished.
 ## [code]output[/code] is the text that process printed.
-static func start( id: int, paths: PackedStringArray ) -> Dictionary:
+static func start( id: int, paths: PackedStringArray, should_stop: Callable = Callable() ) -> Dictionary:
 	CaseSessionScript.clear_report()
 	OS.set_environment( CaseSessionScript.REPORT_ENV, CaseSessionScript.report_file() )
-	var outcome: Dictionary = _start_host( id, paths )
+	var outcome: Dictionary = await _start_host( id, paths, should_stop )
 	OS.unset_environment( CaseSessionScript.REPORT_ENV )
 	return outcome
 
 
-static func _start_host( id: int, paths: PackedStringArray ) -> Dictionary:
+static func _start_host( id: int, paths: PackedStringArray, should_stop: Callable ) -> Dictionary:
 	var output: Array = []
 	var summary: String = ""
 	var ok: bool = false
@@ -37,19 +41,19 @@ static func _start_host( id: int, paths: PackedStringArray ) -> Dictionary:
 			ok = _play( paths )
 
 		TR_CaseSession.Launch.PLAY_DEBUG:
-			var debug_code: int = _template( paths, true, output )
+			var debug_code: int = await _template( paths, true, output, should_stop )
 			ok = debug_code >= 0
 			if ok:
 				summary = "template_debug exit %d" % debug_code
 
 		TR_CaseSession.Launch.PLAY_RELEASE:
-			var release_code: int = _template( paths, false, output )
+			var release_code: int = await _template( paths, false, output, should_stop )
 			ok = release_code >= 0
 			if ok:
 				summary = "template_release exit %d" % release_code
 
 		TR_CaseSession.Launch.HEADLESS:
-			var host_code: int = _script_host( paths, output )
+			var host_code: int = await _script_host( paths, output, should_stop )
 			ok = host_code >= 0
 			if ok:
 				summary = "script host exit %d" % host_code
@@ -70,7 +74,7 @@ static func _play( paths: PackedStringArray ) -> bool:
 
 
 ## Exit code of the template. [code]-1[/code] when the binary or the pack is missing.
-static func _template( paths: PackedStringArray, debug: bool, output: Array ) -> int:
+static func _template( paths: PackedStringArray, debug: bool, output: Array, should_stop: Callable ) -> int:
 	var opts: TR_Opts = TR_Opts.shared() as TR_Opts
 	var which: String = "template_debug" if debug else "template_release"
 	var exe: String = opts.template_debug if debug else opts.template_release
@@ -88,11 +92,11 @@ static func _template( paths: PackedStringArray, debug: bool, output: Array ) ->
 	for path: String in paths:
 		args.append( path )
 
-	return OS.execute( exe, PackedStringArray( args ), output, true )
+	return await _await_process( exe, PackedStringArray( args ), output, should_stop )
 
 
 ## Exit code of the script host.
-static func _script_host( paths: PackedStringArray, output: Array ) -> int:
+static func _script_host( paths: PackedStringArray, output: Array, should_stop: Callable ) -> int:
 	_mark_project()
 	var args: Array[String] = [
 		"--headless",
@@ -105,7 +109,88 @@ static func _script_host( paths: PackedStringArray, output: Array ) -> int:
 	for path: String in paths:
 		args.append( path )
 
-	return OS.execute( OS.get_executable_path(), PackedStringArray( args ), output, true )
+	return await _await_process( OS.get_executable_path(), PackedStringArray( args ), output, should_stop )
+
+
+## Exit code of [param exe]. [code]-1[/code] when the process does not start.
+## The editor scene tree advances once per check, so the docks keep drawing.
+static func _await_process( exe: String, args: PackedStringArray, output: Array, should_stop: Callable ) -> int:
+	var tree: SceneTree = _editor_tree()
+	if tree == null:
+		return OS.execute( exe, args, output, true )
+
+	var launched: Dictionary = OS.execute_with_pipe( exe, args, false )
+	if launched.is_empty():
+		return -1
+
+	var pid: int = launched.pid
+	var stdio: FileAccess = launched.stdio
+	var err_pipe: FileAccess = launched.stderr
+	var text: String = ""
+	while OS.is_process_running( pid ):
+		text += _read_live( stdio )
+		text += _read_live( err_pipe )
+		if _halted( should_stop ):
+			var killed: Error = OS.kill( pid )
+			if killed != OK:
+				push_error( "host_launch._await_process: stop failed (%s)" % error_string( killed ) )
+			break
+
+		await tree.process_frame
+
+	text += _read_rest( stdio )
+	text += _read_rest( err_pipe )
+	_close_pipe( stdio )
+	_close_pipe( err_pipe )
+	output.append( text )
+	if OS.is_process_running( pid ):
+		return -1
+
+	return OS.get_process_exit_code( pid )
+
+
+static func _editor_tree() -> SceneTree:
+	var base: Control = EditorInterface.get_base_control()
+	if base == null:
+		return null
+
+	return base.get_tree()
+
+
+static func _read_live( pipe: FileAccess ) -> String:
+	if pipe == null or not pipe.is_open():
+		return ""
+
+	var available: int = pipe.get_length()
+	if available <= 0:
+		return ""
+
+	var chunk: PackedByteArray = pipe.get_buffer( available )
+	if chunk.is_empty():
+		return ""
+
+	return chunk.get_string_from_utf8()
+
+
+static func _read_rest( pipe: FileAccess ) -> String:
+	if pipe == null or not pipe.is_open():
+		return ""
+
+	var text: String = ""
+	var chunk: PackedByteArray = pipe.get_buffer( _PIPE_READ )
+	while not chunk.is_empty():
+		text += chunk.get_string_from_utf8()
+		if chunk.size() < _PIPE_READ:
+			return text
+
+		chunk = pipe.get_buffer( _PIPE_READ )
+
+	return text
+
+
+static func _close_pipe( pipe: FileAccess ) -> void:
+	if pipe != null and pipe.is_open():
+		pipe.close()
 
 
 static func _mark_project() -> void:

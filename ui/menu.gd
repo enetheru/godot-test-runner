@@ -200,7 +200,7 @@ static func _emit_set_changed() -> void:
 
 
 func _start_process( id: int, paths: PackedStringArray ) -> bool:
-	var ran: Dictionary = HostLaunch.start( id, paths )
+	var ran: Dictionary = await HostLaunch.start( id, paths, _should_halt )
 	var started: bool = ran.ok
 	if started and id != TR_CaseSession.Launch.PLAY_EDITOR:
 		var output: Array = []
@@ -212,7 +212,7 @@ func _start_process( id: int, paths: PackedStringArray ) -> bool:
 
 
 func _start_and_wait( id: int, batch: PackedStringArray ) -> bool:
-	var started: bool = _start_process( id, batch )
+	var started: bool = await _start_process( id, batch )
 	if id == TR_CaseSession.Launch.PLAY_EDITOR and started:
 		var played: bool = await _wait_for_play()
 		if played:
