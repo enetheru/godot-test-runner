@@ -49,7 +49,7 @@ static var _hooks_ready:bool = false
 static var _hooks:Dictionary = {}
 
 # Scanned hook paths, in folder order.
-static var _hook_order:PackedStringArray = PackedStringArray()
+static var _hook_order:Array[String] = []
 
 
 ## Collapsed test-tree rows, as row paths. Stored, and kept out of the inspector.
@@ -186,7 +186,7 @@ func                        __Hooks__________________              ()->void:pass
 ## its options script and shared resource.
 static func scan_hooks() -> void:
 	_hooks.clear()
-	_hook_order = PackedStringArray()
+	_hook_order = []
 
 	var visited:Dictionary = {}
 	for root:String in _hook_roots():
@@ -199,7 +199,7 @@ static func scan_hooks() -> void:
 static func hook_paths() -> PackedStringArray:
 	if not _hooks_ready:
 		scan_hooks()
-	return _hook_order
+	return PackedStringArray( _hook_order )
 
 
 ## Cached row for [param script_path]. Empty when the scan did not keep that path.
@@ -253,19 +253,16 @@ static func cases_roots() -> PackedStringArray:
 	if opts != null:
 		found = opts.cases_dirs
 
-	var out:PackedStringArray = PackedStringArray()
+	var out:Array[String] = []
 	for entry:String in found:
 		var cleaned:String = _clean_dir( entry, "" )
 		if cleaned.is_empty() or out.has( cleaned ):
 			continue
-		if out.append( cleaned ):
-			push_error( "TR_Opts.cases_roots: append failed" )
-			break
+		out.append( cleaned )
 
 	if out.is_empty():
-		if out.append( DEFAULT_CASES_DIR ):
-			push_error( "TR_Opts.cases_roots: append failed" )
-	return out
+		out.append( DEFAULT_CASES_DIR )
+	return PackedStringArray( out )
 
 
 ## Last path segment. The full path when two folders share that name.
@@ -312,19 +309,17 @@ static func _extends_script( scr:Script, base:Script ) -> bool:
 
 
 static func _hook_roots() -> PackedStringArray:
-	var out:PackedStringArray = PackedStringArray()
+	var out:Array[String] = []
 	var opts:Self = shared()
 	if opts == null:
-		return out
+		return PackedStringArray()
 
 	for entry:String in opts.hook_dirs:
 		var cleaned:String = _clean_dir( entry, "" )
 		if cleaned.is_empty() or out.has( cleaned ):
 			continue
-		if out.append( cleaned ):
-			push_error( "TR_Opts.scan_hooks: append failed" )
-			break
-	return out
+		out.append( cleaned )
+	return PackedStringArray( out )
 
 
 static func _scan_hook_dir( folder_path:String, depth:int, visited:Dictionary ) -> void:
@@ -422,10 +417,7 @@ static func _remember_hook( script_path:String, gd:GDScript, row:Dictionary ) ->
 	or ( not res_path.is_empty() and _hooks.has( res_path ) ):
 		return
 
-	if _hook_order.append( script_path ):
-		push_error( "TR_Opts.scan_hooks: append failed" )
-		return
-
+	_hook_order.append( script_path )
 	_hooks[ script_path ] = row
 	if not res_path.is_empty() and res_path != script_path:
 		_hooks[ res_path ] = row

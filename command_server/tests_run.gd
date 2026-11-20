@@ -182,10 +182,12 @@ func _show_confirm_dialog(
 		on_done.call( "ERROR: no editor base control" )
 		return
 
-	var dlg:Window = _ConfirmScene.instantiate() as Window
-	if dlg == null:
+	var made:Node = _ConfirmScene.instantiate()
+	if not made is _ConfirmScript:
 		on_done.call( "ERROR: Failed to instantiate confirm dialog" )
 		return
+
+	var dlg:_ConfirmScript = made
 
 	var preview:Array = []
 	var max_show:int = mini( 12, paths.size() )
@@ -205,8 +207,7 @@ func _show_confirm_dialog(
 			+ "%s May crash the editor."
 	) % [label, "\n".join( preview ), mode_line]
 
-	dlg.call(
-			&"configure",
+	dlg.configure(
 			"Command Server: Run tests?",
 			message,
 			"Run tests",
@@ -251,7 +252,7 @@ func _show_confirm_dialog(
 									on_done )
 				)
 	)
-	dlg.call( &"open", plugin, host )
+	dlg.open( plugin, host )
 
 
 func _event_bus( plugin:EditorPlugin ) -> RefCounted:
@@ -281,7 +282,7 @@ func _complete_run(
 		response:String,
 		on_done:Callable
 ) -> void:
-	var lines:PackedStringArray = _bus_log_lines( bus, since_seq )
+	var lines:Array[String] = _bus_log_lines( bus, since_seq )
 	var reply:String = "ERROR: service lost after run"
 	if is_instance_valid( svc ):
 		reply = svc.format_results_reply( results, "TESTS_RUN complete" )
@@ -291,8 +292,8 @@ func _complete_run(
 		on_done.call( reply )
 
 
-func _bus_log_lines( bus:RefCounted, since_seq:int ) -> PackedStringArray:
-	var out:PackedStringArray = PackedStringArray()
+func _bus_log_lines( bus:RefCounted, since_seq:int ) -> Array[String]:
+	var out:Array[String] = []
 	if bus == null or not bus.has_method( &"since" ):
 		return out
 	const SCAN:int = 200
@@ -319,16 +320,16 @@ func _bus_log_lines( bus:RefCounted, since_seq:int ) -> PackedStringArray:
 		var loc:String = str( data.get( "loc", "" ) )
 		var line:String = "%s: %s" % [lvl.to_upper(), msg] if loc.is_empty() \
 				else "%s: %s — %s" % [lvl.to_upper(), loc, msg]
-		var _n:int = out.append( line )
+		out.append( line )
 		if out.size() >= KEEP:
 			break
 	return out
 
 
-func _reply_with_log( reply:String, lines:PackedStringArray ) -> String:
+func _reply_with_log( reply:String, lines:Array[String] ) -> String:
 	if lines.is_empty():
 		return reply
-	var log_block:String = "--- log ---\n" + "\n".join( lines )
+	var log_block:String = "--- log ---\n" + "\n".join( PackedStringArray( lines ) )
 	var nl:int = reply.find( "\n" )
 	if nl < 0:
 		return reply + "\n" + log_block

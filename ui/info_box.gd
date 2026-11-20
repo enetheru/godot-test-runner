@@ -138,11 +138,10 @@ func _tint_level_labels( text:String ) -> String:
 	var error_bb := _bb_color( _rtl.get_theme_color( &"error" ) )
 	var warning_bb := _bb_color( _rtl.get_theme_color( &"warning" ) )
 	var lines:PackedStringArray = text.split( "\n" )
-	var out := PackedStringArray()
+	var out:Array[String] = []
 	for line:String in lines:
-		if out.append( _tint_level_line( line, error_bb, warning_bb ) ):
-			push_error( "info_box._tint_level_labels: append failed" )
-	return "\n".join( out )
+		out.append( _tint_level_line( line, error_bb, warning_bb ) )
+	return "\n".join( PackedStringArray( out ) )
 
 
 func _tint_level_line( line:String, error_bb:String, warning_bb:String ) -> String:

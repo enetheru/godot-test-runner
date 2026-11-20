@@ -180,7 +180,7 @@ var status:Status = Status.UNKNOWN
 var reason:String = ""
 
 ## Lines [method _note] stored for the report.
-var output:PackedStringArray = PackedStringArray()
+var output:Array[String] = []
 
 ## Hook blocks from [method TR_Hook._section]. Each entry is [code]name[/code] and [code]text[/code].
 var sections:Array = []
@@ -392,13 +392,11 @@ func _note_fail( msg:String ) -> void:
 	var site:String = _fail_site()
 	var shown:String = head if site.is_empty() else "%s - %s" % [ site, head ]
 	if lines.size() > 1:
-		var rest:PackedStringArray = PackedStringArray()
-		if rest.append( shown ):
-			push_error( "TR_CaseSession._note_fail: append failed" )
+		var rest:Array[String] = []
+		rest.append( shown )
 		for index:int in range( 1, lines.size() ):
-			if rest.append( lines[ index ] ):
-				push_error( "TR_CaseSession._note_fail: append failed" )
-		shown = "\n".join( rest )
+			rest.append( lines[ index ] )
+		shown = "\n".join( PackedStringArray( rest ) )
 
 	_note( shown )
 	if Engine.is_editor_hint():
@@ -535,8 +533,7 @@ static func run_editor(
 		missing.host = run_host
 		missing.reason = "No SceneTree for %s" % where
 		missing.path = where
-		if missing.output.append( missing.reason ):
-			push_error( "TR_CaseSession.run_editor: append failed" )
+		missing.output.append( missing.reason )
 		return missing
 
 	session.attach_tree( scene_tree )
@@ -549,18 +546,15 @@ static func run_editor(
 	return row
 
 
-static func _cap_output( lines:PackedStringArray ) -> PackedStringArray:
+static func _cap_output( lines:Array[String] ) -> Array[String]:
 	if lines.size() <= MAX_OUTPUT_LINES:
 		return lines.duplicate()
 
 	var skip:int = lines.size() - MAX_OUTPUT_LINES
-	var capped:PackedStringArray = PackedStringArray()
-	if capped.append( "… (%d earlier lines omitted)" % skip ):
-		push_error( "TR_CaseSession._cap_output: append failed" )
+	var capped:Array[String] = []
+	capped.append( "… (%d earlier lines omitted)" % skip )
 	for i:int in range( skip, lines.size() ):
-		if capped.append( lines[ i ] ):
-			push_error( "TR_CaseSession._cap_output: append failed" )
-			break
+		capped.append( lines[ i ] )
 
 	return capped
 
@@ -741,26 +735,20 @@ static func owns_process( path:String ) -> bool:
 ## Consecutive cases share one launch. [code]OWN_PROCESS[/code] is its own launch.
 static func launch_batches( paths:PackedStringArray ) -> Array[PackedStringArray]:
 	var batches:Array[PackedStringArray] = []
-	var shared:PackedStringArray = PackedStringArray()
+	var shared:Array[String] = []
 	for path:String in paths:
 		if owns_process( path ):
 			if not shared.is_empty():
-				batches.append( shared )
-				shared = PackedStringArray()
+				batches.append( PackedStringArray( shared ) )
+				shared = []
 
-			var alone:PackedStringArray = PackedStringArray()
-			if alone.append( path ):
-				push_error( "TR_CaseSession.launch_batches: append failed" )
-				continue
-
-			batches.append( alone )
+			batches.append( PackedStringArray( [ path ] ) )
 			continue
 
-		if shared.append( path ):
-			push_error( "TR_CaseSession.launch_batches: append failed" )
+		shared.append( path )
 
 	if not shared.is_empty():
-		batches.append( shared )
+		batches.append( PackedStringArray( shared ) )
 
 	return batches
 
@@ -898,16 +886,14 @@ static func unreported( paths:PackedStringArray ) -> PackedStringArray:
 
 		seen[ row.path ] = true
 
-	var missing:PackedStringArray = PackedStringArray()
+	var missing:Array[String] = []
 	for path:String in paths:
 		if seen.has( path ):
 			continue
 
-		if missing.append( path ):
-			push_error( "TR_CaseSession.unreported: append failed" )
-			break
+		missing.append( path )
 
-	return missing
+	return PackedStringArray( missing )
 
 #endregion Report
 
@@ -1244,14 +1230,11 @@ func log( level:int, text:String ) -> void:
 
 	Log.lvl( level, text, self )
 
-	if output.append( text ):
-		push_error( "TR_CaseSession.log: append failed" )
+	output.append( text )
 
 
 func _note( text:String ) -> void:
-	# append returns the Error. OK is 0, so false means the line was stored.
-	if output.append( text ):
-		push_error( "TR_CaseSession._note: append failed" )
+	output.append( text )
 
 	for hook:TR_Hook in hooks:
 		hook._message( text )
@@ -1323,20 +1306,13 @@ func                        __Paths__________________              ()->void:pass
 # ╰───────────────────────
 
 static func _script_paths( items:PackedStringArray ) -> PackedStringArray:
-	var paths:PackedStringArray = PackedStringArray()
+	var paths:Array[String] = []
 	for item:String in items:
 		var trimmed:String = item.trim_suffix( "/" )
 		if not trimmed.begins_with( "res://" ):
 			continue
 		if trimmed.ends_with( ".gd" ) or DirAccess.open( trimmed ) != null:
-			paths = _take( paths, trimmed )
-	return paths
-
-
-static func _take( paths:PackedStringArray, item:String ) -> PackedStringArray:
-	# append returns the Error. OK is 0, so false means the path was stored.
-	if paths.append( item ):
-		push_error( "TR_CaseSession._take: append failed" )
-	return paths
+			paths.append( trimmed )
+	return PackedStringArray( paths )
 
 #endregion Paths

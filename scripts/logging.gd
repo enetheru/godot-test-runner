@@ -326,10 +326,8 @@ static func format_bytes( bytes:PackedByteArray, cols:int = 8 ) -> String:
 	if bytes.is_empty():
 		return "Empty"
 
-	var lines:PackedStringArray = PackedStringArray()
-	if lines.append( "size: %d" % bytes.size() ):
-		push_error( "sbytes: append failed" )
-		return ""
+	var lines:Array[String] = []
+	lines.append( "size: %d" % bytes.size() )
 
 	var position:int = 0
 	while true:
@@ -345,15 +343,13 @@ static func format_bytes( bytes:PackedByteArray, cols:int = 8 ) -> String:
 		for byte:int in slice:
 			line += char( byte ) if byte > 32 else "."
 
-		if lines.append( line ):
-			push_error( "sbytes: append failed" )
-			break
+		lines.append( line )
 
 		position += cols
 		if slice.size() < cols:
 			break
 
-	return "\n".join( lines )
+	return "\n".join( PackedStringArray( lines ) )
 
 
 ## Bbcode link to the frame [param depth] steps above this call.

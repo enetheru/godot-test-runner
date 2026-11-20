@@ -254,26 +254,19 @@ func _wait_for_play() -> bool:
 	return played
 
 
-func _arg( args: PackedStringArray, item: String ) -> PackedStringArray:
-	# append returns the Error. OK is 0, so false means the argument was stored.
-	if args.append( item ):
-		push_error( "menu._arg: append failed" )
-	return args
-
-
 func _case_paths_in( paths: PackedStringArray ) -> PackedStringArray:
-	var cases := PackedStringArray()
+	var cases: Array[String] = []
 	for path: String in paths:
-		var trimmed := path.trim_suffix( "/" )
+		var trimmed: String = path.trim_suffix( "/" )
 		if not _in_case_root( trimmed ):
 			continue
 		if trimmed.ends_with( ".gd" ):
 			if TR_CaseSession.is_case_path( trimmed ) or TR_StrategySession.is_strategy_path( trimmed ):
-				cases = _take_case( cases, trimmed )
+				_keep_case( cases, trimmed )
 			continue
 		if TR_StrategySession.is_dir( trimmed ):
-			cases = _take_case( cases, trimmed )
-	return cases
+			_keep_case( cases, trimmed )
+	return PackedStringArray( cases )
 
 
 func _in_case_root( path: String ) -> bool:
@@ -283,14 +276,19 @@ func _in_case_root( path: String ) -> bool:
 	return false
 
 
-func _take_case( cases: PackedStringArray, path: String ) -> PackedStringArray:
+func _keep_case( cases: Array[String], path: String ) -> void:
 	if cases.has( path ):
-		return cases
-	return _arg( cases, path )
+		return
+	cases.append( path )
 
 
 func _store_editor_run( script_path: String, row: TR_Result ) -> void:
-	ServiceScript.deliver_editor_run( ServiceScript.editor_service(), script_path, row )
+	var found: Node = ServiceScript.editor_service()
+	if not found is ServiceScript:
+		return
+
+	var svc: ServiceScript = found
+	svc.store_editor_run( script_path, row )
 
 
 func _toast_report( captured: Array, empty_toast: String ) -> void:

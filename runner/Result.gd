@@ -48,7 +48,7 @@ var path:String = ""
 var extra:Dictionary = {}
 
 ## Log lines. Decisions do not read these.
-var output:PackedStringArray = PackedStringArray()
+var output:Array[String] = []
 
 ## Hook blocks. Each entry is [code]name[/code] and [code]text[/code].
 var sections:Array = []
@@ -121,7 +121,7 @@ static func from_run(
 		run_flavour:String,
 		run_hint:bool,
 		run_path:String,
-		run_output:PackedStringArray,
+		run_output:Array[String],
 		run_sections:Array,
 		run_extra:Dictionary,
 		run_reason:String = "" ) -> TR_Result:
@@ -187,9 +187,7 @@ static func from_dict( raw:Dictionary ) -> TR_Result:
 	if lines is Array:
 		var rows:Array = lines
 		for item:Variant in rows:
-			if row.output.append( str( item ) ):
-				push_error( "TR_Result.from_dict: append failed" )
-				break
+			row.output.append( str( item ) )
 
 	var blocks:Variant = raw.get( &"sections", [] )
 	if blocks is Array:

@@ -75,7 +75,7 @@ var _max_scan_depth:int = TestScan.DEFAULT_MAX_SCAN_DEPTH
 var _test_lvl:int = Log.Level.DEFAULT
 
 # bind_service assigns this after _ready.
-var _service:Node = null
+var _service:ServiceScript = null
 
 # Built on demand after the dock is ready.
 
@@ -177,8 +177,8 @@ func _apply_run_button() -> void:
 
 
 func _on_reload_pressed() -> void:
-	if is_instance_valid( _service ) and _service.has_method( &"reload" ):
-		_service.call( &"reload" )
+	if is_instance_valid( _service ):
+		_service.reload()
 	regenerate_tree()
 	# TODO, reload tests should have some effect on the results list
 
@@ -218,8 +218,8 @@ func _on_opts_changed() -> void:
 	if prev_cases == _case_paths:
 		return
 
-	if is_instance_valid( _service ) and _service.has_method( &"reload" ):
-		_service.call( &"reload" )
+	if is_instance_valid( _service ):
+		_service.reload()
 	regenerate_tree()
 
 
@@ -363,7 +363,7 @@ func _exit_tree() -> void:
 #         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
 func                        _________METHODS_________              ()->void:pass
 
-func bind_service( svc:Node ) -> void:
+func bind_service( svc:ServiceScript ) -> void:
 	_service = svc
 	_apply_opts()
 
@@ -528,15 +528,13 @@ func _refresh_run_kind_title() -> void:
 	if _run_kind == null:
 		return
 
-	var labels := PackedStringArray()
+	var labels:Array[String] = []
 	var popup := _run_kind.get_popup()
 	for index:int in popup.item_count:
 		if not popup.is_item_checked( index ):
 			continue
 
-		if labels.append( popup.get_item_text( index ) ):
-			push_error( "main_panel._refresh_run_kind_title: append failed" )
-			break
+		labels.append( popup.get_item_text( index ) )
 
 	if labels.is_empty():
 		_run_kind.text = "No run"
@@ -614,13 +612,11 @@ func process_test( file_item:TreeItem ) -> void:
 
 
 func _join_lines( rows:Array ) -> String:
-	var parts:PackedStringArray = PackedStringArray()
+	var parts:Array[String] = []
 	for row:Variant in rows:
-		if parts.append( str( row ) ):
-			push_error( "main_panel._join_lines: append failed" )
-			break
+		parts.append( str( row ) )
 
-	return "\n".join( parts )
+	return "\n".join( PackedStringArray( parts ) )
 
 
 ## Editor host while this dock is in the editor. Play host while a game is running.
@@ -646,8 +642,8 @@ func _run_loaded( script:GDScript, result:TestResult, slot:Control = null ) -> v
 
 ## Clear InfoBoxes and tree status. The rows, the filter, and which folders are open stay.
 func clear_results_ui() -> void:
-	if is_instance_valid( _service ) and _service.has_method( &"clear_results" ):
-		_service.call( &"clear_results" )
+	if is_instance_valid( _service ):
+		_service.clear_results()
 	_clear_stored_results( _test_list )
 	_tests_tree.clear_marks()
 
@@ -693,7 +689,8 @@ func _clear_stored_results( defs:Array ) -> void:
 
 
 func _store_editor_run( script_path:String, ran:TR_Result ) -> void:
-	ServiceScript.deliver_editor_run( _service, script_path, ran )
+	if is_instance_valid( _service ):
+		_service.store_editor_run( script_path, ran )
 
 
 ## Copy [member opts] onto the service.
@@ -702,9 +699,8 @@ func _apply_opts() -> void:
 	if opts != null:
 		_test_lvl = opts.lvl
 
-	if is_instance_valid( _service ) \
-	and _service.has_method( &"set_lvl" ):
-		_service.call( &"set_lvl", _test_lvl )
+	if is_instance_valid( _service ):
+		_service.set_lvl( _test_lvl )
 
 
 func _load_help() -> String:
@@ -922,8 +918,7 @@ func _apply_report( kind_id:int, paths:PackedStringArray ) -> void:
 		missing.status = Status.FAIL
 		missing.runcode = TR_CaseSession.TEST_FAILED
 		missing.reason = "No result."
-		if missing.output.append( missing.reason ):
-			push_error( "main_panel._apply_report: append failed" )
+		missing.output.append( missing.reason )
 		missing.show()
 		await _card_for_case( kind_id, missing )
 	update_stats()
@@ -973,7 +968,7 @@ func _card_for_case( kind_id:int, row:TR_Result ) -> void:
 	if not passed:
 		info_text = _failure_text( row )
 	elif Log.allows( _test_lvl, Log.Level.INFO ):
-		info_text = "\n".join( row.output )
+		info_text = "\n".join( PackedStringArray( row.output ) )
 	info_box.set_content( word, info_text )
 
 	if item == null:
@@ -1021,7 +1016,7 @@ func _open_case( script_path:String ) -> Variant:
 ## Log lines, otherwise the refused reason, otherwise the status label.
 func _failure_text( row:TR_Result ) -> String:
 	if not row.output.is_empty():
-		return "\n".join( row.output )
+		return "\n".join( PackedStringArray( row.output ) )
 
 	if row.reason != "":
 		return row.reason

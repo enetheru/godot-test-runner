@@ -228,13 +228,12 @@ func _hint_name( hint:int ) -> String:
 
 
 ## Single-bit usage names set in [param usage].
-func _usage_names( usage:int ) -> PackedStringArray:
+func _usage_names( usage:int ) -> Array[String]:
 	# The map holds only powers of two, so a combined flag is never named whole.
-	var names := PackedStringArray()
+	var names:Array[String] = []
 	for bit:int in _USAGE_BITS:
 		if usage & bit:
-			if not names.push_back( str( _USAGE_BITS[bit] ) ):
-				break
+			names.append( str( _USAGE_BITS[bit] ) )
 	return names
 
 

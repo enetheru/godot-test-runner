@@ -84,41 +84,32 @@ static func _template( paths: PackedStringArray, debug: bool, output: Array ) ->
 		return -1
 
 	_mark_project()
-	var args: PackedStringArray = PackedStringArray()
-	args = _append( args, "--main-pack" )
-	args = _append( args, pack )
-	args = _append( args, "--" )
+	var args: Array[String] = [ "--main-pack", pack, "--" ]
 	for path: String in paths:
-		args = _append( args, path )
+		args.append( path )
 
-	return OS.execute( exe, args, output, true )
+	return OS.execute( exe, PackedStringArray( args ), output, true )
 
 
 ## Exit code of the script host.
 static func _script_host( paths: PackedStringArray, output: Array ) -> int:
 	_mark_project()
-	var args: PackedStringArray = PackedStringArray()
-	args = _append( args, "--headless" )
-	args = _append( args, "--path" )
-	args = _append( args, ProjectSettings.globalize_path( "res://" ) )
-	args = _append( args, "-s" )
-	args = _append( args, SCRIPT_HOST )
-	args = _append( args, "--" )
+	var args: Array[String] = [
+		"--headless",
+		"--path",
+		ProjectSettings.globalize_path( "res://" ),
+		"-s",
+		SCRIPT_HOST,
+		"--",
+	]
 	for path: String in paths:
-		args = _append( args, path )
+		args.append( path )
 
-	return OS.execute( OS.get_executable_path(), args, output, true )
+	return OS.execute( OS.get_executable_path(), PackedStringArray( args ), output, true )
 
 
 static func _mark_project() -> void:
 	OS.set_environment( CaseSessionScript.PROJECT_ENV, ProjectSettings.globalize_path( "res://" ) )
-
-
-static func _append( args: PackedStringArray, item: String ) -> PackedStringArray:
-	# append returns the Error. OK is 0, so false means the argument was stored.
-	if args.append( item ):
-		push_error( "host_launch._append: append failed" )
-	return args
 
 
 ## Walk [param paths] one launch batch at a time.
@@ -176,36 +167,29 @@ static func _halted( should_stop: Callable ) -> bool:
 
 
 static func _without( paths: PackedStringArray, drop: PackedStringArray ) -> PackedStringArray:
-	var kept: PackedStringArray = PackedStringArray()
+	var kept: Array[String] = []
 	for path: String in paths:
 		if drop.has( path ):
 			continue
 
-		if kept.append( path ):
-			push_error( "host_launch._without: append failed" )
-			break
+		kept.append( path )
 
-	return kept
+	return PackedStringArray( kept )
 
 
 static func _requeue( queue: Array[PackedStringArray], index: int, missing: PackedStringArray ) -> void:
-	var alone: PackedStringArray = PackedStringArray()
-	if alone.append( missing[ 0 ] ):
-		push_error( "host_launch._requeue: append failed" )
-		return
+	var alone: PackedStringArray = PackedStringArray( [ missing[ 0 ] ] )
 
 	@warning_ignore( "return_value_discarded" )
 	queue.insert( index, alone )
 	if missing.size() < 2:
 		return
 
-	var rest: PackedStringArray = PackedStringArray()
+	var rest: Array[String] = []
 	for at: int in range( 1, missing.size() ):
-		if rest.append( missing[ at ] ):
-			push_error( "host_launch._requeue: append failed" )
-			return
+		rest.append( missing[ at ] )
 
-	var follow: Array[PackedStringArray] = CaseSessionScript.launch_batches( rest )
+	var follow: Array[PackedStringArray] = CaseSessionScript.launch_batches( PackedStringArray( rest ) )
 	var place: int = index + 1
 	for batch: PackedStringArray in follow:
 		@warning_ignore( "return_value_discarded" )

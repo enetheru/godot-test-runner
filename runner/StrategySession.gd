@@ -26,7 +26,7 @@ var status:Status = Status.UNKNOWN
 
 var runcode:int = TR_CaseSession.TEST_FAILED
 
-var output:PackedStringArray = PackedStringArray()
+var output:Array[String] = []
 
 ## Hook blocks gathered from the cases this walk ran.
 var sections:Array = []
@@ -165,7 +165,7 @@ func record() -> TR_Result:
 func _begin( path:String ) -> void:
 	runcode = TR_CaseSession.TEST_OK
 	status = Status.UNKNOWN
-	output = PackedStringArray()
+	output = []
 	sections = []
 	extra = {}
 	case_path = path
@@ -399,8 +399,7 @@ func _seal() -> void:
 
 
 func _keep( text:String ) -> void:
-	if output.append( text ):
-		push_error( "TR_StrategySession._keep: append failed" )
+	output.append( text )
 
 
 func _flavour() -> String:

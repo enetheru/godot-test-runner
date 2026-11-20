@@ -344,7 +344,7 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 
 
 func paths_for_kind( kind_id:int, files:Array[TreeItem] ) -> PackedStringArray:
-	var paths:PackedStringArray = PackedStringArray()
+	var paths:Array[String] = []
 	for file_item:TreeItem in files:
 		if not is_instance_valid( file_item ):
 			continue
@@ -356,15 +356,13 @@ func paths_for_kind( kind_id:int, files:Array[TreeItem] ) -> PackedStringArray:
 		if path.is_empty():
 			continue
 
-		if paths.append( path ):
-			push_error( "test_tree.paths_for_kind: append failed" )
-			break
+		paths.append( path )
 
-	return paths
+	return PackedStringArray( paths )
 
 
 func case_paths_of( files:Array[TreeItem] ) -> PackedStringArray:
-	var paths:PackedStringArray = PackedStringArray()
+	var paths:Array[String] = []
 	for file_item:TreeItem in files:
 		if not is_instance_valid( file_item ):
 			continue
@@ -373,11 +371,9 @@ func case_paths_of( files:Array[TreeItem] ) -> PackedStringArray:
 		if not TR_CaseSession.is_case_path( path ):
 			continue
 
-		if paths.append( path ):
-			push_error( "test_tree.case_paths_of: append failed" )
-			break
+		paths.append( path )
 
-	return paths
+	return PackedStringArray( paths )
 
 #endregion Launch
 
@@ -646,7 +642,7 @@ func _column_pad( icon_width:int ) -> int:
 	return extra + icon_width + get_theme_constant( &"button_margin" )
 
 
-func _widest_px( words:PackedStringArray ) -> int:
+func _widest_px( words:Array[String] ) -> int:
 	var body_font:Font = get_theme_font( &"font" )
 	var body_size:int = get_theme_font_size( &"font_size" )
 	var title_font:Font = get_theme_font( &"title_button_font" )
@@ -660,12 +656,13 @@ func _widest_px( words:PackedStringArray ) -> int:
 
 
 func _fit_result_columns() -> void:
-	var title_words:PackedStringArray = PackedStringArray( [ "Test" ] )
+	var title_words:Array[String] = [ "Test" ]
 	var fold_room:int = RUN_ICON_SIZE.x * 2 + 6
 	set_column_custom_minimum_width( Column.TEST, _widest_px( title_words ) + fold_room + _column_pad( 0 ) )
-	var status_words:PackedStringArray = Status.keys()
-	if status_words.append( "Status" ):
-		push_error( "test_tree: status word append failed" )
+	var status_words:Array[String] = []
+	for key:String in Status.keys():
+		status_words.append( key )
+	status_words.append( "Status" )
 
 	set_column_custom_minimum_width( Column.STATUS, _widest_px( status_words ) + _column_pad( 0 ) )
 	var run_width:int = get_theme_constant( &"h_separation" ) \
@@ -934,12 +931,7 @@ func folded_paths() -> PackedStringArray:
 	if root != null:
 		_collect_folded( root, found )
 
-	var out:PackedStringArray = PackedStringArray()
-	for key:String in found:
-		if out.append( key ):
-			push_error( "test_tree.folded_paths: append failed" )
-			break
-	return out
+	return PackedStringArray( found )
 
 
 ## Close the rows named in [param paths]. Every other row opens.

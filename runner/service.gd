@@ -195,14 +195,6 @@ static func editor_service() -> Node:
 	return scene_tree.root.find_child( "TestRunnerService", true, false )
 
 
-## [method store_editor_run] when [param svc] is the plugin service.
-static func deliver_editor_run( svc:Node, script_path:String, row:TR_Result ) -> void:
-	if not is_instance_valid( svc ) \
-	or not svc.has_method( &"store_editor_run" ):
-		return
-	svc.call( &"store_editor_run", script_path, row )
-
-
 ## Write one editor run into [constant RESULTS_DIR]. A batch writes its own file.
 func store_editor_run( script_path:String, row:TR_Result ) -> void:
 	var stamp:String = Time.get_datetime_string_from_system( false, true )
@@ -289,8 +281,8 @@ func format_summary_table( results:Dictionary, bbcode:bool = true ) -> String:
 	passed = results.passed
 	var failed:int = 0
 	failed = results.failed
-	var lines:PackedStringArray = PackedStringArray()
-	var _n:int = lines.append( "[b]Summary[/b]" if bbcode else "Summary" )
+	var lines:Array[String] = []
+	lines.append( "[b]Summary[/b]" if bbcode else "Summary" )
 	for t:Variant in tests_v:
 		if not ( t is Dictionary ):
 			continue
@@ -305,20 +297,20 @@ func format_summary_table( results:Dictionary, bbcode:bool = true ) -> String:
 		var label:String = TR_Result.word( status )
 		if bbcode:
 			var color:String = "yellowgreen" if status == Status.PASS else "tomato"
-			_n = lines.append( "  [color=%s]%s[/color]  %s  [i]%s[/i]" % [
+			lines.append( "  [color=%s]%s[/color]  %s  [i]%s[/i]" % [
 					color, label, group, file ] )
 		else:
-			_n = lines.append( "  %s  %s  %s" % [label, group, file] )
+			lines.append( "  %s  %s  %s" % [label, group, file] )
 
 	var recap:String = "%d passed, %d failed" % [passed, failed]
-	_n = lines.append( "" )
+	lines.append( "" )
 	if bbcode:
 		var recap_color:String = "yellowgreen" if failed == 0 else "tomato"
-		_n = lines.append( "[b][color=%s]%s[/color][/b]" % [recap_color, recap] )
+		lines.append( "[b][color=%s]%s[/color][/b]" % [recap_color, recap] )
 	else:
-		_n = lines.append( recap )
+		lines.append( recap )
 
-	return "\n".join( lines )
+	return "\n".join( PackedStringArray( lines ) )
 
 
 ## Serialize results for TCP/MCP: OK line + BBCode body.
@@ -342,15 +334,15 @@ func format_results_reply( results:Dictionary, heading:String = "TESTS_RUN compl
 			str( results.get( &"failed", 0 ) ),
 			str( results.get( &"log_path", last_log_path ) ),
 	]
-	var lines:PackedStringArray = PackedStringArray()
-	var _n:int = lines.append( header )
+	var lines:Array[String] = []
+	lines.append( header )
 	var tests_v:Array = results.get( &"tests", [] )
 	var use_lvl:int = _result_lvl( results )
 	var dump_all:bool = Log.allows( use_lvl, Log.Level.INFO ) \
 			or tests_v.size() <= 1
 	if tests_v.size() > 1:
-		_n = lines.append( "" )
-		_n = lines.append( format_summary_table( results, true ) )
+		lines.append( "" )
+		lines.append( format_summary_table( results, true ) )
 	for t:Variant in tests_v:
 		if not ( t is Dictionary ):
 			continue
@@ -361,23 +353,23 @@ func format_results_reply( results:Dictionary, heading:String = "TESTS_RUN compl
 			continue
 
 		var color:String = "yellowgreen" if status == Status.PASS else "tomato"
-		_n = lines.append( "" )
-		_n = lines.append( "[b]%s[/b]  [color=%s]%s[/color]  [i]%s[/i]" % [
+		lines.append( "" )
+		lines.append( "[b]%s[/b]  [color=%s]%s[/color]  [i]%s[/i]" % [
 				str( td.group ),
 				color,
 				TR_Result.word( status ),
 				str( td.path ),
 		] )
 		for o:Variant in td.output:
-			_n = lines.append( "\t%s" % _color_output_line( str( o ) ) )
+			lines.append( "\t%s" % _color_output_line( str( o ) ) )
 		for extra:Variant in _section_lines( td.get( &"sections", [] ) ):
 			var extra_text:String = str( extra )
 			if extra_text == "":
-				_n = lines.append( "" )
+				lines.append( "" )
 			else:
-				_n = lines.append( "\t%s" % extra_text )
+				lines.append( "\t%s" % extra_text )
 
-	return "\n".join( lines )
+	return "\n".join( PackedStringArray( lines ) )
 
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
 #       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
@@ -407,34 +399,32 @@ func _target_match( spec:String ) -> Dictionary:
 		return { &"paths": none, &"error": "empty target" }
 
 	if token.to_lower() == "all":
-		var all_paths := PackedStringArray()
+		var all_paths:Array[String] = []
 		for g:Variant in groups:
 			var gd:Dictionary = g
 			for s:Variant in gd.scripts:
 				var sd:Dictionary = s
-				if all_paths.append( str( sd.path ) ):
-					push_error( "TestRunnerService._target_match: append failed" )
-		return { &"paths": all_paths, &"error": "" }
+				all_paths.append( str( sd.path ) )
+		return { &"paths": PackedStringArray( all_paths ), &"error": "" }
 
 	if token.to_lower().begins_with( "group:" ):
 		var gname:String = token.substr( 6 ).strip_edges()
 		if gname.is_empty():
 			return { &"paths": none, &"error": "group: requires a name" }
-		var matched := PackedStringArray()
+		var matched:Array[String] = []
 		for g:Variant in groups:
 			var gd:Dictionary = g
 			if not _group_spec_matches( gd, gname ):
 				continue
 			for s:Variant in gd.scripts:
 				var sd:Dictionary = s
-				if matched.append( str( sd.path ) ):
-					push_error( "TestRunnerService._target_match: append failed" )
+				matched.append( str( sd.path ) )
 		if matched.is_empty():
 			return {
 				&"paths": none,
 				&"error": "unknown group '%s'" % gname,
 			}
-		return { &"paths": matched, &"error": "" }
+		return { &"paths": PackedStringArray( matched ), &"error": "" }
 
 	if token.begins_with( "res://" ) or token.begins_with( "user://" ):
 		if not ResourceLoader.exists( token ) and not FileAccess.file_exists( token ):
@@ -442,15 +432,12 @@ func _target_match( spec:String ) -> Dictionary:
 				&"paths": none,
 				&"error": "script not found: %s" % token,
 			}
-		var one := PackedStringArray()
-		if one.append( token ):
-			push_error( "TestRunnerService._target_match: append failed" )
-		return { &"paths": one, &"error": "" }
+		return { &"paths": PackedStringArray( [ token ] ), &"error": "" }
 
 	var basename:String = token
 	if not basename.ends_with( ".gd" ):
 		basename = basename + ".gd"
-	var hits := PackedStringArray()
+	var hits:Array[String] = []
 	for g:Variant in groups:
 		var gd:Dictionary = g
 		for s:Variant in gd.scripts:
@@ -458,8 +445,7 @@ func _target_match( spec:String ) -> Dictionary:
 			var f:String = str( sd.file )
 			var p:String = str( sd.path )
 			if f == basename or f == token or p.ends_with( "/" + basename ):
-				if hits.append( p ):
-					push_error( "TestRunnerService._target_match: append failed" )
+				hits.append( p )
 	if hits.is_empty():
 		return {
 			&"paths": none,
@@ -470,7 +456,7 @@ func _target_match( spec:String ) -> Dictionary:
 			&"paths": none,
 			&"error": "ambiguous test name '%s' (%d matches)" % [token, hits.size()],
 		}
-	return { &"paths": hits, &"error": "" }
+	return { &"paths": PackedStringArray( hits ), &"error": "" }
 
 
 ## Rescan when the configured folders changed, or when nothing is cached yet.
