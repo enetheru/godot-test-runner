@@ -93,7 +93,7 @@ signal _handshake_settled( ok:bool )
 # Fired when the server leaves, or from the deadline when it stays.
 signal _quiet_settled( dropped:bool )
 
-# Failure clock for the handshake and the quiet wait. The success path does not await it.
+# Failure clock for the connect and quiet waits. A connect or a disconnect disarms it.
 # The node stays for the next case. Nothing frees it while a server is connected.
 var _deadline_timer:Timer
 var _deadline_msec:int = 0
@@ -131,7 +131,7 @@ func                        __________EVENTS_________              ()->void:pass
 
 ## [signal Profiler.server_connected]. The capture process is that server.
 ## [method _arm_recording] queues the enable and returns. The frame flush
-## applies that queue, then the deferred resolve starts the case.
+## applies that queue, then the deferred signal resumes [method _pre].
 func _on_server_connected() -> void:
 	if not _handshake_open:
 		return
@@ -145,7 +145,7 @@ func _on_server_connected() -> void:
 
 
 ## [signal Profiler.server_disconnected]. The server is gone, so the file receives nothing further.
-## Restore the profiler here. [method _post] reports the gap after this returns.
+## A quiet wait resumes from here. Otherwise the profiler is restored, and [method _post] reports the gap.
 func _on_server_disconnected() -> void:
 	if _quiet_open:
 		_resolve_quiet.call_deferred( true )
@@ -376,14 +376,14 @@ func _open_trace() -> void:
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
 
-#region Session - Case session fields and the trace path.
-#MARK: Session
-func                        __Session________________              ()->void:pass
-# │ ___            _
-# │/ __| ___ _____(_)___ _ _
-# │\__ \/ -_|_-<_-< / _ \ ' \
-# │|___/\___/__/__/_\___/_||_|
-# ╰────────────────────────────
+#region Paths - Who owns the capture, and where the trace file is written
+#MARK: Paths
+func                        __Paths__________________              ()->void:pass
+# │ ___      _   _
+# │| _ \__ _| |_| |_  ___
+# │|  _/ _` |  _| ' \(_-<
+# │|_| \__,_|\__|_||_/__/
+# ╰───────────────────────
 
 static func _opts() -> TracyOpts:
 	var opts:TracyOpts = TracyOpts.shared()
@@ -393,10 +393,8 @@ static func _opts() -> TracyOpts:
 		return _local_opts
 	return opts
 
-
 func _owner() -> Object:
 	return session
-
 
 func _scene_tree() -> SceneTree:
 	if session == null:
@@ -414,200 +412,22 @@ func _remember_host() -> void:
 	_use_iterated = _host_loop != null and _host_loop.has_signal( &'iterated' )
 
 
-## Put [param why] and the capture text on the case. The result line prints both.
-func _keep_capture( why:String ) -> void:
-	if _capture_output.is_empty() \
-	and not _capture_log.is_empty():
-		_report_capture_output()
-
-	var text:String = why
-	if not _capture_output.is_empty():
-		text += "\n" + _capture_output
-	session._note( text )
-
-
-## True when the server leaves before [method _connect_wait_s] elapses.
-## The resume is deferred until the frame flush that reported the disconnect has returned.
-func _await_server_quiet() -> bool:
-	if not Profiler.is_server_connected():
-		return true
-
-	var wait_s:float = _connect_wait_s()
-	if wait_s <= 0.0:
-		return false
-
-	_quiet_open = true
-	_arm_deadline( wait_s, _resolve_quiet.bind( false ) )
-	return await _quiet_settled
-
-
-## True when [signal Profiler.server_connected] arrives before [method _connect_wait_s] elapses.
-## The resume is deferred until the frame flush has applied the queued enable.
-func _await_handshake() -> bool:
-	var wait_s:float = _connect_wait_s()
-	if wait_s <= 0.0:
-		return false
-
-	_handshake_open = true
-	_arm_deadline( wait_s, _resolve_handshake.bind( false ) )
-	return await _handshake_settled
-
-
-func _resolve_handshake( ok:bool ) -> void:
-	if not _handshake_open:
-		return
-
-	_handshake_open = false
-	_disarm_deadline()
-	_handshake_settled.emit( ok )
-
-
-func _resolve_quiet( dropped:bool ) -> void:
-	if not _quiet_open:
-		return
-
-	_quiet_open = false
-	_disarm_deadline()
-	_quiet_settled.emit( dropped )
-
-
-## One wake of the deadline. The client uses it to commit names before the stop signal.
-## The timer was started and paused before recording. This only unpauses it.
-func _await_idle() -> void:
-	if _NAME_IDLE_MSEC <= 0:
-		return
-
-	if _idle_ready \
-	and _deadline_timer != null:
-		_deadline_fire = _resolve_idle
-		_deadline_msec = Time.get_ticks_msec() + _NAME_IDLE_MSEC
-		_deadline_timer.paused = false
-		await _idle_settled
-		_idle_ready = false
-		return
-
-	_arm_deadline( float( _NAME_IDLE_MSEC ) / 1000.0, _resolve_idle )
-	await _idle_settled
-
-
-func _prepare_idle() -> void:
-	if _deadline_timer == null \
-	or _NAME_IDLE_MSEC <= 0:
-		return
-
-	_deadline_timer.paused = true
-	_deadline_timer.wait_time = maxf( float( _NAME_IDLE_MSEC ) / 1000.0, 0.001 )
-	_deadline_timer.start()
-	_idle_ready = true
-
-
-func _resolve_idle() -> void:
-	_disarm_deadline()
-	_idle_settled.emit()
-
-
-## Wake the failure path. A scene tree reuses one timer. The script host uses [signal iterated].
-func _arm_deadline( wait_s:float, fire:Callable ) -> void:
-	_disarm_deadline()
-	_deadline_fire = fire
-	_deadline_msec = Time.get_ticks_msec() + int( wait_s * 1000.0 )
-
-	var tree:SceneTree = _scene_tree()
-	if tree != null:
-		_ensure_deadline_timer( tree )
-		# The name-idle leaves this shared node paused. start() does not clear that.
-		_deadline_timer.paused = false
-		_deadline_timer.start( maxf( wait_s, 0.001 ) )
-		return
-
-	_listen_iterated()
-
-
-func _ensure_deadline_timer( tree:SceneTree ) -> void:
-	if _deadline_timer != null:
-		return
-
-	var prior:Node = tree.root.get_node_or_null( "TracyCaptureDeadline" )
-	if prior is Timer:
-		_deadline_timer = prior
-		for conn:Dictionary in _deadline_timer.timeout.get_connections():
-			_deadline_timer.timeout.disconnect( conn.callable )
-		var adopt_err:int = _deadline_timer.timeout.connect( _fire_deadline )
-		if adopt_err != OK:
-			push_error( "TracyCapture deadline adopt failed (%s)" % error_string( adopt_err ) )
-		return
-
-	var timer := Timer.new()
-	timer.one_shot = true
-	timer.name = "TracyCaptureDeadline"
-	var err:int = timer.timeout.connect( _fire_deadline )
-	if err != OK:
-		push_error( "TracyCapture deadline connect failed (%s)" % error_string( err ) )
-		return
-
-	tree.root.add_child( timer )
-	_deadline_timer = timer
-
-
-func _fire_deadline() -> void:
-	var fire:Callable = _deadline_fire
-	_deadline_fire = Callable()
-	if _deadline_timer != null:
-		_deadline_timer.stop()
-	_drop_iterated()
-	if fire.is_valid():
-		fire.call()
-
-
-func _on_deadline_tick() -> void:
-	if not _deadline_fire.is_valid() \
-	or Time.get_ticks_msec() < _deadline_msec:
-		return
-
-	_fire_deadline()
-
-
-## Stop the deadline. The node stays for the next case.
-func _disarm_deadline() -> void:
-	_deadline_fire = Callable()
-	if _deadline_timer != null:
-		_deadline_timer.stop()
-		_deadline_timer.paused = false
-	_drop_iterated()
-
-
-func _listen_iterated() -> void:
-	if not _use_iterated:
-		return
-
-	var sig:Signal = Signal( _host_loop, &'iterated' )
-	if sig.is_connected( _on_deadline_tick ):
-		return
-
-	var err:int = sig.connect( _on_deadline_tick )
-	if err != OK:
-		push_error( "TracyCapture deadline tick failed (%s)" % error_string( err ) )
-
-
-func _drop_iterated() -> void:
-	if not _use_iterated:
-		return
-
-	var sig:Signal = Signal( _host_loop, &'iterated' )
-	if sig.is_connected( _on_deadline_tick ):
-		sig.disconnect( _on_deadline_tick )
-
-
-## [code]res://[/code] trace path. The run kind keeps each launch's file.
-func _capture_res_path( script_path:String ) -> String:
-	return "%s.%s.tracy" % [ script_path.get_basename(), _run_kind() ]
-
+## TR_Case script path when the owner has one. Otherwise the owner's own script.
+func _script_path() -> String:
+	if session == null or not session.case_path.ends_with( ".gd" ):
+		return ""
+	return session.case_path
 
 ## editorscript when the owner does not name a launch.
 func _run_kind() -> String:
 	if session == null or session.run_kind.is_empty():
 		return "editorscript"
 	return session.run_kind
+
+
+## [code]res://[/code] trace path. The run kind keeps each launch's file.
+func _capture_res_path( script_path:String ) -> String:
+	return "%s.%s.tracy" % [ script_path.get_basename(), _run_kind() ]
 
 
 ## Native path beside the script. A pack has no project directory, so [code]CASE_PROJECT[/code] supplies it.
@@ -621,42 +441,44 @@ func _absolute_trace( res_path:String ) -> String:
 	return root.path_join( native )
 
 
-## TR_Case script path when the owner has one. Otherwise the owner's own script.
-func _script_path() -> String:
-	if session == null or not session.case_path.ends_with( ".gd" ):
-		return ""
-	return session.case_path
-
 
 func _budget_s() -> float:
 	if session == null:
 		return 1.0
 	return maxf( session.budget_s, 0.0 )
 
+## Put [param why] and the capture text on the case. The result line prints both.
+func _keep_capture( why:String ) -> void:
+	if _capture_output.is_empty() \
+	and not _capture_log.is_empty():
+		_report_capture_output()
 
-#endregion Session
+	var text:String = why
+	if not _capture_output.is_empty():
+		text += "\n" + _capture_output
+	session._note( text )
 
-#region Connect - Timer and the Tracy server handshake.
-#MARK: Connect
-func                        __Connect________________              ()->void:pass
-# │  ___                      _
-# │ / __|___ _ _  _ _  ___ __| |_
-# │| (__/ _ \ ' \| ' \/ -_) _|  _|
-# │ \___\___/_||_|_||_\___\__|\__|
-# ╰────────────────────────────────
 
-## Queue the profiler enable. Masks are already written.
-## The profiler stays a singleton call.
-func _arm_recording() -> void:
-	if not _arm_profiler \
-	or _profiler == null:
-		return
 
-	if _opts() == _local_opts:
-		return
+#endregion Paths
 
-	_profiler.call( &'set_enabled', true )
+#region Server - This capture's Tracy server
+#MARK: Server
+func                        __Server_________________              ()->void:pass
+# │ ___
+# │/ __| ___ _ ___ _____ _ _
+# │\__ \/ -_) '_\ V / -_) '_|
+# │|___/\___|_|  \_/\___|_|
+# ╰───────────────────────────
 
+#region Listen - Connect and disconnect watches
+#MARK: Listen
+func                        __Listen_________________              ()->void:pass
+# │ _    _    _
+# │| |  (_)__| |_ ___ _ _
+# │| |__| (_-<  _/ -_) ' \
+# │|____|_/__/\__\___|_||_|
+# ╰─────────────────────────
 
 ## Listen for [signal Profiler.server_connected] for this capture's handshake.
 func _listen_server_connected() -> void:
@@ -689,10 +511,509 @@ func _drop_server_disconnected() -> void:
 	if disconnected_sig.is_connected(_on_server_disconnected):
 		disconnected_sig.disconnect(_on_server_disconnected)
 
-#endregion Connect
+#endregion Listen
+
+#region Handshake - Wait until this capture's server arrives
+#MARK: Handshake
+func                        __Handshake______________              ()->void:pass
+# │ _  _              _    _         _
+# │| || |__ _ _ _  __| |__| |_  __ _| |_____
+# │| __ / _` | ' \/ _` (_-< ' \/ _` | / / -_)
+# │|_||_\__,_|_||_\__,_/__/_||_\__,_|_\_\___|
+# ╰───────────────────────────────────────────
+
+## True when [signal Profiler.server_connected] arrives before [method _connect_wait_s] elapses.
+## The resume is deferred until the frame flush has applied the queued enable.
+func _await_handshake() -> bool:
+	var wait_s:float = _connect_wait_s()
+	if wait_s <= 0.0:
+		return false
+
+	_handshake_open = true
+	_arm_deadline( wait_s, _resolve_handshake.bind( false ) )
+	return await _handshake_settled
+
+func _resolve_handshake( ok:bool ) -> void:
+	if not _handshake_open:
+		return
+
+	_handshake_open = false
+	_disarm_deadline()
+	_handshake_settled.emit( ok )
+
+#endregion Handshake
+
+#region Quiet - Wait until a server that is already attached leaves
+#MARK: Quiet
+func                        __Quiet__________________              ()->void:pass
+# │  ___       _     _
+# │ / _ \ _  _(_)___| |_
+# │| (_) | || | / -_)  _|
+# │ \__\_\\_,_|_\___|\__|
+# ╰───────────────────────
+
+## True when the server leaves before [method _connect_wait_s] elapses.
+## The resume is deferred until the frame flush that reported the disconnect has returned.
+func _await_server_quiet() -> bool:
+	if not Profiler.is_server_connected():
+		return true
+
+	var wait_s:float = _connect_wait_s()
+	if wait_s <= 0.0:
+		return false
+
+	_quiet_open = true
+	_arm_deadline( wait_s, _resolve_quiet.bind( false ) )
+	return await _quiet_settled
 
 
-#region Gap - Disconnect against the procedure.
+
+func _resolve_quiet( dropped:bool ) -> void:
+	if not _quiet_open:
+		return
+
+	_quiet_open = false
+	_disarm_deadline()
+	_quiet_settled.emit( dropped )
+
+
+
+#endregion Quiet
+
+#region Deadline - One timer for the connect, quiet, and name-idle waits
+#MARK: Deadline
+func                        __Deadline_______________              ()->void:pass
+# │ ___              _ _ _
+# │|   \ ___ __ _ __| | (_)_ _  ___
+# │| |) / -_) _` / _` | | | ' \/ -_)
+# │|___/\___\__,_\__,_|_|_|_||_\___|
+# ╰──────────────────────────────────
+
+## Wake the failure path. A scene tree reuses one timer. The script host uses [signal iterated].
+func _arm_deadline( wait_s:float, fire:Callable ) -> void:
+	_disarm_deadline()
+	_deadline_fire = fire
+	_deadline_msec = Time.get_ticks_msec() + int( wait_s * 1000.0 )
+
+	var tree:SceneTree = _scene_tree()
+	if tree != null:
+		_ensure_deadline_timer( tree )
+		# The name-idle leaves this shared node paused. start() does not clear that.
+		_deadline_timer.paused = false
+		_deadline_timer.start( maxf( wait_s, 0.001 ) )
+		return
+
+	_listen_iterated()
+
+func _ensure_deadline_timer( tree:SceneTree ) -> void:
+	if _deadline_timer != null:
+		return
+
+	var prior:Node = tree.root.get_node_or_null( "TracyCaptureDeadline" )
+	if prior is Timer:
+		_deadline_timer = prior
+		for conn:Dictionary in _deadline_timer.timeout.get_connections():
+			_deadline_timer.timeout.disconnect( conn.callable )
+		var adopt_err:int = _deadline_timer.timeout.connect( _fire_deadline )
+		if adopt_err != OK:
+			push_error( "TracyCapture deadline adopt failed (%s)" % error_string( adopt_err ) )
+		return
+
+	var timer := Timer.new()
+	timer.one_shot = true
+	timer.name = "TracyCaptureDeadline"
+	var err:int = timer.timeout.connect( _fire_deadline )
+	if err != OK:
+		push_error( "TracyCapture deadline connect failed (%s)" % error_string( err ) )
+		return
+
+	tree.root.add_child( timer )
+	_deadline_timer = timer
+
+func _fire_deadline() -> void:
+	var fire:Callable = _deadline_fire
+	_deadline_fire = Callable()
+	if _deadline_timer != null:
+		_deadline_timer.stop()
+	_drop_iterated()
+	if fire.is_valid():
+		fire.call()
+
+func _on_deadline_tick() -> void:
+	if not _deadline_fire.is_valid() \
+	or Time.get_ticks_msec() < _deadline_msec:
+		return
+
+	_fire_deadline()
+
+
+## Stop the deadline. The node stays for the next case.
+func _disarm_deadline() -> void:
+	_deadline_fire = Callable()
+	if _deadline_timer != null:
+		_deadline_timer.stop()
+		_deadline_timer.paused = false
+	_drop_iterated()
+
+func _listen_iterated() -> void:
+	if not _use_iterated:
+		return
+
+	var sig:Signal = Signal( _host_loop, &'iterated' )
+	if sig.is_connected( _on_deadline_tick ):
+		return
+
+	var err:int = sig.connect( _on_deadline_tick )
+	if err != OK:
+		push_error( "TracyCapture deadline tick failed (%s)" % error_string( err ) )
+
+func _drop_iterated() -> void:
+	if not _use_iterated:
+		return
+
+	var sig:Signal = Signal( _host_loop, &'iterated' )
+	if sig.is_connected( _on_deadline_tick ):
+		sig.disconnect( _on_deadline_tick )
+
+
+
+#endregion Deadline
+
+#region Idle - Let the client commit names before the stop signal
+#MARK: Idle
+func                        __Idle___________________              ()->void:pass
+# │ ___    _ _
+# │|_ _|__| | |___
+# │ | |/ _` | / -_)
+# │|___\__,_|_\___|
+# ╰─────────────────
+
+func _prepare_idle() -> void:
+	if _deadline_timer == null \
+	or _NAME_IDLE_MSEC <= 0:
+		return
+
+	_deadline_timer.paused = true
+	_deadline_timer.wait_time = maxf( float( _NAME_IDLE_MSEC ) / 1000.0, 0.001 )
+	_deadline_timer.start()
+	_idle_ready = true
+
+## One wake of the deadline. The client uses it to commit names before the stop signal.
+## The timer was started and paused before recording. This only unpauses it.
+func _await_idle() -> void:
+	if _NAME_IDLE_MSEC <= 0:
+		return
+
+	if _idle_ready \
+	and _deadline_timer != null:
+		_deadline_fire = _resolve_idle
+		_deadline_msec = Time.get_ticks_msec() + _NAME_IDLE_MSEC
+		_deadline_timer.paused = false
+		await _idle_settled
+		_idle_ready = false
+		return
+
+	_arm_deadline( float( _NAME_IDLE_MSEC ) / 1000.0, _resolve_idle )
+	await _idle_settled
+
+func _resolve_idle() -> void:
+	_disarm_deadline()
+	_idle_settled.emit()
+
+
+
+#endregion Idle
+
+#endregion Server
+
+#region Record - Masks and the profiler enable bit
+#MARK: Record
+func                        __Record_________________              ()->void:pass
+# │ ___                   _
+# │| _ \___ __ ___ _ _ __| |
+# │|   / -_) _/ _ \ '_/ _` |
+# │|_|_\___\__\___/_| \__,_|
+# ╰──────────────────────────
+
+#region Masks - Snapshot, write, and restore the category and feature bits
+#MARK: Masks
+func                        __Masks__________________              ()->void:pass
+# │ __  __         _
+# │|  \/  |__ _ __| |__ ___
+# │| |\/| / _` (_-< / /(_-<
+# │|_|  |_\__,_/__/_\_\/__/
+# ╰─────────────────────────
+
+## Snapshot the live mask, then write the selected categories and features.
+## A second call keeps the first snapshot.
+func _apply_masks( opts:TracyOpts ) -> void:
+	if _masks_saved:
+		return
+
+	_saved_category_mask = _read_mask( TracyOpts.CATEGORY_BITS )
+	_saved_feature_mask = _read_mask( TracyOpts.FEATURE_BITS )
+	_masks_saved = true
+	_write_mask( TracyOpts.CATEGORY_BITS, _flags_to_mask( opts.categories, TracyOpts.CATEGORY_BITS ) )
+	_write_mask( TracyOpts.FEATURE_BITS, _flags_to_mask( opts.features, TracyOpts.FEATURE_BITS ) )
+
+
+## Stored bits among [param bits]. One query per bit: [method Profiler.is_mask_enabled] is true only when every bit in the argument is on.
+func _read_mask( bits:PackedInt32Array ) -> int:
+	var mask:int = 0
+	for bit:int in bits:
+		if Profiler.is_mask_enabled( bit ):
+			mask |= bit
+
+	return mask
+
+
+## Turn [param bits] on or off so the stored field matches [param enabled].
+## [constant Profiler.FEATURE_MEMORY] is ignored by the engine after startup.
+func _write_mask( bits:PackedInt32Array, enabled:int ) -> void:
+	var on:int = 0
+	var off:int = 0
+	for bit:int in bits:
+		if ( enabled & bit ) != 0:
+			on |= bit
+		else:
+			off |= bit
+
+	if on != 0:
+		Profiler.set_mask_enabled( on, true )
+
+	if off != 0:
+		Profiler.set_mask_enabled( off, false )
+
+
+## Packed inspector flags to engine bits. Flag i selects [param bits] index i.
+func _flags_to_mask( flags:int, bits:PackedInt32Array ) -> int:
+	var mask:int = 0
+	for index:int in bits.size():
+		if ( flags & ( 1 << index ) ) != 0:
+			mask |= bits[ index ]
+
+	return mask
+
+
+## Write the snapshotted categories and features back.
+func _restore_masks() -> void:
+	if _profiler == null \
+	or not _masks_saved:
+		_masks_saved = false
+		return
+
+	_write_mask( TracyOpts.CATEGORY_BITS, _saved_category_mask )
+	_write_mask( TracyOpts.FEATURE_BITS, _saved_feature_mask )
+	_masks_saved = false
+
+
+
+#endregion Masks
+
+#region Enable - Queue the enable, and put the profiler back
+#MARK: Enable
+func                        __Enable_________________              ()->void:pass
+# │ ___           _    _
+# │| __|_ _  __ _| |__| |___
+# │| _|| ' \/ _` | '_ \ / -_)
+# │|___|_||_\__,_|_.__/_\___|
+# ╰───────────────────────────
+
+## Queue the profiler enable. Masks are already written.
+## The profiler stays a singleton call.
+func _arm_recording() -> void:
+	if not _arm_profiler \
+	or _profiler == null:
+		return
+
+	if _opts() == _local_opts:
+		return
+
+	_profiler.call( &'set_enabled', true )
+
+
+## Put the profiler back. The deadline node stays.
+func _restore_profiler() -> void:
+	_close_recording()
+	_drop_server_disconnected()
+	_profiler = null
+
+
+## Masks and the enable bit. [signal Profiler.server_disconnected] calls this.
+## A launch that never connected calls it directly.
+func _close_recording() -> void:
+	if _recording_closed:
+		return
+
+	_recording_closed = true
+	_handshake_open = false
+	_quiet_open = false
+	_disarm_deadline()
+	_arm_profiler = false
+	if _profiler == null:
+		return
+
+	var connected_sig:Signal = Signal( _profiler, &'server_connected' )
+	if connected_sig.is_connected( _on_server_connected ):
+		connected_sig.disconnect( _on_server_connected )
+	_restore_masks()
+	_profiler.call( &'set_enabled', _profiler_was_enabled )
+	_idle_settled.emit()
+
+
+
+#endregion Enable
+
+#endregion Record
+
+#region Stop - End tracy-capture and keep what it printed
+#MARK: Stop
+func                        __Stop___________________              ()->void:pass
+# │ ___ _
+# │/ __| |_ ___ _ __
+# │\__ \  _/ _ \ '_ \
+# │|___/\__\___/ .__/
+# ╰────────────|_|────
+
+#region Signal - Ctrl+C, then wait until that server is gone
+#MARK: Signal
+func                        __Signal_________________              ()->void:pass
+# │ ___ _                _
+# │/ __(_)__ _ _ _  __ _| |
+# │\__ \ / _` | ' \/ _` | |
+# │|___/_\__, |_||_\__,_|_|
+# ╰──────|___/──────────────
+
+## Stop a connected capture so [code]-s[/code] does not have to run out.
+## The helper attaches to that process's console and sends Ctrl+C.
+## A shared console is refused: the signal would hit every process on it.
+func _signal_capture() -> void:
+	var python:String = _python_exe()
+	assert( not python.is_empty() )
+
+	var captured:Array = []
+	var exit_code:int = OS.execute(
+			python,
+			PackedStringArray([ "-c", _SIGINT_CODE % _capture_pid ]),
+			captured, true )
+
+	if exit_code == 0:
+		return
+
+	var detail:String = ""
+	for chunk:Variant in captured:
+		detail += str(chunk)
+
+	detail = detail.strip_edges()
+	if detail.is_empty():
+		session.log( Log.Level.WARNING, "tracy-capture stop signal failed (%d)" % exit_code )
+		return
+
+	session.log( Log.Level.WARNING, "tracy-capture stop signal failed (%d) %s" % [exit_code, detail] )
+
+
+## End a capture that will not save. Returns once that server is gone.
+func _stop_capture() -> void:
+	# [method OS.kill] does not flush the trace. Use it only when the process failed to connect.
+	_pull_capture_output()
+	var pid:int = _capture_pid
+	if pid >= 0 \
+	and OS.is_process_running( pid ):
+		var killed:Error = OS.kill( pid )
+		if killed != OK:
+			session.log( Log.Level.ERROR, "tracy-capture did not die" )
+
+	await _await_server_left()
+	_report_capture_output()
+	_capture_pid = -1
+	_restore_profiler()
+
+
+## Block until [signal Profiler.server_disconnected], or return if it already left.
+func _await_server_left() -> void:
+	if _profiler == null \
+	or not _profiler.call( &'is_server_connected' ):
+		_close_recording()
+		return
+
+	await Signal( _profiler, &'server_disconnected' )
+	_close_recording()
+
+
+
+#endregion Signal
+
+#region Output - Text the capture process already wrote
+#MARK: Output
+func                        __Output_________________              ()->void:pass
+# │  ___       _             _
+# │ / _ \ _  _| |_ _ __ _  _| |_
+# │| (_) | || |  _| '_ \ || |  _|
+# │ \___/ \_,_|\__| .__/\_,_|\__|
+# ╰───────────────|_|─────────────
+
+## Read whatever tracy-capture has already written.
+func _pull_capture_output() -> void:
+	# The write end is gone once the process exits. Peeking that pipe reports
+	# an error and drops whatever is still in it.
+	var closed:bool = _capture_pid < 0 or not OS.is_process_running( _capture_pid )
+	_pull_pipe( _capture_out, closed )
+	_pull_pipe( _capture_err, closed )
+
+func _pull_pipe( pipe:FileAccess, closed:bool ) -> void:
+	if pipe == null \
+	or not pipe.is_open():
+		return
+
+	if not closed:
+		var available:int = pipe.get_length()
+		if available <= 0:
+			return
+
+		var live:PackedByteArray = pipe.get_buffer( available )
+		if live.is_empty():
+			return
+
+		_capture_log += live.get_string_from_utf8()
+		return
+
+	while true:
+		var chunk:PackedByteArray = pipe.get_buffer( _PIPE_READ )
+		if chunk.is_empty():
+			return
+
+		_capture_log += chunk.get_string_from_utf8()
+		if chunk.size() < _PIPE_READ:
+			return
+
+
+## Keep the capture process output for the info card and close the pipes.
+func _report_capture_output() -> void:
+	_pull_capture_output()
+	_capture_output = _plain_capture( _capture_log )
+	_capture_log = ""
+	_close_capture_pipe( _capture_out )
+	_close_capture_pipe( _capture_err )
+	_capture_out = null
+	_capture_err = null
+
+func _close_capture_pipe( pipe:FileAccess ) -> void:
+	if pipe != null \
+	and pipe.is_open():
+		pipe.close()
+
+func _plain_capture( text:String ) -> String:
+	var flat:String = text.replace( "\r\n", "\n" ).replace( "\r", "\n" )
+	var ansi := RegEx.new()
+	if ansi.compile( "\u001b\\[[0-9;]*[A-Za-z]" ) == OK:
+		flat = ansi.sub( flat, "", true )
+	return flat.strip_edges()
+
+#endregion Output
+
+#endregion Stop
+
+#region Gap - The capture window measured against the procedure
 #MARK: Gap
 func                        __Gap____________________              ()->void:pass
 # │  ___
@@ -700,6 +1021,15 @@ func                        __Gap____________________              ()->void:pass
 # │| (_ / _` | '_ \
 # │ \___\__,_| .__/
 # ╰──────────|_|────
+
+#region Report - Early, late, and a budget that would have fit
+#MARK: Report
+func                        __Report_________________              ()->void:pass
+# │ ___                   _
+# │| _ \___ _ __  ___ _ _| |_
+# │|   / -_) '_ \/ _ \ '_|  _|
+# │|_|_\___| .__/\___/_|  \__|
+# ╰────────|_|─────────────────
 
 ## Record the procedure end. A server that has already left is stamped from the handshake.
 func _mark_procedure_end() -> void:
@@ -774,6 +1104,19 @@ func _report_late( where:String, slack_ms:int ) -> void:
 	])
 
 
+
+#endregion Report
+
+#region Suggest - Window math for that budget
+#MARK: Suggest
+func                        __Suggest________________              ()->void:pass
+# │ ___                       _
+# │/ __|_  _ __ _ __ _ ___ __| |_
+# │\__ \ || / _` / _` / -_|_-<  _|
+# │|___/\_,_\__, \__, \___/__/\__|
+# │         |___/|___/
+# ╰────────────────────────────────
+
 ## Raise the budget far enough that [code]-s[/code] still covers the procedure.
 func _early_suggestion() -> String:
 	if _owner() == null or _window_sec <= 0 or _capture_started_msec <= 0:
@@ -817,10 +1160,103 @@ func _window_for( harness:float, pad:float ) -> int:
 func _budget_label() -> String:
 	return "budget_s"
 
+#endregion Suggest
+
 #endregion Gap
 
+#region Window - Declared capture window and the measured pad
+#MARK: Window
+func                        __Window_________________              ()->void:pass
+# │__      ___         _
+# │\ \    / (_)_ _  __| |_____ __ __
+# │ \ \/\/ /| | ' \/ _` / _ \ V  V /
+# │  \_/\_/ |_|_||_\__,_\___/\_/\_/
+# ╰──────────────────────────────────
 
-#region Tools - Capture executable, Python, and the crop scripts.
+## [code]-s[/code] is the declared harness time plus the stored pad, in whole seconds.
+func _capture_window_sec() -> int:
+	return maxi(1, ceili(_budget_s() + _pad_s()))
+
+static func _connect_wait_s() -> float:
+	var opts:TracyOpts = _opts()
+	if opts == null:
+		return 3.0
+	return maxf( opts.connect_wait_s, 0.0 )
+
+static func _capture_timeout_s() -> float:
+	var opts:TracyOpts = _opts()
+	if opts == null:
+		return 3.0
+	return maxf( opts.capture_timeout_s, 0.0 )
+
+static func _late_allowance_s() -> float:
+	var opts:TracyOpts = _opts()
+	if opts == null:
+		return 1.0
+	return maxf( opts.late_allowance_s, 0.0 )
+
+
+## Stored pad. One second until a measured run replaces it.
+static func _pad_s() -> float:
+	var opts:TracyOpts = _opts()
+	if opts == null:
+		return 0.0
+	return maxf( opts.pad_s, 0.0 )
+
+static func _pad_samples() -> int:
+	var opts:TracyOpts = _opts()
+	if opts == null:
+		return 0
+	return maxi( opts.pad_samples, 0 )
+
+
+## Fold one measured pad into the setting. The mean keeps the last 32 samples.
+static func _store_pad(sample:float) -> void:
+	var n:int = _pad_samples()
+	var avg:float = _pad_s()
+	var next:float = maxf(sample, 0.0)
+	var next_n:int = 1
+	if n > 0:
+		var weight:int = mini(n, 31)
+		next = (avg * float(weight) + sample) / float(weight + 1)
+		next_n = mini(n + 1, 32)
+	var opts:TracyOpts = _opts()
+	if opts == null:
+		return
+	opts.pad_s = next
+	opts.pad_samples = next_n
+
+func _remember_pad() -> void:
+	if session == null \
+	or _capture_launched_msec <= 0 \
+	or _capture_ended_msec <= 0:
+		return
+	var setup_s:float = session.setup_s
+	var run_s:float = session.run_s
+	var cleanup_s:float = session.cleanup_s
+	if setup_s < 0.0 \
+	or run_s < 0.0 \
+	or cleanup_s < 0.0:
+		session.log( Log.Level.NOTICE, "capture ended with phases incomplete")
+		session.log( Log.Level.DEBUG, "capture start=%d end=%d" % [
+			_capture_launched_msec, _capture_ended_msec,
+		] )
+	var wall:float = (_capture_ended_msec - _capture_launched_msec) / 1000.0
+	var harness:float = setup_s + run_s + cleanup_s
+	# Time from launch until setup. Folding wall-minus-harness would grow every run,
+	# because [code]-s[/code] holds the process open for the whole window.
+	var sample:float = 0.0
+	var mark:int = session.harness_mark_msec
+	if mark > _capture_launched_msec:
+		sample = (mark - _capture_launched_msec) / 1000.0
+	session.log( Log.Level.NOTICE, "capture wall=%.3f harness=%.3f pad=%.3f start=%d end=%d" % [
+		wall, harness, sample, _capture_launched_msec, _capture_ended_msec,
+	])
+	_store_pad(sample)
+
+#endregion Window
+
+#region Tools - Capture executable, Python, and the crop scripts
 #MARK: Tools
 func                        __Tools__________________              ()->void:pass
 # │ _____         _
@@ -889,7 +1325,6 @@ static func _saved_or_env( configured:String, env_name:String, directory:bool ) 
 
 	return ""
 
-
 static func _path_ok( path:String, directory:bool ) -> bool:
 	if path.is_empty():
 		return false
@@ -899,328 +1334,19 @@ static func _path_ok( path:String, directory:bool ) -> bool:
 
 	return FileAccess.file_exists( path )
 
+## Both crop scripts are in [param folder].
+static func _tracy_scripts_present(folder:String) -> bool:
+	# An env override that names the wrong folder must miss, same as a missing install.
+	if folder.is_empty():
+		return false
+	return FileAccess.file_exists(folder.path_join("trim_tracy_tail.py")) \
+		and FileAccess.file_exists(folder.path_join("shift_tracy_start.py"))
+
+
+
 #endregion Tools
 
-
-#region Profiler - Category and feature masks.
-#MARK: Profiler
-func                        __Profiler_______________              ()->void:pass
-# │ ___          __ _ _
-# │| _ \_ _ ___ / _(_) |___ _ _
-# │|  _/ '_/ _ \  _| | / -_) '_|
-# │|_| |_| \___/_| |_|_\___|_|
-# ╰──────────────────────────────
-
-## Snapshot the live mask, then write the selected categories and features.
-## A second call keeps the first snapshot.
-func _apply_masks( opts:TracyOpts ) -> void:
-	if _masks_saved:
-		return
-
-	_saved_category_mask = _read_mask( TracyOpts.CATEGORY_BITS )
-	_saved_feature_mask = _read_mask( TracyOpts.FEATURE_BITS )
-	_masks_saved = true
-	_write_mask( TracyOpts.CATEGORY_BITS, _flags_to_mask( opts.categories, TracyOpts.CATEGORY_BITS ) )
-	_write_mask( TracyOpts.FEATURE_BITS, _flags_to_mask( opts.features, TracyOpts.FEATURE_BITS ) )
-
-
-## Stored bits among [param bits]. One query per bit: [method Profiler.is_mask_enabled] is true only when every bit in the argument is on.
-func _read_mask( bits:PackedInt32Array ) -> int:
-	var mask:int = 0
-	for bit:int in bits:
-		if Profiler.is_mask_enabled( bit ):
-			mask |= bit
-
-	return mask
-
-
-## Turn [param bits] on or off so the stored field matches [param enabled].
-## [constant Profiler.FEATURE_MEMORY] is ignored by the engine after startup.
-func _write_mask( bits:PackedInt32Array, enabled:int ) -> void:
-	var on:int = 0
-	var off:int = 0
-	for bit:int in bits:
-		if ( enabled & bit ) != 0:
-			on |= bit
-		else:
-			off |= bit
-
-	if on != 0:
-		Profiler.set_mask_enabled( on, true )
-
-	if off != 0:
-		Profiler.set_mask_enabled( off, false )
-
-
-## Packed inspector flags to engine bits. Flag i selects [param bits] index i.
-func _flags_to_mask( flags:int, bits:PackedInt32Array ) -> int:
-	var mask:int = 0
-	for index:int in bits.size():
-		if ( flags & ( 1 << index ) ) != 0:
-			mask |= bits[ index ]
-
-	return mask
-
-
-## Write the snapshotted categories and features back.
-func _restore_masks() -> void:
-	if _profiler == null \
-	or not _masks_saved:
-		_masks_saved = false
-		return
-
-	_write_mask( TracyOpts.CATEGORY_BITS, _saved_category_mask )
-	_write_mask( TracyOpts.FEATURE_BITS, _saved_feature_mask )
-	_masks_saved = false
-
-
-## Put the profiler back. The deadline node stays.
-func _restore_profiler() -> void:
-	_close_recording()
-	_drop_server_disconnected()
-	_profiler = null
-
-
-## Masks and the enable bit. [signal Profiler.server_disconnected] calls this.
-## A launch that never connected calls it directly.
-func _close_recording() -> void:
-	if _recording_closed:
-		return
-
-	_recording_closed = true
-	_handshake_open = false
-	_quiet_open = false
-	_disarm_deadline()
-	_arm_profiler = false
-	if _profiler == null:
-		return
-
-	var connected_sig:Signal = Signal( _profiler, &'server_connected' )
-	if connected_sig.is_connected( _on_server_connected ):
-		connected_sig.disconnect( _on_server_connected )
-	_restore_masks()
-	_profiler.call( &'set_enabled', _profiler_was_enabled )
-	_idle_settled.emit()
-
-
-## Stop a connected capture so [code]-s[/code] does not have to run out.
-## The helper attaches to that process's console and sends Ctrl+C.
-## A shared console is refused: the signal would hit every process on it.
-func _signal_capture() -> void:
-	var python:String = _python_exe()
-	assert( not python.is_empty() )
-
-	var captured:Array = []
-	var exit_code:int = OS.execute(
-			python,
-			PackedStringArray([ "-c", _SIGINT_CODE % _capture_pid ]),
-			captured, true )
-
-	if exit_code == 0:
-		return
-
-	var detail:String = ""
-	for chunk:Variant in captured:
-		detail += str(chunk)
-
-	detail = detail.strip_edges()
-	if detail.is_empty():
-		session.log( Log.Level.WARNING, "tracy-capture stop signal failed (%d)" % exit_code )
-		return
-
-	session.log( Log.Level.WARNING, "tracy-capture stop signal failed (%d) %s" % [exit_code, detail] )
-
-
-## End a capture that will not save. Returns once that server is gone.
-func _stop_capture() -> void:
-	# [method OS.kill] does not flush the trace. Use it only when the process failed to connect.
-	_pull_capture_output()
-	var pid:int = _capture_pid
-	if pid >= 0 \
-	and OS.is_process_running( pid ):
-		var killed:Error = OS.kill( pid )
-		if killed != OK:
-			session.log( Log.Level.ERROR, "tracy-capture did not die" )
-
-	await _await_server_left()
-	_report_capture_output()
-	_capture_pid = -1
-	_restore_profiler()
-
-
-## Block until [signal Profiler.server_disconnected], or return if it already left.
-func _await_server_left() -> void:
-	if _profiler == null \
-	or not _profiler.call( &'is_server_connected' ):
-		_close_recording()
-		return
-
-	await Signal( _profiler, &'server_disconnected' )
-	_close_recording()
-
-
-## Read whatever tracy-capture has already written.
-func _pull_capture_output() -> void:
-	# The write end is gone once the process exits. Peeking that pipe reports
-	# an error and drops whatever is still in it.
-	var closed:bool = _capture_pid < 0 or not OS.is_process_running( _capture_pid )
-	_pull_pipe( _capture_out, closed )
-	_pull_pipe( _capture_err, closed )
-
-
-func _pull_pipe( pipe:FileAccess, closed:bool ) -> void:
-	if pipe == null \
-	or not pipe.is_open():
-		return
-
-	if not closed:
-		var available:int = pipe.get_length()
-		if available <= 0:
-			return
-
-		var live:PackedByteArray = pipe.get_buffer( available )
-		if live.is_empty():
-			return
-
-		_capture_log += live.get_string_from_utf8()
-		return
-
-	while true:
-		var chunk:PackedByteArray = pipe.get_buffer( _PIPE_READ )
-		if chunk.is_empty():
-			return
-
-		_capture_log += chunk.get_string_from_utf8()
-		if chunk.size() < _PIPE_READ:
-			return
-
-
-## Keep the capture process output for the info card and close the pipes.
-func _report_capture_output() -> void:
-	_pull_capture_output()
-	_capture_output = _plain_capture( _capture_log )
-	_capture_log = ""
-	_close_capture_pipe( _capture_out )
-	_close_capture_pipe( _capture_err )
-	_capture_out = null
-	_capture_err = null
-
-
-func _close_capture_pipe( pipe:FileAccess ) -> void:
-	if pipe != null \
-	and pipe.is_open():
-		pipe.close()
-
-
-func _plain_capture( text:String ) -> String:
-	var flat:String = text.replace( "\r\n", "\n" ).replace( "\r", "\n" )
-	var ansi := RegEx.new()
-	if ansi.compile( "\u001b\\[[0-9;]*[A-Za-z]" ) == OK:
-		flat = ansi.sub( flat, "", true )
-	return flat.strip_edges()
-
-#endregion Profiler
-
-
-#region Window - Declared window and the measured pad.
-#MARK: Window
-func                        __Window_________________              ()->void:pass
-# │__      ___         _
-# │\ \    / (_)_ _  __| |_____ __ __
-# │ \ \/\/ /| | ' \/ _` / _ \ V  V /
-# │  \_/\_/ |_|_||_\__,_\___/\_/\_/
-# ╰──────────────────────────────────
-
-## [code]-s[/code] is the declared harness time plus the stored pad, in whole seconds.
-func _capture_window_sec() -> int:
-	return maxi(1, ceili(_budget_s() + _pad_s()))
-
-
-static func _connect_wait_s() -> float:
-	var opts:TracyOpts = _opts()
-	if opts == null:
-		return 3.0
-	return maxf( opts.connect_wait_s, 0.0 )
-
-
-static func _capture_timeout_s() -> float:
-	var opts:TracyOpts = _opts()
-	if opts == null:
-		return 3.0
-	return maxf( opts.capture_timeout_s, 0.0 )
-
-
-static func _late_allowance_s() -> float:
-	var opts:TracyOpts = _opts()
-	if opts == null:
-		return 1.0
-	return maxf( opts.late_allowance_s, 0.0 )
-
-
-## Stored pad. One second until a measured run replaces it.
-static func _pad_s() -> float:
-	var opts:TracyOpts = _opts()
-	if opts == null:
-		return 0.0
-	return maxf( opts.pad_s, 0.0 )
-
-
-static func _pad_samples() -> int:
-	var opts:TracyOpts = _opts()
-	if opts == null:
-		return 0
-	return maxi( opts.pad_samples, 0 )
-
-
-## Fold one measured pad into the setting. The mean keeps the last 32 samples.
-static func _store_pad(sample:float) -> void:
-	var n:int = _pad_samples()
-	var avg:float = _pad_s()
-	var next:float = maxf(sample, 0.0)
-	var next_n:int = 1
-	if n > 0:
-		var weight:int = mini(n, 31)
-		next = (avg * float(weight) + sample) / float(weight + 1)
-		next_n = mini(n + 1, 32)
-	var opts:TracyOpts = _opts()
-	if opts == null:
-		return
-	opts.pad_s = next
-	opts.pad_samples = next_n
-
-
-func _remember_pad() -> void:
-	if session == null \
-	or _capture_launched_msec <= 0 \
-	or _capture_ended_msec <= 0:
-		return
-	var setup_s:float = session.setup_s
-	var run_s:float = session.run_s
-	var cleanup_s:float = session.cleanup_s
-	if setup_s < 0.0 \
-	or run_s < 0.0 \
-	or cleanup_s < 0.0:
-		session.log( Log.Level.NOTICE, "capture ended with phases incomplete")
-		session.log( Log.Level.DEBUG, "capture start=%d end=%d" % [
-			_capture_launched_msec, _capture_ended_msec,
-		] )
-	var wall:float = (_capture_ended_msec - _capture_launched_msec) / 1000.0
-	var harness:float = setup_s + run_s + cleanup_s
-	# Time from launch until setup. Folding wall-minus-harness would grow every run,
-	# because [code]-s[/code] holds the process open for the whole window.
-	var sample:float = 0.0
-	var mark:int = session.harness_mark_msec
-	if mark > _capture_launched_msec:
-		sample = (mark - _capture_launched_msec) / 1000.0
-	session.log( Log.Level.NOTICE, "capture wall=%.3f harness=%.3f pad=%.3f start=%d end=%d" % [
-		wall, harness, sample, _capture_launched_msec, _capture_ended_msec,
-	])
-	_store_pad(sample)
-
-#endregion Window
-
-
-#region Crop - Trim the tail and shift the start.
+#region Crop - Trim the tail and shift the start
 #MARK: Crop
 func                        __Crop___________________              ()->void:pass
 # │  ___
@@ -1290,15 +1416,6 @@ func _crop_dir() -> String:
 	return folder
 
 
-## Both crop scripts are in [param folder].
-static func _tracy_scripts_present(folder:String) -> bool:
-	# An env override that names the wrong folder must miss, same as a missing install.
-	if folder.is_empty():
-		return false
-	return FileAccess.file_exists(folder.path_join("trim_tracy_tail.py")) \
-		and FileAccess.file_exists(folder.path_join("shift_tracy_start.py"))
-
-
 ## Run one crop script. [param args] follow the script path.
 func _run_tracy_script(python:String, script:String, args:PackedStringArray) -> Error:
 	# Refusals are printed on stderr. Asking for that stream puts them in the captured text.
@@ -1335,7 +1452,6 @@ func _crop_note(text:String) -> String:
 			note += "\n"
 		note += _wrote_file(line)
 	return note
-
 
 func _wrote_file(line:String) -> String:
 	var mark:String = "wrote "
