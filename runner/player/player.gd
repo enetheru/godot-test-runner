@@ -7,6 +7,9 @@ extends Node
 
 const CaseSessionScript = preload( "uid://blrcpfnrs606p" )
 
+# Kept until [signal TR_StrategySession.Turn.idle]. A local would free it.
+var _turn: TR_StrategySession.Turn
+
 
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
 #     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
@@ -16,9 +19,6 @@ const CaseSessionScript = preload( "uid://blrcpfnrs606p" )
 func                        ________OVERRIDES________              ()->void:pass
 
 func _ready() -> void:
-	# The root is still entering the tree. A timer added now is rejected.
-	await get_tree().process_frame
-
 	var paths: PackedStringArray = CaseSessionScript.case_paths()
 	if paths.is_empty():
 		var session := CaseSessionScript.new()
@@ -28,9 +28,24 @@ func _ready() -> void:
 		get_tree().quit()
 		return
 
+	# Leave _ready before the first case. A timer added during entry is rejected.
+	_turn = TR_StrategySession.Turn.new()
+	_turn.host = CaseSessionScript.Host.PLAY
+	_turn.tree = get_tree()
 	for path: String in paths:
-		await _run_path( path )
-	get_tree().quit()
+		_turn.add_path( path )
+
+	var reported_err: int = _turn.reported.connect( _report_row )
+	if reported_err != OK:
+		push_error( "play report connect failed (%s)" % error_string( reported_err ) )
+
+	var idle_err: int = _turn.idle.connect( _quit_play )
+	if idle_err != OK:
+		push_error( "play idle connect failed (%s)" % error_string( idle_err ) )
+
+	var frame_err: int = get_tree().process_frame.connect( _turn.arm, CONNECT_ONE_SHOT )
+	if frame_err != OK:
+		push_error( "play frame connect failed (%s)" % error_string( frame_err ) )
 
 
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
@@ -40,7 +55,9 @@ func _ready() -> void:
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
 
-func _run_path( path: String ) -> void:
-	var row: TR_Result = await TR_StrategySession.run_recorded(
-			path, CaseSessionScript.Host.PLAY, get_tree() )
+func _report_row( row: TR_Result ) -> void:
 	CaseSessionScript.report( row )
+
+
+func _quit_play() -> void:
+	get_tree().quit()

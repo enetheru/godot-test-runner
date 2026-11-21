@@ -24,8 +24,8 @@ func                        ________PROPERTIES_______              ()->void:pass
 # TR_Case paths after `--`. _initialize reads them.
 var _paths: PackedStringArray = PackedStringArray()
 
-# Next path. _process advances it.
-var _index: int = 0
+# Kept until [signal TR_StrategySession.Turn.idle].
+var _turn: TR_StrategySession.Turn
 
 # True when no case path was passed.
 var _empty: bool = false
@@ -62,23 +62,33 @@ func _process( _delta: float ) -> bool:
 
 	if not _started:
 		_started = true
-		@warning_ignore("missing_await")
-		_drive()
+		_arm_turn()
 		return false
 
 	iterated.emit()
 	return _quit
 
 
-func _drive() -> void:
-	while _index < _paths.size():
-		var path: String = _paths[ _index ]
-		_index += 1
-		await _run_path( path )
+func _arm_turn() -> void:
+	_turn = TR_StrategySession.Turn.new()
+	_turn.host = CaseSessionScript.Host.SCRIPT
+	for path: String in _paths:
+		_turn.add_path( path )
 
-	_quit = true
+	var reported_err: int = _turn.reported.connect( _report_row )
+	if reported_err != OK:
+		push_error( "script report connect failed (%s)" % error_string( reported_err ) )
+
+	var idle_err: int = _turn.idle.connect( _mark_quit )
+	if idle_err != OK:
+		push_error( "script idle connect failed (%s)" % error_string( idle_err ) )
+
+	_turn.arm()
 
 
-func _run_path( path: String ) -> void:
-	var row: TR_Result = await TR_StrategySession.run_recorded( path, CaseSessionScript.Host.SCRIPT )
+func _report_row( row: TR_Result ) -> void:
 	CaseSessionScript.report( row )
+
+
+func _mark_quit() -> void:
+	_quit = true

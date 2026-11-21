@@ -515,6 +515,8 @@ func _arm_deadline( wait_s:float, fire:Callable ) -> void:
 	var tree:SceneTree = _scene_tree()
 	if tree != null:
 		_ensure_deadline_timer( tree )
+		# The name-idle leaves this shared node paused. start() does not clear that.
+		_deadline_timer.paused = false
 		_deadline_timer.start( maxf( wait_s, 0.001 ) )
 		return
 
@@ -570,6 +572,7 @@ func _disarm_deadline() -> void:
 	_deadline_fire = Callable()
 	if _deadline_timer != null:
 		_deadline_timer.stop()
+		_deadline_timer.paused = false
 	_drop_iterated()
 
 

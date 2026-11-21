@@ -185,13 +185,32 @@ func _start_editor( paths: PackedStringArray ) -> bool:
 
 func _run_editor( paths: PackedStringArray ) -> bool:
 	begin_set()
+	var turn := TR_StrategySession.Turn.new()
+	turn.host = TR_CaseSession.Host.EDITOR
+	turn.tree = EditorInterface.get_base_control().get_tree()
+	turn.should_stop = _halted
 	for path: String in paths:
-		if halt_set:
-			break
-		await run_path( path )
-	var stopped := halt_set
+		turn.add_path( path )
+
+	var reported_err: int = turn.reported.connect( _on_editor_row )
+	if reported_err != OK:
+		push_error( "editor row connect failed (%s)" % error_string( reported_err ) )
+
+	turn.arm()
+	await turn.idle
+	var stopped: bool = halt_set
 	end_set()
 	return stopped
+
+
+func _halted() -> bool:
+	return halt_set
+
+
+func _on_editor_row( row: TR_Result ) -> void:
+	_store_editor_run( row.path, row )
+	CaseSessionScript.report( row )
+	row.show()
 
 
 static func _emit_set_changed() -> void:

@@ -189,6 +189,17 @@ var sections:Array = []
 var extra:Dictionary = {}
 
 
+#            ███████ ██  ██████  ███    ██  █████  ██      ███████             #
+#            ██      ██ ██       ████   ██ ██   ██ ██      ██                  #
+#            ███████ ██ ██   ███ ██ ██  ██ ███████ ██      ███████             #
+#                 ██ ██ ██    ██ ██  ██ ██ ██   ██ ██           ██             #
+#            ███████ ██  ██████  ██   ████ ██   ██ ███████ ███████             #
+func                        _________SIGNALS_________              ()->void:pass
+
+## Emitted once [method run] has left, including an early return.
+signal finished
+
+
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
 #             █████   ██    ██ █████   ██ ██  ██    ██    ███████              #
@@ -202,6 +213,16 @@ func _on_clock() -> void:
 	status = Status.TIMEOUT
 	runcode = TEST_FAILED
 	_note( "timeout" )
+
+
+func _on_loop_tick() -> void:
+	if _loop_deadline_msec == 0:
+		return
+	if Time.get_ticks_msec() < _loop_deadline_msec:
+		return
+
+	_loop_deadline_msec = 0
+	_on_clock()
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -540,7 +561,12 @@ static func run_editor(
 	var body:TR_Case = session.instantiate( script )
 	assert( body != null )
 
-	await session.run_await( body )
+	var turn := TR_StrategySession.Turn.new()
+	turn.host = run_host
+	turn.tree = scene_tree
+	turn.add_body( session, body )
+	turn.arm()
+	await turn.idle
 	var row:TR_Result = session.record()
 	row.output = _cap_output( row.output )
 	return row
@@ -559,7 +585,18 @@ static func _cap_output( lines:Array[String] ) -> Array[String]:
 	return capped
 
 
-func run_await( case:TR_Case ) -> void:
+## The edge the turn listens to. Awaits [method _run_case], then emits
+## [signal finished] once, including when that body returns early.
+## The turn connects to the signal and does not await this call.
+func run( case:TR_Case ) -> void:
+	await _run_case( case )
+	finished.emit()
+
+
+## The case. Returns early when open is refused, hooks fail to load,
+## pre fails, setup times out, or setup fails. The normal path returns
+## after cleanup. This function does not emit [signal finished].
+func _run_case( case:TR_Case ) -> void:
 	if not _open( case ):
 		return
 
@@ -570,7 +607,7 @@ func run_await( case:TR_Case ) -> void:
 	_bind_hooks()
 	_prepare_budget()
 
-	var opened:bool = await _pre_await()
+	var opened:bool = await _pre()
 	if not opened:
 		return
 
@@ -583,13 +620,13 @@ func run_await( case:TR_Case ) -> void:
 	setup_s = ( Time.get_ticks_msec() - setup_start ) / 1000.0
 
 	if status == Status.TIMEOUT:
-		await _finish_await()
+		await _finish()
 		return
 
 	if setup_err != OK:
 		status = Status.SETUP_FAILED
 		runcode = TEST_FAILED
-		await _finish_await()
+		await _finish()
 		return
 
 	runcode = TEST_OK
@@ -600,7 +637,7 @@ func run_await( case:TR_Case ) -> void:
 	run_s = ( Time.get_ticks_msec() - run_start ) / 1000.0
 
 	if status == Status.TIMEOUT:
-		await _finish_await()
+		await _finish()
 		return
 
 	if runcode == TEST_OK:
@@ -616,7 +653,7 @@ func run_await( case:TR_Case ) -> void:
 	if status != Status.TIMEOUT and clean_err != OK and status == Status.PASS:
 		status = Status.CLEANUP_FAILED
 		runcode = TEST_FAILED
-	await _finish_await()
+	await _finish()
 
 
 ## [param value] is a [enum Status], or a word such as [code]pass[/code] or [code]setup failed[/code].
@@ -1099,16 +1136,6 @@ func _listen_loop() -> void:
 		push_error( "TR_CaseSession._listen_loop: connect failed (%s)" % error_string( err ) )
 
 
-func _on_loop_tick() -> void:
-	if _loop_deadline_msec == 0:
-		return
-	if Time.get_ticks_msec() < _loop_deadline_msec:
-		return
-
-	_loop_deadline_msec = 0
-	_on_clock()
-
-
 func _prepare_budget() -> void:
 	budget_s = maxf( budget_s, 0.001 )
 	if _budget_timer == null:
@@ -1139,7 +1166,7 @@ func                        __Phases_________________              ()->void:pass
 # │|_| |_||_\__,_/__/\___/__/
 # ╰───────────────────────────
 
-func _pre_await() -> bool:
+func _pre() -> bool:
 	_live = []
 	for hook:TR_Hook in hooks:
 		await hook.pre()
@@ -1156,7 +1183,7 @@ func _pre_await() -> bool:
 	return true
 
 
-func _finish_await() -> void:
+func _finish() -> void:
 	_close()
 
 	var index:int = _live.size()

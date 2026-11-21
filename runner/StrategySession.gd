@@ -116,43 +116,18 @@ static func run_editor(
 
 
 ## One path on [param run_host]. A null tree uses the script host's loop.
+## [Turn] starts the case on a later turn. This call waits for [signal Turn.idle].
 static func run_recorded(
 			path:String,
 			run_host:TR_CaseSession.Host,
 			scene_tree:SceneTree = null ) -> TR_Result:
-	if is_dir( path ) or is_strategy_path( path ):
-		var walk := TR_StrategySession.new()
-		walk.host = run_host
-		walk.tree = scene_tree
-		await walk.run_path_await( path )
-		return walk.record()
-
-	var session := TR_CaseSession.new()
-	session.host = run_host
-	if scene_tree != null:
-		session.attach_tree( scene_tree )
-	else:
-		session.attach_loop()
-
-	var loaded:Resource = load( path )
-	if not loaded is GDScript:
-		session.refuse( "not a script", path )
-		return session.record()
-
-	var scr:GDScript = loaded
-	var case:TR_Case = session.instantiate( scr )
-	if case == null:
-		session.refuse( "not a case", path )
-		return session.record()
-
-	await session.run_await( case )
-	return session.record()
-
-
-func run_path_await( path:String ) -> void:
-	_begin( path )
-	await _dispatch_await( path )
-	_seal()
+	var turn := Turn.new()
+	turn.host = run_host
+	turn.tree = scene_tree
+	turn.add_path( path )
+	turn.arm()
+	await turn.idle
+	return turn.one_row()
 
 
 ## Fields the hosts share.
@@ -171,104 +146,6 @@ func _begin( path:String ) -> void:
 	case_path = path
 	hint = Engine.is_editor_hint()
 	flavour = _flavour()
-
-
-func _dispatch_await( path:String ) -> void:
-	if is_dir( path ):
-		await _folder_await( path )
-		return
-
-	if is_strategy_path( path ):
-		await _strategy_await( path )
-		return
-
-	if TR_CaseSession.is_case_path( path ):
-		var ran:TR_CaseSession = await _run_case_path_await( path )
-		_absorb( ran.sections )
-		_take( path.get_file(), Status.PASS, ran.record(), false )
-		return
-
-	runcode = TR_CaseSession.TEST_FAILED
-	_keep( "not a case or strategy" )
-
-
-func _folder_await( folder:String ) -> void:
-	if not _enter( folder ):
-		return
-
-	await _walk_names_await( folder )
-
-
-func _walk_names_await( folder:String ) -> void:
-	for file_name:String in row_files( folder ):
-		var path:String = folder.path_join( file_name )
-		var sub:TR_StrategySession = _child_walk()
-		await sub.run_path_await( path )
-		_absorb( sub.sections )
-		_take( file_name, Status.PASS, sub.record(), false )
-
-	for dir_name:String in _child_dirs( folder ):
-		var path:String = folder.path_join( dir_name )
-		var sub:TR_StrategySession = _child_walk()
-		await sub.run_path_await( path )
-		_absorb( sub.sections )
-		_take( dir_name, Status.PASS, sub.record(), false )
-
-
-func _strategy_await( path:String ) -> void:
-	if not _enter( path ):
-		return
-
-	var body:TR_StrategyScript = _load_strategy( path )
-	if body == null:
-		runcode = TR_CaseSession.TEST_FAILED
-		_keep( "not a strategy" )
-		return
-
-	await _children_await( body, path )
-
-
-func _children_await( body:TR_StrategyScript, path:String ) -> void:
-	for child_v:Variant in body._children():
-		if not child_v is Dictionary:
-			continue
-
-		var child:Dictionary = child_v
-		if child.has( &"skip" ):
-			_keep( str( child.skip ) )
-			continue
-
-		var got:TR_Result = TR_Result.new()
-		if child.get( &"case" ) is TR_Case:
-			var plant:TR_Case = child.case
-			var ran:TR_CaseSession = await _run_body_await( plant, path )
-			got = ran.record()
-			_absorb( ran.sections )
-		elif child.get( &"path" ) is String:
-			var child_path:String = child.path
-			if _case_file( child_path ):
-				var ran_file:TR_CaseSession = await _run_case_path_await( child_path )
-				got = ran_file.record()
-				_absorb( ran_file.sections )
-			else:
-				var sub:TR_StrategySession = _child_walk()
-				await sub.run_path_await( child_path )
-				got = sub.record()
-				_absorb( sub.sections )
-		else:
-			runcode = TR_CaseSession.TEST_FAILED
-			_keep( "child has no case" )
-			continue
-
-		var expect:Status = TR_CaseSession.status_from( child.get( &"expect", Status.PASS ), Status.PASS )
-		var hook_plant:bool = child.get( &"hook_plant", false )
-		_take(
-			str( child.get( &"name", path ) ),
-			expect,
-			got,
-			hook_plant )
-		if not body._accept( child, got.status ):
-			runcode = TR_CaseSession.TEST_FAILED
 
 
 func _case_file( path:String ) -> bool:
@@ -299,23 +176,6 @@ func _load_strategy( path:String ) -> TR_StrategyScript:
 		return made
 
 	return null
-
-
-func _run_case_path_await( path:String ) -> TR_CaseSession:
-	var session:TR_CaseSession = _prepared( path )
-	var body:TR_Case = _instantiate( session, path )
-	if body == null:
-		session.refuse( "not a case", path )
-		return session
-
-	await session.run_await( body )
-	return session
-
-
-func _run_body_await( body:TR_Case, path:String ) -> TR_CaseSession:
-	var session:TR_CaseSession = _prepared( path )
-	await session.run_await( body )
-	return session
 
 
 func _instantiate( session:TR_CaseSession, path:String ) -> TR_Case:
@@ -413,3 +273,440 @@ func _flavour() -> String:
 		return "editor"
 
 	return "unknown"
+
+
+# One queue for every host. Each case starts from [signal _turn] on the main
+# thread. The handler returns without awaiting [method TR_CaseSession.run].
+class Turn:
+	## One finished root path, or one planted body.
+	signal reported( row:TR_Result )
+
+	## The queue has nothing left to start.
+	signal idle
+
+	var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR
+
+	var tree:SceneTree
+
+	## Called before the next root. True skips the roots still queued.
+	var should_stop:Callable = Callable()
+
+	var rows:Array[TR_Result] = []
+
+	var _roots:Array = []
+
+	var _stack:Array = []
+
+	var _case_open:bool = false
+
+	var _queued:bool = false
+
+	var _closed:bool = false
+
+	signal _turn
+
+
+	func _init() -> void:
+		var turn_err: int = _turn.connect( _on_turn )
+		if turn_err != OK:
+			push_error( "turn connect failed (%s)" % error_string( turn_err ) )
+
+
+	func add_path( path:String ) -> void:
+		_roots.append( path )
+
+
+	func add_body( session:TR_CaseSession, case_body:TR_Case ) -> void:
+		var job := _BodyJob.new()
+		job.session = session
+		job.case_body = case_body
+		_roots.append( job )
+
+
+	func arm() -> void:
+		if _queued or _closed:
+			return
+
+		_queued = true
+		_turn.emit.call_deferred()
+
+
+	func one_row() -> TR_Result:
+		if rows.is_empty():
+			var missing := TR_Result.new()
+			missing.status = TR_CaseSession.Status.FAIL
+			missing.runcode = TR_CaseSession.TEST_FAILED
+			missing.reason = "no result"
+			return missing
+
+		return rows[ 0 ]
+
+
+	func _on_turn() -> void:
+		_queued = false
+		if _closed or _case_open:
+			return
+
+		_advance()
+
+
+	func _advance() -> void:
+		while true:
+			if _case_open or _closed:
+				return
+
+			if _stack.is_empty():
+				if not _pull_root():
+					_close()
+					return
+
+				continue
+
+			var frame: _WalkFrame = _stack.back()
+			var op: int = frame.poll( self )
+			if op == _WalkFrame.Op.WAIT:
+				return
+
+			if op != _WalkFrame.Op.POP:
+				continue
+
+			_stack.pop_back()
+			if _stack.is_empty():
+				if frame.report:
+					_emit_row( frame.row )
+
+				continue
+
+			var parent: _WalkFrame = _stack.back()
+			parent.receive( frame )
+
+
+	func _pull_root() -> bool:
+		if _roots.is_empty():
+			return false
+
+		if should_stop.is_valid() and should_stop.call():
+			_roots.clear()
+			return false
+
+		var item: Variant = _roots[ 0 ]
+		_roots.remove_at( 0 )
+		var frame := _WalkFrame.new()
+		frame.report = true
+		if item is String:
+			var path: String = item
+			frame.path = path
+			if TR_StrategySession.is_dir( path ) or TR_StrategySession.is_strategy_path( path ):
+				frame.kind = _WalkFrame.Kind.WALK
+				frame.walk = _make_walk()
+				frame.phase = _WalkFrame.Phase.ENTER
+			else:
+				frame.kind = _WalkFrame.Kind.PLAIN
+				frame.phase = _WalkFrame.Phase.OPEN_CASE
+		elif item is _BodyJob:
+			var job: _BodyJob = item
+			frame.kind = _WalkFrame.Kind.BODY
+			frame.session = job.session
+			frame.case_body = job.case_body
+			frame.phase = _WalkFrame.Phase.OPEN_CASE
+		else:
+			return _pull_root()
+
+		_stack.append( frame )
+		return true
+
+
+	func _make_walk() -> TR_StrategySession:
+		var walk := TR_StrategySession.new()
+		walk.host = host
+		walk.tree = tree
+		return walk
+
+
+	func push_walk( walk:TR_StrategySession, path:String ) -> void:
+		var frame := _WalkFrame.new()
+		frame.kind = _WalkFrame.Kind.WALK
+		frame.walk = walk
+		frame.path = path
+		frame.report = false
+		frame.phase = _WalkFrame.Phase.ENTER
+		_stack.append( frame )
+
+
+	func _launch( session:TR_CaseSession, case_body:TR_Case ) -> void:
+		_case_open = true
+		var err: int = session.finished.connect( _on_case_finished, CONNECT_ONE_SHOT )
+		if err != OK:
+			push_error( "case finished connect failed (%s)" % error_string( err ) )
+			_case_open = false
+			return
+
+		# Await would join this case under the turn.
+		@warning_ignore( "missing_await" )
+		session.run( case_body )
+
+
+	func _on_case_finished() -> void:
+		_case_open = false
+		# The capture's disconnect is still unwinding. The next case waits one frame.
+		if tree != null:
+			var frame_err: int = tree.process_frame.connect( _on_turn, CONNECT_ONE_SHOT )
+			if frame_err != OK:
+				push_error( "turn frame connect failed (%s)" % error_string( frame_err ) )
+				arm()
+			return
+
+		arm()
+
+
+	func _emit_row( row:TR_Result ) -> void:
+		rows.append( row )
+		reported.emit( row )
+
+
+	func _close() -> void:
+		if _closed:
+			return
+
+		_closed = true
+		idle.emit.call_deferred()
+
+
+class _BodyJob:
+	var session:TR_CaseSession
+	var case_body:TR_Case
+
+
+class _WalkFrame:
+	enum Op { CONT, WAIT, POP }
+	enum Phase { ENTER, FILES, DIRS, CHILDREN, OPEN_CASE, AFTER_CASE, AFTER_CHILD, AFTER_NESTED, SEAL }
+	enum Kind { WALK, PLAIN, BODY }
+
+	var kind: int = Kind.WALK
+	var phase: int = Phase.ENTER
+	var walk: TR_StrategySession
+	var path: String = ""
+	var report: bool = false
+	var names: Array[String] = []
+	var index: int = 0
+	var body: TR_StrategyScript
+	var children: Array = []
+	var child_i: int = 0
+	var child: Dictionary = {}
+	var session: TR_CaseSession
+	var case_body: TR_Case
+	var row: TR_Result
+
+
+	func poll( turn:Turn ) -> int:
+		if kind == Kind.PLAIN or kind == Kind.BODY:
+			return _poll_direct( turn )
+
+		return _poll_walk( turn )
+
+
+	func receive( done:_WalkFrame ) -> void:
+		if phase == Phase.FILES or phase == Phase.DIRS:
+			walk._absorb( done.walk.sections )
+			walk._take( done.path.get_file(), TR_CaseSession.Status.PASS, done.row, false )
+			return
+
+		if phase == Phase.AFTER_NESTED:
+			_took_strategy( done.row, done.walk.sections )
+
+
+	func _poll_direct( turn:Turn ) -> int:
+		if phase == Phase.AFTER_CASE:
+			row = session.record()
+			return Op.POP
+
+		if kind == Kind.PLAIN and not _open_plain( turn ):
+			row = session.record()
+			return Op.POP
+
+		phase = Phase.AFTER_CASE
+		turn._launch( session, case_body )
+		return Op.WAIT
+
+
+	func _open_plain( turn:Turn ) -> bool:
+		session = TR_CaseSession.new()
+		session.host = turn.host
+		if turn.tree != null:
+			session.attach_tree( turn.tree )
+		else:
+			session.attach_loop()
+
+		var loaded: Resource = load( path )
+		if not loaded is GDScript:
+			session.refuse( "not a script", path )
+			return false
+
+		var scr: GDScript = loaded
+		case_body = session.instantiate( scr )
+		if case_body == null:
+			session.refuse( "not a case", path )
+			return false
+
+		return true
+
+
+	func _poll_walk( turn:Turn ) -> int:
+		if phase == Phase.ENTER:
+			return _enter( turn )
+
+		if phase == Phase.FILES or phase == Phase.DIRS:
+			return _names( turn )
+
+		if phase == Phase.CHILDREN:
+			return _next_child( turn )
+
+		if phase == Phase.OPEN_CASE:
+			return _open_walk_case( turn )
+
+		if phase == Phase.AFTER_CASE:
+			walk._absorb( session.sections )
+			walk._take( path.get_file(), TR_CaseSession.Status.PASS, session.record(), false )
+			phase = Phase.SEAL
+			return Op.CONT
+
+		if phase == Phase.AFTER_CHILD:
+			_took_strategy( session.record(), session.sections )
+			return Op.CONT
+
+		walk._seal()
+		row = walk.record()
+		return Op.POP
+
+
+	func _enter( _turn:Turn ) -> int:
+		walk._begin( path )
+		if TR_StrategySession.is_dir( path ):
+			if not walk._enter( path ):
+				phase = Phase.SEAL
+				return Op.CONT
+
+			names = TR_StrategySession.row_files( path )
+			index = 0
+			phase = Phase.FILES
+			return Op.CONT
+
+		if TR_StrategySession.is_strategy_path( path ):
+			if not walk._enter( path ):
+				phase = Phase.SEAL
+				return Op.CONT
+
+			body = walk._load_strategy( path )
+			if body == null:
+				walk.runcode = TR_CaseSession.TEST_FAILED
+				walk._keep( "not a strategy" )
+				phase = Phase.SEAL
+				return Op.CONT
+
+			children = body._children()
+			child_i = 0
+			phase = Phase.CHILDREN
+			return Op.CONT
+
+		if TR_CaseSession.is_case_path( path ):
+			phase = Phase.OPEN_CASE
+			return Op.CONT
+
+		walk.runcode = TR_CaseSession.TEST_FAILED
+		walk._keep( "not a case or strategy" )
+		phase = Phase.SEAL
+		return Op.CONT
+
+
+	func _names( turn:Turn ) -> int:
+		if index >= names.size():
+			if phase == Phase.FILES:
+				names = walk._child_dirs( path )
+				index = 0
+				phase = Phase.DIRS
+				return Op.CONT
+
+			phase = Phase.SEAL
+			return Op.CONT
+
+		var child_path: String = path.path_join( names[ index ] )
+		index += 1
+		var sub: TR_StrategySession = walk._child_walk()
+		turn.push_walk( sub, child_path )
+		return Op.CONT
+
+
+	func _next_child( turn:Turn ) -> int:
+		if child_i >= children.size():
+			phase = Phase.SEAL
+			return Op.CONT
+
+		var item: Variant = children[ child_i ]
+		child_i += 1
+		if not item is Dictionary:
+			return Op.CONT
+
+		child = item
+		if child.has( &"skip" ):
+			walk._keep( str( child.skip ) )
+			return Op.CONT
+
+		if child.get( &"case" ) is TR_Case:
+			session = walk._prepared( path )
+			case_body = child.case
+			phase = Phase.AFTER_CHILD
+			turn._launch( session, case_body )
+			return Op.WAIT
+
+		if child.get( &"path" ) is String:
+			var child_path: String = child.path
+			if walk._case_file( child_path ):
+				return _open_strategy_file( turn, child_path )
+
+			phase = Phase.AFTER_NESTED
+			var sub: TR_StrategySession = walk._child_walk()
+			turn.push_walk( sub, child_path )
+			return Op.CONT
+
+		walk.runcode = TR_CaseSession.TEST_FAILED
+		walk._keep( "child has no case" )
+		return Op.CONT
+
+
+	func _open_strategy_file( turn:Turn, child_path:String ) -> int:
+		session = walk._prepared( child_path )
+		case_body = walk._instantiate( session, child_path )
+		if case_body == null:
+			session.refuse( "not a case", child_path )
+			_took_strategy( session.record(), session.sections )
+			return Op.CONT
+
+		phase = Phase.AFTER_CHILD
+		turn._launch( session, case_body )
+		return Op.WAIT
+
+
+	func _took_strategy( got:TR_Result, extra_sections:Array ) -> void:
+		walk._absorb( extra_sections )
+		var expect: TR_CaseSession.Status = TR_CaseSession.status_from( child.get( &"expect", TR_CaseSession.Status.PASS ), TR_CaseSession.Status.PASS )
+		var hook_plant: bool = child.get( &"hook_plant", false )
+		walk._take( str( child.get( &"name", path ) ), expect, got, hook_plant )
+		if body != null and not body._accept( child, got.status ):
+			walk.runcode = TR_CaseSession.TEST_FAILED
+
+		phase = Phase.CHILDREN
+
+
+	func _open_walk_case( turn:Turn ) -> int:
+		session = walk._prepared( path )
+		case_body = walk._instantiate( session, path )
+		if case_body == null:
+			session.refuse( "not a case", path )
+			walk._absorb( session.sections )
+			walk._take( path.get_file(), TR_CaseSession.Status.PASS, session.record(), false )
+			phase = Phase.SEAL
+			return Op.CONT
+
+		phase = Phase.AFTER_CASE
+		turn._launch( session, case_body )
+		return Op.WAIT
