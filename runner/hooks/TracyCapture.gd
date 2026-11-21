@@ -1,7 +1,7 @@
 @tool
 extends TR_Hook
 
-## Capture hook. The runner loads this script and waits on [signal TR_Hook.settled].
+## Capture hook. The runner loads this script, calls [method pre] and [method post], and reads [member retcode].
 ##
 ## [method _pre] runs before setup. [method _post] runs after the procedure,
 ## including a timeout. Paths, the budget, and the phase times come from

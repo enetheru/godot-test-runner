@@ -30,8 +30,8 @@ extends RefCounted
 ## append to [member TR_CaseSession.hooks]. It does not await. The session
 ## loads hook scripts from the options list and from
 ## [member TR_CaseSession.hook_paths] before that call.
-## [method TR_Hook.pre] runs next. The session waits on
-## [signal TR_Hook.settled]. The clock starts after pre, then the three
+## [method TR_Hook.pre] runs next. The session reads
+## [member TR_Hook.retcode]. The clock starts after pre, then the three
 ## calls below. [method TR_Hook.post] runs after those calls, including a
 ## timeout. A non-OK post fails a passing run.
 

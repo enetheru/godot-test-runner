@@ -13,7 +13,7 @@ extends RefCounted
 ## Pass is 1 and fail is 0. A missing return
 ## stays a failure. This record owns the hooks. It loads the scripts named
 ## by the options list and by [member hook_paths], then calls
-## [method TR_Hook.pre] and waits on [signal TR_Hook.settled].
+## [method TR_Hook.pre] and reads [member TR_Hook.retcode].
 ## [method TR_Case._configure] runs after that load and may append another
 ## hook. The budget timer starts after _pre, using
 ## [member budget_s]. [method check] and the [code]TEST_[/code] functions
@@ -1170,7 +1170,7 @@ func _pre() -> bool:
 	_live = []
 	for hook:TR_Hook in hooks:
 		await hook.pre()
-		if hook.get_retcode() != OK:
+		if hook.retcode != OK:
 			status = Status.FAIL
 			runcode = TEST_FAILED
 			extra.hook_pre = true
@@ -1192,7 +1192,7 @@ func _finish() -> void:
 		var hook:TR_Hook = _live[ index ]
 		await hook.post()
 
-		if hook.get_retcode() != OK and runcode == TEST_OK:
+		if hook.retcode != OK and runcode == TEST_OK:
 			status = Status.FAIL
 			runcode = TEST_FAILED
 			extra.hook_post = true
