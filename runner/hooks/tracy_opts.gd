@@ -21,7 +21,7 @@ const PREFIX:String = "plugin/test_runner/hooks/tracy"
 const _OPTS_PATH:String = "res/tracy_opts.tres"
 
 ## Engine bits for [member categories], in flag order.
-## [constant Profiler.CATEGORY_CORE] is bit 10. [constant Profiler.CATEGORY_SCENE_TREE] is bit 23.
+## [constant Profiler.CATEGORY_CORE] is bit 10. [constant Profiler.CATEGORY_OPCODE] is bit 24.
 const CATEGORY_BITS:PackedInt32Array = [
 	Profiler.CATEGORY_CORE,
 	Profiler.CATEGORY_SCRIPT,
@@ -37,6 +37,7 @@ const CATEGORY_BITS:PackedInt32Array = [
 	Profiler.CATEGORY_THREAD,
 	Profiler.CATEGORY_GDEXTENSION,
 	Profiler.CATEGORY_SCENE_TREE,
+	Profiler.CATEGORY_OPCODE,
 ]
 
 ## Engine bits for [member features], in flag order. These are bits 0-9.
@@ -160,11 +161,11 @@ func                        ________PROPERTIES_______              ()->void:pass
 
 
 @export_group( "Record" )
-## Categories recorded for this capture. Every box starts checked.
+## Categories recorded for this capture. Every box starts checked except opcode.
 @export_flags(
 	"core", "script", "physics", "render", "render_gpu", "audio",
 	"nav", "io", "shader", "editor", "net", "thread", "gdextension",
-	"scene_tree",
+	"scene_tree", "opcode",
 ) var categories:int = 0x3FFF:
 	set( value ):
 		if categories == value:
