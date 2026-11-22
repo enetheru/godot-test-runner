@@ -85,6 +85,12 @@ enum Launch {
 	HEADLESS,
 }
 
+## Which hook call is in progress. Pre fills [member _live]. Post ends the case.
+enum Phase {
+	PRE,
+	POST,
+}
+
 ## Short result word: pass, fail, timeout, or refused.
 enum Status {
 	FAIL,
@@ -501,12 +507,6 @@ func _fail_site() -> String:
 	return ""
 
 
-# The checks share one debug line, so a passing comparison is visible without each check formatting it.
-func _logd( msg:String, args:Array = [] ) -> void:
-	var text:String = msg if args.is_empty() else msg % args
-	self.log( Log.Level.DEBUG, text )
-
-
 # [method TEST_EQ] must return a code and also store the miss. This writes the miss.
 func _test_eq( want_v:Variant, got_v:Variant, desc:String = "" ) -> bool:
 	if want_v == got_v:
@@ -677,50 +677,7 @@ func _run_case( case:TR_Case ) -> void:
 	_begin_pre()
 
 
-# The case itself, started after the last pre so it is not under a hook. Posts are kicked at the end so they are not under this call.
-func _begin_body() -> void:
-	harness_mark_msec = Time.get_ticks_msec()
-	_arm()
 
-	var setup_start:int = Time.get_ticks_msec()
-	@warning_ignore("redundant_await")
-	var setup_err:int = await _body._setup()
-	setup_s = ( Time.get_ticks_msec() - setup_start ) / 1000.0
-
-	if status == Status.TIMEOUT:
-		_begin_post()
-		return
-
-	if setup_err != OK:
-		status = Status.SETUP_FAILED
-		runcode = TEST_FAILED
-		_begin_post()
-		return
-
-	runcode = TEST_OK
-
-	var run_start:int = Time.get_ticks_msec()
-	@warning_ignore("redundant_await")
-	var run_err:int = await _body._run_test()
-	run_s = ( Time.get_ticks_msec() - run_start ) / 1000.0
-
-	if status == Status.TIMEOUT:
-		_begin_post()
-		return
-
-	if runcode == TEST_OK:
-		runcode = run_err
-	status = Status.PASS if runcode == TEST_OK else Status.FAIL
-
-	var clean_start:int = Time.get_ticks_msec()
-	@warning_ignore("redundant_await")
-	var clean_err:int = await _body._cleanup()
-	cleanup_s = ( Time.get_ticks_msec() - clean_start ) / 1000.0
-
-	if status != Status.TIMEOUT and clean_err != OK and status == Status.PASS:
-		status = Status.CLEANUP_FAILED
-		runcode = TEST_FAILED
-	_begin_post()
 
 
 ## [param value] is a [enum Status], or a word such as [code]pass[/code] or [code]setup failed[/code].
@@ -1184,7 +1141,8 @@ func _bind_budget_timer( scene_tree:SceneTree ) -> Timer:
 	if prior is Timer:
 		var timer:Timer = prior
 		for conn:Dictionary in timer.timeout.get_connections():
-			timer.timeout.disconnect( conn.callable )
+			var c:Callable = conn.callable
+			timer.timeout.disconnect( c )
 		var adopt:int = timer.timeout.connect( _on_clock )
 		if adopt != OK:
 			push_error( "TR_CaseSession._bind_budget_timer: adopt failed (%s)" % error_string( adopt ) )
@@ -1231,15 +1189,6 @@ func _prepare_budget() -> void:
 	_budget_timer.wait_time = budget_s
 	_budget_timer.start()
 
-
-# The budget covers setup, the procedure, and cleanup. Hook pre has already finished.
-func _arm() -> void:
-	if _budget_timer != null:
-		_budget_timer.paused = false
-		return
-
-	_loop_deadline_msec = Time.get_ticks_msec() + int( budget_s * 1000.0 )
-
 #endregion Open
 
 #region Phases
@@ -1259,7 +1208,56 @@ func _begin_pre() -> void:
 		_begin_body.call_deferred()
 		return
 
-	_kick( hooks, _on_pre_done, true )
+	_process_hooks( hooks, Phase.PRE )
+
+
+# The case itself, started after the last pre so it is not under a hook. Posts are kicked at the end so they are not under this call.
+func _begin_body() -> void:
+	harness_mark_msec = Time.get_ticks_msec()
+	if is_instance_valid(_budget_timer):
+		_budget_timer.paused = false
+	else:
+		_loop_deadline_msec = int(budget_s * 1000) + harness_mark_msec
+
+	var setup_start:int = Time.get_ticks_msec()
+	@warning_ignore("redundant_await")
+	var setup_err:int = await _body._setup()
+	setup_s = ( Time.get_ticks_msec() - setup_start ) / 1000.0
+
+	if status == Status.TIMEOUT:
+		_begin_post()
+		return
+
+	if setup_err != OK:
+		status = Status.SETUP_FAILED
+		runcode = TEST_FAILED
+		_begin_post()
+		return
+
+	runcode = TEST_OK
+
+	var run_start:int = Time.get_ticks_msec()
+	@warning_ignore("redundant_await")
+	var run_err:int = await _body._run_test()
+	run_s = ( Time.get_ticks_msec() - run_start ) / 1000.0
+
+	if status == Status.TIMEOUT:
+		_begin_post()
+		return
+
+	if runcode == TEST_OK:
+		runcode = run_err
+	status = Status.PASS if runcode == TEST_OK else Status.FAIL
+
+	var clean_start:int = Time.get_ticks_msec()
+	@warning_ignore("redundant_await")
+	var clean_err:int = await _body._cleanup()
+	cleanup_s = ( Time.get_ticks_msec() - clean_start ) / 1000.0
+
+	if status != Status.TIMEOUT and clean_err != OK and status == Status.PASS:
+		status = Status.CLEANUP_FAILED
+		runcode = TEST_FAILED
+	_begin_post.call_deferred()
 
 
 # The clock stops before post, so teardown is outside the budget. No live hook means the case can end.
@@ -1270,15 +1268,24 @@ func _begin_post() -> void:
 		finished.emit()
 		return
 
-	_kick( _live, _on_post_done, false )
+	_process_hooks( _live, Phase.POST )
+
+#endregion Phases
 
 
-
-
+#region Hooks
+#MARK: Hooks
+func                        __Hooks__________________              ()->void:pass
+# │ _  _          _
+# │| || |___  ___| |__ ___
+# │| __ / _ \/ _ \ / /(_-<
+# │|_||_\___/\___/_\_\/__/
+# ╰────────────────────────
 
 # The hook is not awaited, so its work is not joined under the case.
 # [signal TR_Hook.done] is connected first so a hook that returns immediately is still counted.
-func _kick( pending:Array[TR_Hook], on_done:Callable, pre_phase:bool ) -> void:
+func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> void:
+	var on_done:Callable = _on_pre_done if phase == Phase.PRE else _on_post_done
 	_hooks_left = pending.size()
 	var started:Array[TR_Hook] = []
 	for hook:TR_Hook in pending:
@@ -1290,12 +1297,13 @@ func _kick( pending:Array[TR_Hook], on_done:Callable, pre_phase:bool ) -> void:
 		started.append( hook )
 
 	for hook:TR_Hook in started:
-		if pre_phase:
+		if phase == Phase.PRE:
 			@warning_ignore( "missing_await" )
 			hook.pre()
 		else:
 			@warning_ignore( "missing_await" )
 			hook.post()
+
 
 # A hook may hold this session. Sections and the card are taken first, then both sides of that link are dropped.
 func _release_hooks() -> void:
@@ -1334,7 +1342,8 @@ func _fill_card() -> void:
 
 	card.visible = card.get_child_count() > 0
 
-#endregion Phases
+#endregion Hooks
+
 
 #region Record - Lines, flavour, and stopping the clock.
 #MARK: Record
@@ -1354,8 +1363,13 @@ func log( level:int, text:String ) -> void:
 		return
 
 	Log.lvl( level, text, self )
-
 	output.append( text )
+
+
+# The checks share one debug line, so a passing comparison is visible without each check formatting it.
+func _logd( msg:String, args:Array = [] ) -> void:
+	var text:String = msg if args.is_empty() else msg % args
+	self.log( Log.Level.DEBUG, text )
 
 
 # A stored line has to reach the report and the hooks. A capture hook may be tracing it.
