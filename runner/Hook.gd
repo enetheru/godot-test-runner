@@ -20,6 +20,10 @@ extends RefCounted
 ## [method TR_Case._configure] may append another hook before pre.
 
 
+## [method pre] or [method post] has stored [member retcode].
+signal done( code:Error )
+
+
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
 # ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
@@ -93,18 +97,20 @@ func bind_host( owner:Object ) -> void:
 	session = owner as TR_CaseSession
 
 
-## Run [method _pre] and store its error in [member retcode].
+## Run [method _pre], store its error in [member retcode], and emit [signal done].
 func pre() -> void:
 	# An override may await. The base declaration cannot say so.
 	@warning_ignore( "redundant_await" )
 	retcode = await _pre()
+	done.emit( retcode )
 
 
-## Run [method _post] and store its error in [member retcode].
+## Run [method _post], store its error in [member retcode], and emit [signal done].
 func post() -> void:
 	# An override may await. The base declaration cannot say so.
 	@warning_ignore( "redundant_await" )
 	retcode = await _post()
+	done.emit( retcode )
 
 
 ## Drop the owner so a hook and a session do not keep each other alive.

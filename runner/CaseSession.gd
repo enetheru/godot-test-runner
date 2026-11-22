@@ -19,9 +19,12 @@ extends RefCounted
 ## [member budget_s]. [method check] and the [code]TEST_[/code] functions
 ## record a miss on this run.
 
+## Level names and the output gate. [method log] and the checks both use it.
 const Log = preload( "uid://br7jtx5cntuan" )
 
+## A check miss. Stored on [member runcode].
 const TEST_FAILED:int = 0
+## A check that passed. Stored on [member runcode].
 const TEST_OK:int = 1
 
 # Lines kept from one case. The dock and the batch share this cap.
@@ -58,6 +61,7 @@ const op_string:PackedStringArray = [
 
 ## Set by the editor menu before Play. The shell passes paths after `--` instead.
 const PATH_ENV:String = "CASE_PATHS"
+## JSON lines from [method report]. The panel reads this path after the process exits.
 const REPORT_ENV:String = "CASE_REPORT"
 ## Absolute project root. A packed run has no [code]res://[/code] directory of its own.
 const PROJECT_ENV:String = "CASE_PROJECT"
@@ -65,6 +69,7 @@ const PROJECT_ENV:String = "CASE_PROJECT"
 ## Default case folder. Discovery reads [method TR_Opts.cases_roots].
 const CASE_ROOT:String = TR_Opts.DEFAULT_CASES_DIR
 
+## Process that owns this record. [enum Launch] is the menu row that starts it.
 enum Host {
 	EDITOR,
 	PLAY,
@@ -107,13 +112,13 @@ var host:Host = Host.EDITOR
 ## Scene tree for a tree host. Null on the script host.
 var tree:SceneTree
 
-## Budget timer. Null on the script host, which counts [signal iterated] instead.
+# Budget timer. Null on the script host, which counts [signal iterated] instead.
 var _budget_timer:Timer
 
-## True when [method attach_loop] installed the script-host budget.
+# True when [method attach_loop] installed the script-host budget.
 var _loop_host:bool = false
 
-## Absolute msec when the script-host budget fires. Zero while that budget is stopped.
+# Absolute msec when the script-host budget fires. Zero while that budget is stopped.
 var _loop_deadline_msec:int = 0
 
 ## True when this run started the main scene and must stop it afterwards.
@@ -155,17 +160,28 @@ var hook_skip:PackedStringArray = PackedStringArray()
 ## When false, the options list is not loaded. A planted session leaves that list on the outer run.
 var load_listed_hooks:bool = true
 
-# Hooks whose pre returned [constant OK]. Post walks this in reverse.
+# Hooks whose pre returned [constant OK]. Post runs these together.
 var _live:Array[TR_Hook] = []
+
+# The case passed to [method run]. The body phase reads it.
+var _body:TR_Case
+
+# Hooks still inside [method TR_Hook.pre] or [method TR_Hook.post].
+var _hooks_left:int = 0
+
+# A pre hook returned non-OK. The body does not start.
+var _hook_failed:bool = false
 
 # >=================================< Timing >=================================<
 
 ## Milliseconds when the clock starts. The capture reads this for its pad.
 var harness_mark_msec:int = 0
 
-## Phase lengths in seconds. Negative until that phase returns.
+## Seconds in [method TR_Case._setup]. Negative until that phase returns.
 var setup_s:float = -1.0
+## Seconds in [method TR_Case._run_test]. Negative until that phase returns.
 var run_s:float = -1.0
+## Seconds in [method TR_Case._cleanup]. Negative until that phase returns.
 var cleanup_s:float = -1.0
 
 # >=================================< Result >=================================<
@@ -207,6 +223,7 @@ signal finished
 #             ███████   ████   ███████ ██   ████    ██    ███████              #
 func                        __________EVENTS_________              ()->void:pass
 
+# A case still running when the budget fires has to fail. A result that is already set must stay.
 func _on_clock() -> void:
 	if status != Status.UNKNOWN:
 		return
@@ -215,6 +232,7 @@ func _on_clock() -> void:
 	_note( "timeout" )
 
 
+# The script host has no [Timer]. [signal iterated] is its budget clock.
 func _on_loop_tick() -> void:
 	if _loop_deadline_msec == 0:
 		return
@@ -223,6 +241,45 @@ func _on_loop_tick() -> void:
 
 	_loop_deadline_msec = 0
 	_on_clock()
+
+
+# The body starts only after every pre has finished, and a failed pre must not start it.
+# The last signal is the first moment both are known.
+func _on_pre_done( code:Error, hook:TR_Hook ) -> void:
+	if code != OK:
+		_hook_failed = true
+	else:
+		_live.append( hook )
+	_hooks_left -= 1
+	if _hooks_left > 0:
+		return
+
+	if _hook_failed:
+		status = Status.FAIL
+		runcode = TEST_FAILED
+		extra.hook_pre = true
+		_note( "hooks._pre() failed" )
+		_close()
+		_release_hooks()
+		finished.emit()
+		return
+
+	_begin_body.call_deferred()
+
+
+# The session must not drop a hook that is still in post. A failed post fails a run that was passing.
+func _on_post_done( code:Error, _hook:TR_Hook ) -> void:
+	if code != OK and runcode == TEST_OK:
+		status = Status.FAIL
+		runcode = TEST_FAILED
+		extra.hook_post = true
+		_note( "hooks._post() failed" )
+	_hooks_left -= 1
+	if _hooks_left > 0:
+		return
+
+	_release_hooks()
+	finished.emit()
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -241,6 +298,7 @@ func                        __Host___________________              ()->void:pass
 # │|_||_\___/__/\__|
 # ╰──────────────────
 
+## A play or editor host has a tree, so the budget is a [Timer] on that tree.
 func attach_tree( scene_tree:SceneTree ) -> void:
 	tree = scene_tree
 	_loop_host = false
@@ -248,6 +306,7 @@ func attach_tree( scene_tree:SceneTree ) -> void:
 	_note_main_scene()
 
 
+## The script host has no tree. Its budget is the main loop's [signal iterated].
 func attach_loop() -> void:
 	tree = null
 	main_scene_started = false
@@ -256,6 +315,7 @@ func attach_loop() -> void:
 	_listen_loop()
 
 
+## A case is either a named native class or a script that extends [TR_Case].
 func instantiate( scr:Script ) -> TR_Case:
 	var native_name:String = str( script_const( scr, "NATIVE", "" ) )
 	if native_name != "":
@@ -401,12 +461,13 @@ func TEST_OP( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> void:
 	_fail()
 
 
+# The public checks return a code. The run itself has to remember the miss.
 func _fail() -> void:
 	runcode = TEST_FAILED
 
 
-## Store [param msg] as a Godot error line and send that line to the editor output.
-## The first line is [code]file:line - message[/code]. Later lines stay as written.
+# Store [param msg] as a Godot error line and send that line to the editor output.
+# The first line is [code]file:line - message[/code]. Later lines stay as written.
 func _note_fail( msg:String ) -> void:
 	var lines:PackedStringArray = msg.split( "\n", false )
 	var head:String = lines[0] if not lines.is_empty() else msg
@@ -426,7 +487,7 @@ func _note_fail( msg:String ) -> void:
 		push_error( shown )
 
 
-## First frame outside this session. [code]res://file.gd:line[/code].
+# First frame outside this session. [code]res://file.gd:line[/code].
 func _fail_site() -> String:
 	var stack:Array = get_stack()
 	for frame:Dictionary in stack:
@@ -440,11 +501,13 @@ func _fail_site() -> String:
 	return ""
 
 
+# The checks share one debug line, so a passing comparison is visible without each check formatting it.
 func _logd( msg:String, args:Array = [] ) -> void:
 	var text:String = msg if args.is_empty() else msg % args
 	self.log( Log.Level.DEBUG, text )
 
 
+# [method TEST_EQ] must return a code and also store the miss. This writes the miss.
 func _test_eq( want_v:Variant, got_v:Variant, desc:String = "" ) -> bool:
 	if want_v == got_v:
 		return true
@@ -456,6 +519,7 @@ func _test_eq( want_v:Variant, got_v:Variant, desc:String = "" ) -> bool:
 	return false
 
 
+# [method TEST_APPROX] must return a code and also store the miss. This writes the miss.
 func _test_approx( want_v:float, got_v:float, desc:String = "" ) -> bool:
 	if is_equal_approx( want_v, got_v ):
 		return true
@@ -467,6 +531,7 @@ func _test_approx( want_v:float, got_v:float, desc:String = "" ) -> bool:
 	return false
 
 
+# [method TEST_TRUE] must return a code and also store the miss. This writes the miss.
 func _test_true( value:Variant, desc:String = "" ) -> bool:
 	if value:
 		return true
@@ -479,6 +544,7 @@ func _test_true( value:Variant, desc:String = "" ) -> bool:
 	return false
 
 
+# [method TEST_FALSE] must return a code and also store the miss. This writes the miss.
 func _test_false( value:Variant, desc:String = "" ) -> bool:
 	if not value:
 		return true
@@ -491,6 +557,7 @@ func _test_false( value:Variant, desc:String = "" ) -> bool:
 	return false
 
 
+# [method TEST_OP] must return a code and also store the miss. This writes the miss.
 func _test_op( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> bool:
 	var op_result:bool = false
 	match op:
@@ -527,6 +594,7 @@ func                        __Run____________________              ()->void:pass
 # │|_|_\\_,_|_||_|
 # ╰────────────────
 
+## The host rejected the case before it ran. The report still needs a row.
 func refuse( why:String, script_path:String = "" ) -> void:
 	_prepare( script_path )
 
@@ -572,6 +640,7 @@ static func run_editor(
 	return row
 
 
+# The dock and a batch share one line cap. The end of a failure has to stay visible.
 static func _cap_output( lines:Array[String] ) -> Array[String]:
 	if lines.size() <= MAX_OUTPUT_LINES:
 		return lines.duplicate()
@@ -585,75 +654,73 @@ static func _cap_output( lines:Array[String] ) -> Array[String]:
 	return capped
 
 
-## The edge the turn listens to. Awaits [method _run_case], then emits
-## [signal finished] once, including when that body returns early.
-## The turn connects to the signal and does not await this call.
+## Starts the case. [signal finished] fires when the case has left, including an early return.
+## This call does not await the hooks or the body.
 func run( case:TR_Case ) -> void:
-	await _run_case( case )
-	finished.emit()
+	_run_case( case )
 
 
-## The case. Returns early when open is refused, hooks fail to load,
-## pre fails, setup times out, or setup fails. The normal path returns
-## after cleanup. This function does not emit [signal finished].
+# This function returns before any hook suspends, so a hook is not its child. The body is a later call.
 func _run_case( case:TR_Case ) -> void:
+	_body = case
 	if not _open( case ):
+		finished.emit()
 		return
 
 	if not _install_hooks():
+		finished.emit()
 		return
 
 	_configure_case( case )
 	_bind_hooks()
 	_prepare_budget()
+	_begin_pre()
 
-	var opened:bool = await _pre()
-	if not opened:
-		return
 
+# The case itself, started after the last pre so it is not under a hook. Posts are kicked at the end so they are not under this call.
+func _begin_body() -> void:
 	harness_mark_msec = Time.get_ticks_msec()
 	_arm()
 
 	var setup_start:int = Time.get_ticks_msec()
 	@warning_ignore("redundant_await")
-	var setup_err:int = await case._setup()
+	var setup_err:int = await _body._setup()
 	setup_s = ( Time.get_ticks_msec() - setup_start ) / 1000.0
 
 	if status == Status.TIMEOUT:
-		await _finish()
+		_begin_post()
 		return
 
 	if setup_err != OK:
 		status = Status.SETUP_FAILED
 		runcode = TEST_FAILED
-		await _finish()
+		_begin_post()
 		return
 
 	runcode = TEST_OK
 
 	var run_start:int = Time.get_ticks_msec()
 	@warning_ignore("redundant_await")
-	var run_err:int = await case._run_test()
+	var run_err:int = await _body._run_test()
 	run_s = ( Time.get_ticks_msec() - run_start ) / 1000.0
 
 	if status == Status.TIMEOUT:
-		await _finish()
+		_begin_post()
 		return
 
 	if runcode == TEST_OK:
 		runcode = run_err
 	status = Status.PASS if runcode == TEST_OK else Status.FAIL
 
-
 	var clean_start:int = Time.get_ticks_msec()
 	@warning_ignore("redundant_await")
-	var clean_err:int = await case._cleanup()
+	var clean_err:int = await _body._cleanup()
 	cleanup_s = ( Time.get_ticks_msec() - clean_start ) / 1000.0
 
 	if status != Status.TIMEOUT and clean_err != OK and status == Status.PASS:
 		status = Status.CLEANUP_FAILED
 		runcode = TEST_FAILED
-	await _finish()
+	_begin_post()
 
 
 ## [param value] is a [enum Status], or a word such as [code]pass[/code] or [code]setup failed[/code].
@@ -723,6 +790,7 @@ static func is_case_path( script_path:String ) -> bool:
 	return is_case_script( scr )
 
 
+## The shell puts paths after `--`. Play passes the same list in [constant PATH_ENV].
 static func case_paths() -> PackedStringArray:
 	var paths:PackedStringArray = _script_paths( OS.get_cmdline_user_args() )
 	if not paths.is_empty():
@@ -734,6 +802,7 @@ static func case_paths() -> PackedStringArray:
 	return _script_paths( from_env.split( ";" ) )
 
 
+## A case flag may live on a base script. The nearest declaration wins.
 static func script_const( scr:Script, key:String, fallback:Variant ) -> Variant:
 	var current:Script = scr
 	while current != null:
@@ -745,6 +814,7 @@ static func script_const( scr:Script, key:String, fallback:Variant ) -> Variant:
 	return fallback
 
 
+## Case flags are bool constants. Anything else is not set.
 static func script_flag( scr:Script, key:String ) -> bool:
 	var found:Variant = script_const( scr, key, false )
 	if found is bool:
@@ -790,6 +860,7 @@ static func launch_batches( paths:PackedStringArray ) -> Array[PackedStringArray
 	return batches
 
 
+## [code]BUDGET_S[/code] may be written as an int. The clock needs seconds.
 static func script_seconds( scr:Script, key:String, fallback:float ) -> float:
 	var found:Variant = script_const( scr, key, fallback )
 	if found is float:
@@ -849,10 +920,12 @@ static func launch_allows( id:Launch, is_case:bool, is_strategy:bool, needs_tree
 	return true
 
 
+## One file for every host. The panel reads it after the process exits.
 static func report_file() -> String:
 	return ProjectSettings.globalize_path( "user://case_report.txt" )
 
 
+## A new batch must not append to the previous process's lines.
 static func clear_report() -> void:
 	var report_path:String = report_file()
 	if not FileAccess.file_exists( report_path ):
@@ -950,6 +1023,7 @@ func                        __Open___________________              ()->void:pass
 # │ \___/| .__/\___|_||_|
 # ╰──────|_|──────────────
 
+# A case that cannot run on this host should refuse before hooks or the clock start.
 func _open( case:TR_Case ) -> bool:
 	var scr:GDScript = case.get_script()
 	var script_path:String = ""
@@ -982,11 +1056,13 @@ func _open( case:TR_Case ) -> bool:
 	return true
 
 
+# Every refused open is a status and a false result, so each flag check can end the same way.
 func _deny( why:String ) -> bool:
 	refuse( why )
 	return false
 
 
+# The report and the trace name need the path and the kind before the case changes the budget.
 func _prepare( script_path:String = "" ) -> void:
 	if flavour == "":
 		flavour = _read_flavour()
@@ -996,11 +1072,13 @@ func _prepare( script_path:String = "" ) -> void:
 	run_kind = _kind_name()
 
 
+# The case sets its budget and may append hooks. That step must finish before any hook runs.
 func _configure_case( case:TR_Case ) -> void:
 	# Void, and not awaited. An override that awaits is outside this step.
 	case._configure()
 
 
+# A missing hook the case asked for fails the run. An optional hook that declines does not.
 func _install_hooks() -> bool:
 	var forced:PackedStringArray = hook_paths.duplicate()
 	var optional:PackedStringArray = PackedStringArray()
@@ -1026,8 +1104,8 @@ func _install_hooks() -> bool:
 	return true
 
 
-## Load [param script_path]. An empty string means the hook declined.
-## Any other string is why it failed. A [TR_Hook] is the instance.
+# Load [param script_path]. An empty string means the hook declined.
+# Any other string is why it failed. A [TR_Hook] is the instance.
 func _spawn_hook( script_path:String, forced:bool ) -> Variant:
 	var gd:GDScript = TR_Opts.script_for( script_path )
 	if gd != null:
@@ -1039,7 +1117,7 @@ func _spawn_hook( script_path:String, forced:bool ) -> Variant:
 	return _spawn_outside( script_path )
 
 
-## A case constant names a script the scan did not keep.
+# A case constant names a script the scan did not keep.
 func _spawn_outside( script_path:String ) -> Variant:
 	var loaded:Resource = load( script_path )
 	if not loaded is GDScript:
@@ -1051,6 +1129,7 @@ func _spawn_outside( script_path:String ) -> Variant:
 	return _hook_from_script( gd, true )
 
 
+# Only a [TR_Hook] belongs on the list. An optional hook may decline without failing the run.
 func _hook_from_script( gd:GDScript, forced:bool ) -> Variant:
 	var made:Variant = gd.new()
 	if not made is TR_Hook:
@@ -1063,6 +1142,7 @@ func _hook_from_script( gd:GDScript, forced:bool ) -> Variant:
 	return hook
 
 
+# The same script must not be loaded twice. A forced path is one the case asked for.
 func _load_hook_paths( seen:Dictionary, paths:PackedStringArray, forced:bool ) -> String:
 	for path:String in paths:
 		if path.is_empty() \
@@ -1092,11 +1172,13 @@ func _load_hook_paths( seen:Dictionary, paths:PackedStringArray, forced:bool ) -
 	return ""
 
 
+# A hook reads the session during pre, so the owner has to be set before the hooks start.
 func _bind_hooks() -> void:
 	for hook:TR_Hook in hooks:
 		hook.bind_host( self )
 
 
+# One clock node outlives the case. The previous timeout must not fire into a freed session.
 func _bind_budget_timer( scene_tree:SceneTree ) -> Timer:
 	var prior:Node = scene_tree.root.get_node_or_null( "CaseClock" )
 	if prior is Timer:
@@ -1121,6 +1203,7 @@ func _bind_budget_timer( scene_tree:SceneTree ) -> Timer:
 	return made
 
 
+# The script host counts [signal iterated] instead of a [Timer]. A second connection would time out twice.
 func _listen_loop() -> void:
 	var loop:MainLoop = Engine.get_main_loop()
 	if loop == null \
@@ -1136,6 +1219,7 @@ func _listen_loop() -> void:
 		push_error( "TR_CaseSession._listen_loop: connect failed (%s)" % error_string( err ) )
 
 
+# The wait is armed before pre, and paused so hook startup is not part of the budget.
 func _prepare_budget() -> void:
 	budget_s = maxf( budget_s, 0.001 )
 	if _budget_timer == null:
@@ -1148,6 +1232,7 @@ func _prepare_budget() -> void:
 	_budget_timer.start()
 
 
+# The budget covers setup, the procedure, and cleanup. Hook pre has already finished.
 func _arm() -> void:
 	if _budget_timer != null:
 		_budget_timer.paused = false
@@ -1166,40 +1251,53 @@ func                        __Phases_________________              ()->void:pass
 # │|_| |_||_\__,_/__/\___/__/
 # ╰───────────────────────────
 
-func _pre() -> bool:
+# Hooks start together so none of them is the parent of the case. An empty list still reaches the body.
+func _begin_pre() -> void:
 	_live = []
-	for hook:TR_Hook in hooks:
-		await hook.pre()
-		if hook.retcode != OK:
-			status = Status.FAIL
-			runcode = TEST_FAILED
-			extra.hook_pre = true
-			_note( "hooks._pre() failed" )
-			_close()
-			_release_hooks()
-			return false
+	_hook_failed = false
+	if hooks.is_empty():
+		_begin_body.call_deferred()
+		return
 
-		_live.append( hook )
-	return true
+	_kick( hooks, _on_pre_done, true )
 
 
-func _finish() -> void:
+# The clock stops before post, so teardown is outside the budget. No live hook means the case can end.
+func _begin_post() -> void:
 	_close()
+	if _live.is_empty():
+		_release_hooks()
+		finished.emit()
+		return
 
-	var index:int = _live.size()
-	while index > 0:
-		index -= 1
-		var hook:TR_Hook = _live[ index ]
-		await hook.post()
+	_kick( _live, _on_post_done, false )
 
-		if hook.retcode != OK and runcode == TEST_OK:
-			status = Status.FAIL
-			runcode = TEST_FAILED
-			extra.hook_post = true
-			_note( "hooks._post() failed" )
 
-	_release_hooks()
 
+
+
+# The hook is not awaited, so its work is not joined under the case.
+# [signal TR_Hook.done] is connected first so a hook that returns immediately is still counted.
+func _kick( pending:Array[TR_Hook], on_done:Callable, pre_phase:bool ) -> void:
+	_hooks_left = pending.size()
+	var started:Array[TR_Hook] = []
+	for hook:TR_Hook in pending:
+		var err:int = hook.done.connect( on_done.bind( hook ), CONNECT_ONE_SHOT )
+		if err != OK:
+			push_error( "TR_CaseSession: hook done connect failed (%s)" % error_string( err ) )
+			on_done.call( ERR_CANT_CONNECT, hook )
+			continue
+		started.append( hook )
+
+	for hook:TR_Hook in started:
+		if pre_phase:
+			@warning_ignore( "missing_await" )
+			hook.pre()
+		else:
+			@warning_ignore( "missing_await" )
+			hook.post()
+
+# A hook may hold this session. Sections and the card are taken first, then both sides of that link are dropped.
 func _release_hooks() -> void:
 	_collect_sections()
 	_fill_card()
@@ -1211,7 +1309,7 @@ func _release_hooks() -> void:
 	card = null
 
 
-## Copy each hook block before [method TR_Hook.release] drops the owner.
+# Copy each hook block before [method TR_Hook.release] drops the owner.
 func _collect_sections() -> void:
 	for hook:TR_Hook in hooks:
 		var got:Variant = hook._section()
@@ -1225,7 +1323,7 @@ func _collect_sections() -> void:
 		sections.append( { &"name": title, &"text": text } )
 
 
-## Each hook may add controls to [member card]. An empty slot stays hidden.
+# Each hook may add controls to [member card]. An empty slot stays hidden.
 func _fill_card() -> void:
 	if card == null \
 	or not is_instance_valid( card ):
@@ -1260,6 +1358,7 @@ func log( level:int, text:String ) -> void:
 	output.append( text )
 
 
+# A stored line has to reach the report and the hooks. A capture hook may be tracing it.
 func _note( text:String ) -> void:
 	output.append( text )
 
@@ -1267,6 +1366,7 @@ func _note( text:String ) -> void:
 		hook._message( text )
 
 
+# Stopping the clock here keeps post and the report out of the budget.
 func _close() -> void:
 	if _budget_timer != null:
 		_budget_timer.paused = true
@@ -1275,6 +1375,7 @@ func _close() -> void:
 	_loop_deadline_msec = 0
 
 
+# [code]NEEDS_MAIN_SCENE[/code] can only be judged once the tree's current scene is known.
 func _note_main_scene() -> void:
 	main_scene_started = false
 	if tree == null \
@@ -1290,6 +1391,7 @@ func _note_main_scene() -> void:
 	main_scene_started = tree.current_scene.scene_file_path == started
 
 
+# The trace name has to tell a template play from an editor play. Feature tags are the only split.
 func _read_flavour() -> String:
 	if OS.has_feature( "template_release" ):
 		return "template_release"
@@ -1303,7 +1405,7 @@ func _read_flavour() -> String:
 	return "unknown"
 
 
-## Token stored in the trace filename. [member flavour] splits the three play rows.
+# Token stored in the trace filename. [member flavour] splits the three play rows.
 func _kind_name() -> String:
 	match host:
 		Host.SCRIPT:
@@ -1332,6 +1434,7 @@ func                        __Paths__________________              ()->void:pass
 # │|_| \__,_|\__|_||_/__/
 # ╰───────────────────────
 
+# Discovery and the shell hand us mixed tokens. Only a project script or a project folder can be a case.
 static func _script_paths( items:PackedStringArray ) -> PackedStringArray:
 	var paths:Array[String] = []
 	for item:String in items:
