@@ -30,7 +30,7 @@ var status:Status = Status.UNKNOWN
 var runcode:int = TR_CaseSession.TEST_FAILED
 
 ## Process that ran this record.
-var host:Host = Host.EDITOR
+var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR
 
 ## [code]editor[/code], [code]template_debug[/code], or [code]template_release[/code].
 var flavour:String = ""
@@ -117,7 +117,7 @@ func show() -> void:
 static func from_run(
 		run_status:Status,
 		run_code:int,
-		run_host:Host,
+		run_host:TR_CaseSession.Host,
 		run_flavour:String,
 		run_hint:bool,
 		run_path:String,

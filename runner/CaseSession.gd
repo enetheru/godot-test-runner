@@ -113,7 +113,7 @@ func                        ________PROPERTIES_______              ()->void:pass
 # >==================================< Host >==================================<
 
 ## Process running this record. [enum Host.EDITOR] until the host replaces it.
-var host:Host = Host.EDITOR
+var host:TR_CaseSession.Host = Host.EDITOR
 
 ## Scene tree for a tree host. Null on the script host.
 var tree:SceneTree
@@ -608,7 +608,7 @@ func refuse( why:String, script_path:String = "" ) -> void:
 static func run_editor(
 			script:GDScript,
 			scene_tree:SceneTree,
-			run_host:Host = Host.EDITOR,
+			run_host:TR_CaseSession.Host = Host.EDITOR,
 			path:String = "",
 			slot:Control = null ) -> TR_Result:
 	var session:TR_CaseSession = new()
@@ -842,7 +842,7 @@ func                        __Report_________________              ()->void:pass
 # ╰────────|_|─────────────────
 
 ## The process [param id] starts. The three play rows are all [constant Host.PLAY].
-static func launch_host( id:Launch ) -> Host:
+static func launch_host( id:Launch ) -> TR_CaseSession.Host:
 	match id:
 		Launch.HEADLESS:
 			return Host.SCRIPT
@@ -858,7 +858,7 @@ static func launch_host( id:Launch ) -> Host:
 ## Editor runs any row. A strategy runs on every other host. [code]EDITOR_ONLY[/code]
 ## stays on the editor. Headless also refuses [code]NEEDS_TREE[/code].
 static func launch_allows( id:Launch, is_case:bool, is_strategy:bool, needs_tree:bool, editor_only:bool ) -> bool:
-	var which:Host = launch_host( id )
+	var which:TR_CaseSession.Host = launch_host( id )
 	if which == Host.EDITOR:
 		return true
 
