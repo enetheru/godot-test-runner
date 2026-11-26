@@ -34,4 +34,4 @@ Opens the options resource in the Inspector. Level lists every ceiling, from Sil
 
 The button on a row runs that script. A click on a script name selects that file in the FileSystem dock.
 
-A right-click on a script, or on a folder, opens the Run As menu. EditorScript runs the scripts under that row. Play and Headless still launch the case scripts.
+A right-click on a script, or on a folder, opens the Run As menu. EditorScript runs the scripts under that row. Play and Headless still launch the case scripts. A right-click on a scene file in the FileSystem dock opens Play Scene In. template_debug and template_release start that scene with `--scene`. Those binaries accept the flag because they were built with path overrides.

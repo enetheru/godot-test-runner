@@ -7,6 +7,7 @@ extends EditorContextMenuPlugin
 ## editor binary, or on a template binary with the reused pack. Headless -s
 ## starts the editor executable with `-s` and waits for its result. Play and
 ## headless share that executable across the paths they are given.
+## A scene file opens Play Scene In. That starts the template with [code]--scene[/code].
 ## [code]OWN_PROCESS[/code] starts a fresh one. The code-editor slot stays
 ## empty. Scripts and folders under the configured cases folder are the
 ## cases. A folder is one strategy walk of the scripts inside it.
@@ -48,8 +49,17 @@ static var set_count: int = 0
 # Paths the popup was built for.
 var _picked: PackedStringArray = PackedStringArray()
 
+# Scene files from the same right-click. Play Scene In starts these.
+var _picked_scenes: PackedStringArray = PackedStringArray()
+
 # The menu parents this after _popup_menu returns. A local would be the only holder until then.
 var _context_popup: PopupMenu
+
+# Same lifetime as [_context_popup], for the scene submenu.
+var _scene_popup: PopupMenu
+
+const _SCENE_DEBUG: int = 1
+const _SCENE_RELEASE: int = 2
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
@@ -67,6 +77,14 @@ func _on_play( id: int ) -> void:
 	launch.call_deferred( id, _picked.duplicate() )
 
 
+func _on_scene( id: int ) -> void:
+	var debug: bool = id == _SCENE_DEBUG
+	for path: String in _picked_scenes:
+		var pid: int = HostLaunch.play_scene( debug, path )
+		if pid < 0:
+			push_error( "menu._on_scene: %s did not start" % path )
+
+
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
 #     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
 #     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
@@ -76,12 +94,21 @@ func                        ________OVERRIDES________              ()->void:pass
 
 func _popup_menu( paths: PackedStringArray ) -> void:
 	var popup := make_run_menu( paths )
-	if popup == null:
+	var scenes := _scene_paths_in( paths )
+	if popup == null and scenes.is_empty():
 		return
 	if is_instance_valid( _context_popup ) and _context_popup.get_parent() == null:
 		_context_popup.queue_free()
 	_context_popup = popup
-	add_context_submenu_item( "Run Case With", popup )
+	if popup != null:
+		add_context_submenu_item( "Run Case With", popup )
+	if is_instance_valid( _scene_popup ) and _scene_popup.get_parent() == null:
+		_scene_popup.queue_free()
+	if scenes.is_empty():
+		_scene_popup = null
+		return
+	_scene_popup = _scene_menu( scenes )
+	add_context_submenu_item( "Play Scene In", _scene_popup )
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -161,6 +188,25 @@ func launch( id: int, paths: PackedStringArray, after_batch: Callable = Callable
 #       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
+
+func _scene_paths_in( paths: PackedStringArray ) -> PackedStringArray:
+	var found := PackedStringArray()
+	for path: String in paths:
+		if path.ends_with( ".tscn" ) or path.ends_with( ".scn" ):
+			var _added: bool = found.append( path )
+	return found
+
+
+func _scene_menu( scenes: PackedStringArray ) -> PopupMenu:
+	_picked_scenes = scenes
+	var popup := PopupMenu.new()
+	popup.add_item( "template_debug", _SCENE_DEBUG )
+	popup.add_item( "template_release", _SCENE_RELEASE )
+	var err := popup.id_pressed.connect( _on_scene )
+	if err != OK:
+		push_error( "menu._scene_menu: connect failed (%s)" % error_string( err ) )
+	return popup
+
 
 func _editor_item_menu( title: String ) -> PopupMenu:
 	_picked = PackedStringArray()

@@ -95,6 +95,22 @@ static func _template( paths: PackedStringArray, debug: bool, output: Array, sho
 	return await _await_process( exe, PackedStringArray( args ), output, should_stop )
 
 
+## Start [param scene_path] in the template binary and leave that process running.
+## [code]--scene[/code] is accepted because this binary was built with path overrides.
+## [code]-1[/code] when the binary is missing.
+static func play_scene( debug: bool, scene_path: String ) -> int:
+	var opts: TR_Opts = TR_Opts.shared() as TR_Opts
+	var which: String = "template_debug" if debug else "template_release"
+	var exe: String = opts.template_debug if debug else opts.template_release
+	if exe == "" or not FileAccess.file_exists( exe ):
+		printerr( "Set %s" % which )
+		return -1
+
+	var project: String = ProjectSettings.globalize_path( "res://" )
+	var args := PackedStringArray( [ "--path", project, "--scene", scene_path ] )
+	return OS.create_process( exe, args )
+
+
 ## Exit code of the script host.
 static func _script_host( paths: PackedStringArray, output: Array, should_stop: Callable ) -> int:
 	_mark_project()
