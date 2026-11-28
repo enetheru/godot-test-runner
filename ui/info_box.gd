@@ -176,6 +176,13 @@ func _fit_block( label:RichTextLabel ) -> void:
 			height = font.get_height( font_size ) * float( label.get_paragraph_count() )
 	if height <= 1.0:
 		return
+
+	# Glyph height leaves out the normal style. A one-line title is clipped
+	# once the card is wide enough that the line no longer wraps.
+	var box:StyleBox = label.get_theme_stylebox( &"normal" )
+	if box != null:
+		height += box.get_minimum_size().y
+
 	if is_equal_approx( label.custom_minimum_size.y, height ) \
 	and label.custom_minimum_size.x == 0.0:
 		return

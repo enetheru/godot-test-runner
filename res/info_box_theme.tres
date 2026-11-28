@@ -23,6 +23,8 @@ content_margin_right = 8.0
 content_margin_bottom = 8.0
 bg_color = Color(0.056, 0.056, 0.056, 1)
 
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_text"]
+
 [resource]
 ResultCard/base_type = &"PanelContainer"
 ResultCard/styles/panel = SubResource("StyleBoxFlat_card")
@@ -32,7 +34,9 @@ ResultLogText/base_type = &"RichTextLabel"
 ResultLogText/colors/error = Color(1, 0.47, 0.42, 1)
 ResultLogText/colors/warning = Color(1, 0.87, 0.4, 1)
 ResultLogText/constants/line_separation = 3
+ResultLogText/styles/normal = SubResource("StyleBoxEmpty_text")
 ResultTitle/base_type = &"RichTextLabel"
 ResultTitle/colors/failed = Color(1, 0.47, 0.42, 1)
 ResultTitle/colors/ok = Color(0.45, 0.95, 0.5, 1)
 ResultTitle/colors/warning = Color(1, 0.87, 0.4, 1)
+ResultTitle/styles/normal = SubResource("StyleBoxEmpty_text")
