@@ -141,10 +141,13 @@ func _on_header_input( event:InputEvent ) -> void:
 
 # Wrapping is on and fit_content is off, so a long line is not a minimum width.
 # The height is measured from the width the card was actually given.
+# The block itself does not scroll. The result list scrolls the whole card.
 func _allow_shrink( label:RichTextLabel ) -> void:
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.fit_content = false
+	label.scroll_active = false
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	label.custom_minimum_size = Vector2.ZERO
 
 
@@ -183,10 +186,12 @@ func _fit_block( label:RichTextLabel ) -> void:
 	if box != null:
 		height += box.get_minimum_size().y
 
-	if is_equal_approx( label.custom_minimum_size.y, height ) \
-	and label.custom_minimum_size.x == 0.0:
-		return
-	label.custom_minimum_size = Vector2( 0, height )
+	if not is_equal_approx( label.custom_minimum_size.y, height ) \
+	or label.custom_minimum_size.x != 0.0:
+		label.custom_minimum_size = Vector2( 0, height )
+
+	# A leftover scroll offset draws the block above its rect and cuts off the tail.
+	label.scroll_to_line( 0 )
 
 
 func _write_log( text:String ) -> void:

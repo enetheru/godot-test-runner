@@ -58,6 +58,7 @@ size_flags_horizontal = 3
 focus_mode = 2
 bbcode_enabled = true
 selection_enabled = true
+scroll_active = false
 autowrap_mode = 3
 
 [node name="Hooks" type="VBoxContainer" parent="Elements" unique_id=2108841207]
