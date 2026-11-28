@@ -25,6 +25,7 @@ enum RowKind {
 	EDITOR = 4,
 	STRATEGY = 8,
 	TOOL = 16,
+	PLAY = 32,
 }
 
 ## In [enum RunKind] order. [code]launch[/code] is a [enum TR_CaseSession.Launch] id.
@@ -334,7 +335,11 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 		if not ResourceLoader.exists( path ):
 			return true
 
-		return ( flags & RowKind.TOOL ) != 0
+		if ( flags & RowKind.TOOL ) == 0:
+			return false
+
+		# Play-only cases stand a region on the played panel.
+		return ( flags & RowKind.PLAY ) == 0
 
 	return TR_CaseSession.launch_allows(
 		kind_id,
@@ -775,6 +780,11 @@ func _file_by_path_under( item:TreeItem, path:String ) -> TreeItem:
 	return null
 
 
+## Drop cached host marks so a saved NEEDS_TREE is read again.
+func drop_kind_cache() -> void:
+	_row_kind.clear()
+
+
 func _row_flags( path:String ) -> int:
 	if _row_kind.has( path ):
 		return _row_kind[path]
@@ -796,6 +806,8 @@ func _row_flags( path:String ) -> int:
 				flags |= RowKind.TREE
 			if TR_CaseSession.script_flag( scr, "EDITOR_ONLY" ):
 				flags |= RowKind.EDITOR
+			if TR_CaseSession.script_flag( scr, "PLAY_ONLY" ):
+				flags |= RowKind.PLAY
 
 	_row_kind[path] = flags
 	return flags

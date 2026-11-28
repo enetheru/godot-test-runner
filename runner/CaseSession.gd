@@ -204,6 +204,9 @@ var reason:String = ""
 ## Lines [method _note] stored for the report.
 var output:Array[String] = []
 
+# Engine errors captured while this case runs.
+var _errors:Logger
+
 ## Hook blocks from [method TR_Hook._section]. Each entry is [code]name[/code] and [code]text[/code].
 var sections:Array = []
 
@@ -674,6 +677,7 @@ func _run_case( case:TR_Case ) -> void:
 	_configure_case( case )
 	_bind_hooks()
 	_prepare_budget()
+	_arm_errors()
 	_begin_pre()
 
 
@@ -701,8 +705,33 @@ static func status_from( value:Variant, fallback:Status = Status.UNKNOWN ) -> St
 	return fallback
 
 
+const _ErrorCapture = preload( "res://addons/enetheru.test-runner/runner/error_capture.gd" )
+
+
+func _arm_errors() -> void:
+	# Script errors go to the engine log. Keep a copy on this case.
+	_errors = _ErrorCapture.new()
+	OS.add_logger( _errors )
+
+
+func _take_errors() -> void:
+	if _errors == null:
+		return
+
+	OS.remove_logger( _errors )
+	var capture:Object = _errors
+	_errors = null
+	var stored:Variant = capture.get( &"lines" )
+	if not stored is Array:
+		return
+
+	for line:Variant in stored:
+		output.append( str( line ) )
+
+
 ## Fields the hosts share.
 func record() -> TR_Result:
+	_take_errors()
 	return TR_Result.from_run(
 			status, runcode, host, flavour, hint, case_path,
 			output, sections, extra, reason )
@@ -1000,6 +1029,10 @@ func _open( case:TR_Case ) -> bool:
 	if script_flag( scr, "EDITOR_ONLY" ) \
 	and host != Host.EDITOR:
 		return _deny( "editor_only" )
+
+	if script_flag( scr, "PLAY_ONLY" ) \
+	and host != Host.PLAY:
+		return _deny( "play_only" )
 
 	if script_flag( scr, "NEEDS_MAIN_SCENE" ) \
 	and not main_scene_started:

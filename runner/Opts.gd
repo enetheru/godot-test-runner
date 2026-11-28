@@ -333,7 +333,8 @@ static func _scan_hook_dir( folder_path:String, depth:int, visited:Dictionary ) 
 
 	var opened:DirAccess = DirAccess.open( folder_path )
 	if opened == null:
-		push_error( "TR_Opts.scan_hooks: missing %s" % folder_path )
+		# A missing folder is not a case failure. The card stays the case result.
+		push_warning( "TR_Opts.scan_hooks: missing %s" % folder_path )
 		return
 
 	var file_names:PackedStringArray = DirAccess.get_files_at( folder_path )

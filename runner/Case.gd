@@ -16,7 +16,7 @@ extends RefCounted
 ## editor builds a placeholder and the session refuses the case.
 ##[br][br]
 ## A case that needs a different host declares that as a constant the
-## session can read: NEEDS_TREE, EDITOR_ONLY, NEEDS_MAIN_SCENE, NATIVE,
+## session can read: NEEDS_TREE, EDITOR_ONLY, PLAY_ONLY, NEEDS_MAIN_SCENE, NATIVE,
 ## BUDGET_S. Absent means no, empty, or five seconds.
 ## [code]OWN_PROCESS[/code] asks the launcher for a fresh executable.
 ## Absent means this case shares the executable. The session and its

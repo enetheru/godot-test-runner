@@ -164,11 +164,18 @@ func _refit_text() -> void:
 
 
 func _fit_block( label:RichTextLabel ) -> void:
-	var host := label.get_parent() as Control
-	var width := host.size.x if host != null else size.x
+	var host:Control = label.get_parent() as Control
+	var width:float = host.size.x if host != null else size.x
 	if width <= 1.0:
 		return
-	var height := label.get_content_height()
+	var height:float = label.get_content_height()
+	if height <= 1.0 and label.get_paragraph_count() > 0:
+		var font:Font = label.get_theme_font( &"normal_font" )
+		var font_size:int = label.get_theme_font_size( &"normal_font_size" )
+		if font != null:
+			height = font.get_height( font_size ) * float( label.get_paragraph_count() )
+	if height <= 1.0:
+		return
 	if is_equal_approx( label.custom_minimum_size.y, height ) \
 	and label.custom_minimum_size.x == 0.0:
 		return

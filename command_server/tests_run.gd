@@ -48,7 +48,7 @@ func get_input_schema() -> Dictionary:
 			},
 			"play": {
 				"type": "string",
-				"description": "Play host. editor, debug, or release is one mode. all runs those three for each test and stops at the first failure. Each result is a card on the Test Runner panel.",
+				"description": "Play host. editor, debug, or release is one mode. all runs EditorScript, the three play hosts, and headless for each test, skipping a host the case does not allow, and stops at the first failure. Each result is a card on the Test Runner panel.",
 				"enum": ["editor", "debug", "release", "all"],
 			},
 		},
@@ -220,7 +220,7 @@ func _show_confirm_dialog(
 	var play_mode:String = str( opts.get( "play", "" ) )
 	if not play_mode.is_empty():
 		mode_line = (
-				"Play mode %s. One case at a time. "
+				"Play mode %s. One host at a time. Cases that can share a process stay together. "
 				+ "Stops at the first failure. Each result is a card on the Test Runner panel."
 		) % play_mode
 	var message:String = (
@@ -281,8 +281,10 @@ func _show_confirm_dialog(
 	dlg.open( plugin, host )
 
 
-# One case, one play host, then the next. The panel paints each card.
-# all is Play Editor, then template_debug, then template_release.
+# One host for every case, then the next host. The panel paints each card.
+# Cases that can share a process stay in one launch.
+# all is EditorScript, Play Editor, template_debug, template_release, then headless.
+# A host the case does not allow is skipped.
 func _begin_play(
 		svc:Service,
 		paths:PackedStringArray,
@@ -312,9 +314,11 @@ func _begin_play(
 		"release":
 			kinds.append( TR_CaseSession.Launch.PLAY_RELEASE )
 		"all":
+			kinds.append( TR_CaseSession.Launch.EDITORSCRIPT )
 			kinds.append( TR_CaseSession.Launch.PLAY_EDITOR )
 			kinds.append( TR_CaseSession.Launch.PLAY_DEBUG )
 			kinds.append( TR_CaseSession.Launch.PLAY_RELEASE )
+			kinds.append( TR_CaseSession.Launch.HEADLESS )
 		_:
 			on_done.call( _ConfirmScript.with_response(
 					"ERROR: bad play '%s'" % play_mode,

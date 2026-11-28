@@ -6,6 +6,10 @@ extends EditorExportPlugin
 ## prefixes when they end with [code]/[/code]. They never apply outside this
 ## addon. [code]*[/code] skips the whole addon. This script and its
 ## [code].uid[/code] are always skipped.
+##
+## Scripts under [code]runner/hooks/[/code] are not referenced by the player
+## scene. They are found by a directory scan. Each [code].gd[/code] in that
+## folder is copied into the pack here, without this script naming them.
 
 # Globs from [code].exportignore[/code]. Cleared and loaded at each export begin.
 var _ignore_patterns:Array[String] = []
@@ -25,6 +29,32 @@ func _export_begin(
 	# Clear so re-exports do not accumulate patterns.
 	_ignore_patterns.clear()
 	_load_ignore_file()
+	_add_hook_scripts()
+
+
+
+func _add_hook_scripts() -> void:
+	# The player scene does not name these scripts. The folder is scanned at run time.
+	var root:String = _addon_root()
+	if root.is_empty():
+		return
+
+	var hooks:String = root.path_join( "../runner/hooks" ).simplify_path()
+	var dir:DirAccess = DirAccess.open( hooks )
+	if dir == null:
+		return
+
+	for file_name:String in dir.get_files():
+		if not file_name.ends_with( ".gd" ):
+			continue
+
+		var path:String = hooks.path_join( file_name )
+		var bytes:PackedByteArray = FileAccess.get_file_as_bytes( path )
+		if bytes.is_empty():
+			continue
+
+		add_file( path, bytes, false )
+
 
 
 func _addon_root() -> String:

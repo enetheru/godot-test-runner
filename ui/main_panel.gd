@@ -97,6 +97,12 @@ var _walks: int = 0
 # Cancel for a dock walk. The case menu keeps its own halt flag.
 var _halt_walk: bool = false
 
+# Command runs one host column at a time and stops on the first miss.
+var _break_on_fail: bool = false
+var _column_kind_id: int = -1
+var _column_fail: String = ""
+var _column_lines: PackedStringArray = PackedStringArray()
+
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
 #             █████   ██    ██ █████   ██ ██  ██    ██    ███████              #
@@ -114,6 +120,8 @@ func _on_run_pressed() -> void:
 			CaseMenu.halt_set = true
 		if CaseMenu.set_count > 0:
 			CaseMenu.halt_set = true
+		# The command flag is cleared here. The walk may still be leaving.
+		_release_run()
 		_apply_run_button()
 		return
 
@@ -377,6 +385,19 @@ func collect_tests() -> Array[TestDef]:
 	return tests
 
 
+func _reveal_card( card:Node ) -> void:
+	# The list grows downward. A miss has to land in view or the passes above hide it.
+	var box:Control = card as Control
+	if box == null:
+		return
+
+	var scroll:ScrollContainer = _info_items.get_parent() as ScrollContainer
+	if scroll == null:
+		return
+
+	scroll.ensure_control_visible( box )
+
+
 func create_info( title:String ) -> InfoBox:
 	var info_box:InfoBox = INFO_BOX.instantiate()
 	_info_items.add_child(info_box)
@@ -417,6 +438,9 @@ func _walk_rows( rows:Array[TreeItem] ) -> bool:
 		# The menu counter can drop after one script. This walk is still open.
 		_apply_run_button()
 		await process_test( file_item )
+		if _break_on_fail and _column_missed( _tests_tree.row_path( file_item ) ):
+			stopped = true
+			break
 
 	_walks = maxi( _walks - 1, 0 )
 	if _walks == 0:
@@ -582,6 +606,8 @@ func _run_loaded( script:GDScript, result:TestResult, slot:Control = null ) -> v
 	else:
 		ran = await TR_StrategySession.run_editor( script, get_tree(), host, script.resource_path )
 	_store_editor_run( script.resource_path, ran )
+	# The command reads the same report file the play hosts write.
+	TR_CaseSession.report( ran )
 	result.retcode = ran.runcode
 	result.status = ran.status
 	result.output = []
@@ -896,7 +922,8 @@ func _run_kind_on_row( item:TreeItem, kind_id:int ) -> void:
 	await _launch_kind( kind_id, files )
 
 
-## Run each path in each play kind, one launch at a time.
+## Run every case on one host, then the next host.
+## Cases that can share a process stay in one launch. [code]OWN_PROCESS[/code] stays alone.
 ## Stops when a result is not a pass. [param on_done] receives the text.
 ## Each launch uses the same card path as the Run button.
 func run_play_set(
@@ -905,31 +932,44 @@ func run_play_set(
 		on_done:Callable
 ) -> void:
 	var lines:PackedStringArray = PackedStringArray()
+	_tests_tree.drop_kind_cache()
 	if _walks > 0 or CaseMenu.set_count > 0:
 		_finish_play( on_done, "ERROR: test runner is already running" )
 		return
+	var items:Array[TreeItem] = []
 	for path:String in paths:
 		var item:TreeItem = _file_for_path( path )
 		if item == null:
 			lines.append( "ERROR: no tree row for %s" % path )
 			_finish_play( on_done, "\n".join( lines ) )
 			return
-		for kind_v:Variant in kind_ids:
-			var kind_id:int = int( kind_v )
-			var kind_name:String = _play_kind_name( kind_id )
-			if not _tests_tree.kind_allows( kind_id, item ):
-				lines.append( "FAIL %s %s play mode does not run this row" % [kind_name, path] )
-				_finish_play( on_done, "\n".join( lines ) )
-				return
-			await _launch_kind( kind_id, [item] )
-			var row:TR_Result = _report_row( path )
-			if row == null \
-			or row.status != Status.PASS \
-			or row.runcode != TR_CaseSession.TEST_OK:
-				lines.append( "FAIL %s %s" % [kind_name, _play_failure( row )] )
-				_finish_play( on_done, "ERROR: TESTS_RUN play stopped\n" + "\n".join( lines ) )
-				return
-			lines.append( "PASS %s %s" % [kind_name, path] )
+		items.append( item )
+	_break_on_fail = true
+	for kind_v:Variant in kind_ids:
+		var kind_id:int = int( kind_v )
+		var files:Array[TreeItem] = []
+		for item:TreeItem in items:
+			if _tests_tree.kind_allows( kind_id, item ):
+				files.append( item )
+		if files.is_empty():
+			continue
+		_column_kind_id = kind_id
+		_column_fail = ""
+		_column_lines = PackedStringArray()
+		var stopped:bool = await _launch_kind( kind_id, files )
+		for line:String in _column_lines:
+			lines.append( line )
+		if not _column_fail.is_empty():
+			lines.append( _column_fail )
+			_break_on_fail = false
+			_finish_play( on_done, "ERROR: TESTS_RUN play stopped\n" + "\n".join( lines ) )
+			return
+		if stopped:
+			_break_on_fail = false
+			_release_run()
+			_finish_play( on_done, "ERROR: TESTS_RUN play cancelled" )
+			return
+	_break_on_fail = false
 	var done:String = "OK: TESTS_RUN play complete"
 	if lines.size() > 0:
 		done = "OK: TESTS_RUN play complete\n" + "\n".join( lines )
@@ -937,9 +977,47 @@ func run_play_set(
 
 
 # The command callback is not a coroutine. This is the hand-back.
+func _release_run() -> void:
+	if is_instance_valid( _service ):
+		_service.is_running = false
+
+
 func _finish_play( on_done:Callable, text:String ) -> void:
+	_release_run()
 	if on_done.is_valid():
 		on_done.call( text )
+
+
+# Record passes up to the first miss. A miss stops the next batch.
+func _column_missed( path:String ) -> bool:
+	return _column_record( _column_kind_id, path, _report_row( path ) )
+
+
+func _watch_column( kind_id:int, paths:PackedStringArray, rows:Array[TR_Result] ) -> void:
+	var by_path:Dictionary = {}
+	for row:TR_Result in rows:
+		if row.path != "":
+			by_path[row.path] = row
+	for path:String in paths:
+		var row:TR_Result = null
+		if by_path.has( path ):
+			row = by_path[path]
+		if _column_record( kind_id, path, row ):
+			CaseMenu.halt_set = true
+			_halt_walk = true
+			return
+
+
+func _column_record( kind_id:int, path:String, row:TR_Result ) -> bool:
+	var kind_name:String = _play_kind_name( kind_id )
+	var passed:bool = row != null \
+			and row.status == Status.PASS \
+			and row.runcode == TR_CaseSession.TEST_OK
+	if not passed:
+		_column_fail = "FAIL %s %s" % [ kind_name, _play_failure( row ) ]
+		return true
+	_column_lines.append( "PASS %s %s" % [ kind_name, path ] )
+	return false
 
 
 func _file_for_path( script_path:String ) -> TreeItem:
@@ -971,12 +1049,16 @@ func _play_failure( row:TR_Result ) -> String:
 
 func _play_kind_name( kind_id:int ) -> String:
 	match kind_id:
+		TR_CaseSession.Launch.EDITORSCRIPT:
+			return "EditorScript"
 		TR_CaseSession.Launch.PLAY_EDITOR:
 			return "Play Editor"
 		TR_CaseSession.Launch.PLAY_DEBUG:
 			return "template_debug"
 		TR_CaseSession.Launch.PLAY_RELEASE:
 			return "template_release"
+		TR_CaseSession.Launch.HEADLESS:
+			return "headless"
 		_:
 			return str( kind_id )
 
@@ -1012,11 +1094,13 @@ func _launch_kind( kind_id:int, files:Array[TreeItem] ) -> bool:
 
 
 func _apply_report( kind_id:int, paths:PackedStringArray ) -> void:
+	var rows:Array[TR_Result] = []
 	var seen:Dictionary = {}
 	for row:TR_Result in TR_CaseSession.load_report():
 		if row.path == "":
 			continue
 
+		rows.append( row )
 		row.show()
 		await _card_for_case( kind_id, row )
 		seen[row.path] = true
@@ -1031,8 +1115,11 @@ func _apply_report( kind_id:int, paths:PackedStringArray ) -> void:
 		missing.runcode = TR_CaseSession.TEST_FAILED
 		missing.reason = "No result."
 		missing.output.append( missing.reason )
+		rows.append( missing )
 		missing.show()
 		await _card_for_case( kind_id, missing )
+	if _break_on_fail:
+		_watch_column( kind_id, paths, rows )
 
 
 ## One card for a play or headless case. A failure log is the reason. A pass log follows the editor level rule.
@@ -1081,6 +1168,8 @@ func _card_for_case( kind_id:int, row:TR_Result ) -> void:
 	elif Log.allows( _test_lvl, Log.Level.INFO ):
 		info_text = "\n".join( PackedStringArray( row.output ) )
 	info_box.set_content( word, info_text )
+	if not passed:
+		_reveal_card( info_box )
 
 	if item == null:
 		return
@@ -1160,3 +1249,5 @@ func _finish_editor(
 	_tests_tree.set_status( item, status )
 	if info_box != null:
 		info_box.set_content( label, info_text )
+		if status == TestTree.Status.FAILED:
+			_reveal_card( info_box )
