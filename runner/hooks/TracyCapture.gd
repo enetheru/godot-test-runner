@@ -1371,15 +1371,15 @@ func _crop_trace() -> Error:
 		return OK
 	var scripts:String = _tracy_script_dir()
 	if scripts.is_empty():
-		session.log( Log.Level.WARNING, "tracy python scripts were not found. Set TRACY_SCRIPTS to that folder.")
-		return ERR_FILE_NOT_FOUND
+		session.log( Log.Level.WARNING, "tracy python scripts were not found. Raw capture left at " + _trace_path )
+		return OK
 
 	# Temps stay out of the project. A new file under res:// reloads the editor
 	# script that is still waiting on this run.
 	var work:String = _crop_dir()
 	if work.is_empty():
-		session._note( "could not create the crop folder" )
-		return ERR_CANT_CREATE
+		session.log( Log.Level.WARNING, "could not create the crop folder. Raw capture left at " + _trace_path )
+		return OK
 	var trimmed:String = work.path_join( _trace_path.get_file() + ".tail" )
 	var tight:String = work.path_join( _trace_path.get_file() + ".tight" )
 	var trim_code:Error = _run_tracy_script(python, scripts.path_join("trim_tracy_tail.py"), PackedStringArray([
@@ -1388,7 +1388,8 @@ func _crop_trace() -> Error:
 	if trim_code != OK:
 		_drop_file(trimmed)
 		_drop_file(tight)
-		return trim_code
+		session.log( Log.Level.WARNING, "trim left the raw capture at " + _trace_path )
+		return OK
 
 	var shift_code:Error = _run_tracy_script(python, scripts.path_join("shift_tracy_start.py"), PackedStringArray([
 		trimmed, "--trim-init", "-o", tight, "--force",
@@ -1396,12 +1397,14 @@ func _crop_trace() -> Error:
 	_drop_file(trimmed)
 	if shift_code != OK:
 		_drop_file(tight)
-		return shift_code
+		session.log( Log.Level.WARNING, "shift left the raw capture at " + _trace_path )
+		return OK
 
 	var installed:Error = _install_cropped(tight)
 	if installed != OK:
 		_drop_file(tight)
-		return installed
+		session.log( Log.Level.WARNING, "cropped capture was not installed. Raw file left at " + _trace_path )
+		return OK
 	return OK
 
 
@@ -1433,7 +1436,7 @@ func _run_tracy_script(python:String, script:String, args:PackedStringArray) -> 
 		var note:String = _crop_note( text )
 		if not note.is_empty():
 			detail += "\n" + note
-		session._note( detail )
+		session.log( Log.Level.WARNING, detail )
 		return ERR_SCRIPT_FAILED
 	if not text.is_empty():
 		session.log( Log.Level.NOTICE, _crop_note(text))

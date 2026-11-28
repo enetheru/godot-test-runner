@@ -73,7 +73,7 @@ static func string_arg( arguments:Dictionary, key:StringName, default_v:String =
 	return str( v ) if v != null else default_v
 
 
-## Parse trailing flag tokens: level= / lvl=, and parallel.
+## Parse trailing flag tokens: level= / lvl=, parallel, and play=.
 ## Returns remaining positional tokens plus the flags.
 static func parse_flags( args:String ) -> Dictionary:
 	var tokens:PackedStringArray = args.strip_edges().split( " ", false )
@@ -82,6 +82,8 @@ static func parse_flags( args:String ) -> Dictionary:
 	var lvl_set:bool = false
 	var parallel_set:bool = false
 	var parallel:bool = false
+	var play_set:bool = false
+	var play:String = ""
 
 	for t:String in tokens:
 		var low:String = t.to_lower()
@@ -106,6 +108,15 @@ static func parse_flags( args:String ) -> Dictionary:
 			parallel_set = true
 		elif low.begins_with( "parallel=" ):
 			return { &"error": "ERROR: bad flag token '%s'" % t }
+		elif low.begins_with( "play=" ):
+			var which:String = low.substr( low.find( "=" ) + 1 )
+			if which != "editor" and which != "debug" \
+					and which != "release" and which != "all":
+				return { &"error": "ERROR: bad play '%s' (editor|debug|release|all)" % which }
+			if play_set and play != which:
+				return { &"error": "ERROR: play given twice" }
+			play = which
+			play_set = true
 		else:
 			positional.append( t )
 
@@ -115,4 +126,6 @@ static func parse_flags( args:String ) -> Dictionary:
 		&"parallel": parallel,
 		&"lvl_set": lvl_set,
 		&"parallel_set": parallel_set,
+		&"play": play,
+		&"play_set": play_set,
 	}

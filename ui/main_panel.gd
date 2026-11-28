@@ -896,6 +896,91 @@ func _run_kind_on_row( item:TreeItem, kind_id:int ) -> void:
 	await _launch_kind( kind_id, files )
 
 
+## Run each path in each play kind, one launch at a time.
+## Stops when a result is not a pass. [param on_done] receives the text.
+## Each launch uses the same card path as the Run button.
+func run_play_set(
+		paths:PackedStringArray,
+		kind_ids:Array,
+		on_done:Callable
+) -> void:
+	var lines:PackedStringArray = PackedStringArray()
+	if _walks > 0 or CaseMenu.set_count > 0:
+		_finish_play( on_done, "ERROR: test runner is already running" )
+		return
+	for path:String in paths:
+		var item:TreeItem = _file_for_path( path )
+		if item == null:
+			lines.append( "ERROR: no tree row for %s" % path )
+			_finish_play( on_done, "\n".join( lines ) )
+			return
+		for kind_v:Variant in kind_ids:
+			var kind_id:int = int( kind_v )
+			var kind_name:String = _play_kind_name( kind_id )
+			if not _tests_tree.kind_allows( kind_id, item ):
+				lines.append( "FAIL %s %s play mode does not run this row" % [kind_name, path] )
+				_finish_play( on_done, "\n".join( lines ) )
+				return
+			await _launch_kind( kind_id, [item] )
+			var row:TR_Result = _report_row( path )
+			if row == null \
+			or row.status != Status.PASS \
+			or row.runcode != TR_CaseSession.TEST_OK:
+				lines.append( "FAIL %s %s" % [kind_name, _play_failure( row )] )
+				_finish_play( on_done, "ERROR: TESTS_RUN play stopped\n" + "\n".join( lines ) )
+				return
+			lines.append( "PASS %s %s" % [kind_name, path] )
+	var done:String = "OK: TESTS_RUN play complete"
+	if lines.size() > 0:
+		done = "OK: TESTS_RUN play complete\n" + "\n".join( lines )
+	_finish_play( on_done, done )
+
+
+# The command callback is not a coroutine. This is the hand-back.
+func _finish_play( on_done:Callable, text:String ) -> void:
+	if on_done.is_valid():
+		on_done.call( text )
+
+
+func _file_for_path( script_path:String ) -> TreeItem:
+	var root:TreeItem = _tests_tree.get_root()
+	if root == null:
+		return null
+	for item:TreeItem in _tests_tree.files_under( root ):
+		if _tests_tree.row_path( item ) == script_path:
+			return item
+	return null
+
+
+func _report_row( script_path:String ) -> TR_Result:
+	var found:TR_Result = null
+	for row:TR_Result in TR_CaseSession.load_report():
+		if row.path == script_path:
+			found = row
+	return found
+
+
+func _play_failure( row:TR_Result ) -> String:
+	if row == null:
+		return "no result"
+	var text:String = row.line()
+	if row.output.is_empty():
+		return text
+	return text + "\n" + "\n".join( row.output )
+
+
+func _play_kind_name( kind_id:int ) -> String:
+	match kind_id:
+		TR_CaseSession.Launch.PLAY_EDITOR:
+			return "Play Editor"
+		TR_CaseSession.Launch.PLAY_DEBUG:
+			return "template_debug"
+		TR_CaseSession.Launch.PLAY_RELEASE:
+			return "template_release"
+		_:
+			return str( kind_id )
+
+
 ## True when Cancel stopped this kind. Every id starts in [method CaseMenu.launch].
 func _launch_kind( kind_id:int, files:Array[TreeItem] ) -> bool:
 	if _run_menu == null:

@@ -3,7 +3,7 @@ extends RefCounted
 
 ## Start one play or headless batch.
 ##
-## Play Editor starts the player scene in this editor. A template row launches
+## Play Editor starts this executable on the player scene. A template row launches
 ## the configured binary with the reused pack. Headless starts this executable
 ## with [code]-s[/code]. The editor keeps processing while that child runs.
 ## The report file is cleared first. [code]CASE_REPORT[/code]
@@ -38,7 +38,10 @@ static func _start_host( id: int, paths: PackedStringArray, should_stop: Callabl
 	var ok: bool = false
 	match id:
 		TR_CaseSession.Launch.PLAY_EDITOR:
-			ok = _play( paths )
+			var play_code: int = await _play( paths, output, should_stop )
+			ok = play_code >= 0
+			if ok:
+				summary = "play editor exit %d" % play_code
 
 		TR_CaseSession.Launch.PLAY_DEBUG:
 			var debug_code: int = await _template( paths, true, output, should_stop )
@@ -65,12 +68,22 @@ static func _start_host( id: int, paths: PackedStringArray, should_stop: Callabl
 	}
 
 
-static func _play( paths: PackedStringArray ) -> bool:
+## Exit code of this executable running the player scene.
+## [code]-1[/code] when the process does not start.
+## One process. The editor Run Instances count is not used.
+static func _play( paths: PackedStringArray, output: Array, should_stop: Callable ) -> int:
 	_mark_project()
-	OS.set_environment( CaseSessionScript.PATH_ENV, ";".join( paths ) )
-	EditorInterface.play_custom_scene( PLAYER_SCENE )
-	OS.unset_environment( CaseSessionScript.PATH_ENV )
-	return true
+	var args: Array[String] = [
+		"--path",
+		ProjectSettings.globalize_path( "res://" ),
+		"--scene",
+		PLAYER_SCENE,
+		"--",
+	]
+	for path: String in paths:
+		args.append( path )
+
+	return await _await_process( OS.get_executable_path(), PackedStringArray( args ), output, should_stop )
 
 
 ## Exit code of the template. [code]-1[/code] when the binary or the pack is missing.

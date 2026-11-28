@@ -18,11 +18,11 @@ func get_command_name() -> String:
 
 
 func get_description() -> String:
-	return "Confirm-and-run tests or case scripts (all | group:Name | path | file) [level=<notice|info|debug|trace>] [parallel]."
+	return "Confirm-and-run tests or case scripts (all | group:Name | path | file) [level=<notice|info|debug|trace>] [parallel] [play=editor|debug|release|all]."
 
 
 func get_usage() -> String:
-	return "TESTS_RUN <all|group:Name|res://path.gd|file.gd> [level=<notice|info|debug|trace>] [parallel]"
+	return "TESTS_RUN <all|group:Name|res://path.gd|file.gd> [level=<notice|info|debug|trace>] [parallel] [play=editor|debug|release|all]"
 
 
 func is_privileged() -> bool:
@@ -45,6 +45,11 @@ func get_input_schema() -> Dictionary:
 			"parallel": {
 				"type": "boolean",
 				"description": "Launch every suite without awaiting the previous.",
+			},
+			"play": {
+				"type": "string",
+				"description": "Play host. editor, debug, or release is one mode. all runs those three for each test and stops at the first failure. Each result is a card on the Test Runner panel.",
+				"enum": ["editor", "debug", "release", "all"],
 			},
 		},
 		"required": ["target"],
@@ -69,6 +74,8 @@ func arguments_from_line( line:String, _tail:String ) -> Dictionary:
 		out[&"level"] = parsed.get( &"lvl", -1 )
 	if parsed.get( &"parallel_set", false ):
 		out[&"parallel"] = parsed.get( &"parallel", false )
+	if parsed.get( &"play_set", false ):
+		out[&"play"] = parsed.get( &"play", "" )
 	return out
 
 
@@ -148,6 +155,14 @@ func _begin_parsed(
 		opts["lvl"] = level
 	if parsed.has( &"parallel" ) or parsed.has( "parallel" ):
 		opts["parallel"] = Common.bool_arg( parsed, &"parallel", false )
+	var play:String = ""
+	if parsed.has( &"play" ) or parsed.has( "play" ):
+		play = Common.string_arg( parsed, &"play", "" )
+	if not play.is_empty() and opts.get( "parallel", false ):
+		on_done.call( "ERROR: play runs one case at a time" )
+		return
+	if not play.is_empty():
+		opts["play"] = play
 
 	var use_lvl:int = svc.lvl
 	var got_lvl:Variant = opts.get( "lvl", use_lvl )
@@ -166,6 +181,8 @@ func _begin_parsed(
 			Log.level_name( use_lvl ),
 			str( use_p ),
 	]
+	if not play.is_empty():
+		label += " play=%s" % play
 	_toast( "Command Server: TESTS_RUN awaiting approval", label )
 	_show_confirm_dialog( plugin, svc, paths, opts, label, on_done )
 
@@ -200,6 +217,12 @@ func _show_confirm_dialog(
 			if opts.get( "parallel", false )
 			else "Runs sequentially on the editor main thread (default)."
 	)
+	var play_mode:String = str( opts.get( "play", "" ) )
+	if not play_mode.is_empty():
+		mode_line = (
+				"Play mode %s. One case at a time. "
+				+ "Stops at the first failure. Each result is a card on the Test Runner panel."
+		) % play_mode
 	var message:String = (
 			"A remote client requested TESTS_RUN.\n"
 			+ "%s\n\n"
@@ -233,6 +256,9 @@ func _show_confirm_dialog(
 							"ERROR: " + busy,
 							response ) )
 					return
+				if not play_mode.is_empty():
+					_begin_play( svc, paths, play_mode, response, on_done )
+					return
 				# Snapshot the existing session_logger ring. Do NOT OS.add_logger —
 				# a second Logger around @tool TR_Base batches deadlocked / crashed.
 				var bus:RefCounted = _event_bus( plugin )
@@ -253,6 +279,59 @@ func _show_confirm_dialog(
 				)
 	)
 	dlg.open( plugin, host )
+
+
+# One case, one play host, then the next. The panel paints each card.
+# all is Play Editor, then template_debug, then template_release.
+func _begin_play(
+		svc:Service,
+		paths:PackedStringArray,
+		play_mode:String,
+		response:String,
+		on_done:Callable
+) -> void:
+	var runner:Object = Common.find_test_runner_plugin()
+	if runner == null:
+		on_done.call( _ConfirmScript.with_response(
+				"ERROR: Test Runner plugin is not loaded",
+				response ) )
+		return
+	var panel:Node = runner.get( &"main_panel_instance" )
+	if panel == null or not panel.has_method( &"run_play_set" ):
+		on_done.call( _ConfirmScript.with_response(
+				"ERROR: Test Runner panel cannot run play",
+				response ) )
+		return
+
+	var kinds:Array[int] = []
+	match play_mode:
+		"editor":
+			kinds.append( TR_CaseSession.Launch.PLAY_EDITOR )
+		"debug":
+			kinds.append( TR_CaseSession.Launch.PLAY_DEBUG )
+		"release":
+			kinds.append( TR_CaseSession.Launch.PLAY_RELEASE )
+		"all":
+			kinds.append( TR_CaseSession.Launch.PLAY_EDITOR )
+			kinds.append( TR_CaseSession.Launch.PLAY_DEBUG )
+			kinds.append( TR_CaseSession.Launch.PLAY_RELEASE )
+		_:
+			on_done.call( _ConfirmScript.with_response(
+					"ERROR: bad play '%s'" % play_mode,
+					response ) )
+			return
+
+	svc.is_running = true
+	# The panel owns the await. A bare call from this callback would stop at the first wait.
+	panel.call_deferred(
+			&"run_play_set",
+			paths,
+			kinds,
+			func( text:String ) -> void:
+				if is_instance_valid( svc ):
+					svc.is_running = false
+				on_done.call( _ConfirmScript.with_response( text, response ) )
+	)
 
 
 func _event_bus( plugin:EditorPlugin ) -> RefCounted:

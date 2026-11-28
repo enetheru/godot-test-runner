@@ -267,7 +267,7 @@ static func _emit_set_changed() -> void:
 func _start_process( id: int, paths: PackedStringArray ) -> bool:
 	var ran: Dictionary = await HostLaunch.start( id, paths, _should_halt )
 	var started: bool = ran.ok
-	if started and id != TR_CaseSession.Launch.PLAY_EDITOR:
+	if started:
 		var output: Array = []
 		var stored: Variant = ran.output
 		if stored is Array:
@@ -277,14 +277,7 @@ func _start_process( id: int, paths: PackedStringArray ) -> bool:
 
 
 func _start_and_wait( id: int, batch: PackedStringArray ) -> bool:
-	var started: bool = await _start_process( id, batch )
-	if id == TR_CaseSession.Launch.PLAY_EDITOR and started:
-		var played: bool = await _wait_for_play()
-		if played:
-			_toast( "Play Editor finished" )
-		else:
-			started = false
-	return started
+	return await _start_process( id, batch )
 
 
 func _should_halt() -> bool:
@@ -293,30 +286,6 @@ func _should_halt() -> bool:
 
 func _print_batch( _id: int, _paths: PackedStringArray ) -> void:
 	_print_report()
-
-
-## True when the game was seen running. False when it never started.
-func _wait_for_play() -> bool:
-	var base: Control = EditorInterface.get_base_control()
-	var scene_tree: SceneTree = base.get_tree()
-	if scene_tree == null:
-		return false
-
-	var deadline: int = Time.get_ticks_msec() + 8000
-	while not EditorInterface.is_playing_scene() and Time.get_ticks_msec() < deadline:
-		if halt_set:
-			return false
-
-		await scene_tree.process_frame
-
-	var played: bool = EditorInterface.is_playing_scene()
-	while EditorInterface.is_playing_scene():
-		if halt_set:
-			EditorInterface.stop_playing_scene()
-
-		await scene_tree.process_frame
-
-	return played
 
 
 func _case_paths_in( paths: PackedStringArray ) -> PackedStringArray:

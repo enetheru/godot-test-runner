@@ -747,7 +747,7 @@ static func is_case_path( script_path:String ) -> bool:
 	return is_case_script( scr )
 
 
-## The shell puts paths after `--`. Play passes the same list in [constant PATH_ENV].
+## The shell puts paths after `--`. [constant PATH_ENV] is that list when the shell did not.
 static func case_paths() -> PackedStringArray:
 	var paths:PackedStringArray = _script_paths( OS.get_cmdline_user_args() )
 	if not paths.is_empty():

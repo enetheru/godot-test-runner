@@ -22,18 +22,18 @@ theme_override_constants/separation = 6
 [node name="Label" type="RichTextLabel" parent="Elements" unique_id=1948266545]
 theme_type_variation = &"ResultTitle"
 layout_mode = 2
+size_flags_horizontal = 3
 bbcode_enabled = true
 text = "Title"
-fit_content = true
 scroll_active = false
-autowrap_mode = 0
+autowrap_mode = 3
 
 [node name="Path" type="RichTextLabel" parent="Elements" unique_id=2108841206]
 visible = false
 theme_type_variation = &"ResultLogText"
 layout_mode = 2
+size_flags_horizontal = 3
 bbcode_enabled = true
-fit_content = true
 scroll_active = false
 autowrap_mode = 3
 
@@ -41,8 +41,8 @@ autowrap_mode = 3
 visible = false
 theme_type_variation = &"ResultLogText"
 layout_mode = 2
+size_flags_horizontal = 3
 bbcode_enabled = true
-fit_content = true
 scroll_active = false
 autowrap_mode = 3
 
@@ -54,10 +54,11 @@ size_flags_horizontal = 3
 [node name="RichTextLabel" type="RichTextLabel" parent="Elements/Log" unique_id=1366469820]
 theme_type_variation = &"ResultLogText"
 layout_mode = 2
+size_flags_horizontal = 3
 focus_mode = 2
 bbcode_enabled = true
-fit_content = true
 selection_enabled = true
+autowrap_mode = 3
 
 [node name="Hooks" type="VBoxContainer" parent="Elements" unique_id=2108841207]
 visible = false

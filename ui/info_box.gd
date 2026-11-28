@@ -33,6 +33,14 @@ var _description_open:bool = false
 
 
 func _ready() -> void:
+	# fit_content with wrapping off reports the whole line as the minimum
+	# width. The split then cannot leave the test tree enough room.
+	_allow_shrink( _label )
+	_allow_shrink( _path_label )
+	_allow_shrink( _description )
+	_allow_shrink( _rtl )
+	if not resized.is_connected( _refit_text ):
+		resized.connect( _refit_text )
 	if not _rtl.meta_clicked.is_connected( _on_log_meta ):
 		@warning_ignore( "return_value_discarded" )
 		_rtl.meta_clicked.connect( _on_log_meta )
@@ -52,6 +60,7 @@ func hook_slot() -> Control:
 func set_title( new_title:String ) -> void:
 	_title = new_title
 	_paint_header()
+	_queue_refit()
 
 
 ## Status word on the card, log in the well under it.
@@ -60,6 +69,7 @@ func set_content( status:String, text:String ) -> void:
 	set_meta( &"run_status", status )
 	_paint_header()
 	_write_log( text )
+	_queue_refit()
 
 
 ## Store [param text] and keep the extra block closed. The header opens it.
@@ -70,6 +80,7 @@ func set_description( text:String ) -> void:
 	if _description_body != "":
 		_description.append_text( _description_body )
 	_paint_header()
+	_queue_refit()
 
 
 ## Store the case [param path] with the description. The header opens it.
@@ -81,6 +92,7 @@ func set_script_path( path:String ) -> void:
 		var tint:String = _bb_color( _path_label.get_theme_color( &"default_color" ) )
 		_path_label.append_text( "[url=\"%s\"][color=%s]%s[/color][/url]" % [ _script_path, tint, _script_path ] )
 	_paint_header()
+	_queue_refit()
 
 
 func _close_extra() -> void:
@@ -123,7 +135,44 @@ func _on_header_input( event:InputEvent ) -> void:
 	_path_label.visible = _description_open and _script_path != ""
 	_description.visible = _description_open and _description_body != ""
 	_paint_header()
+	_queue_refit()
 	accept_event()
+
+
+# Wrapping is on and fit_content is off, so a long line is not a minimum width.
+# The height is measured from the width the card was actually given.
+func _allow_shrink( label:RichTextLabel ) -> void:
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.fit_content = false
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.custom_minimum_size = Vector2.ZERO
+
+
+func _queue_refit() -> void:
+	if not is_node_ready():
+		return
+	_refit_text.call_deferred()
+
+
+func _refit_text() -> void:
+	_fit_block( _label )
+	if _path_label.visible:
+		_fit_block( _path_label )
+	if _description.visible:
+		_fit_block( _description )
+	_fit_block( _rtl )
+
+
+func _fit_block( label:RichTextLabel ) -> void:
+	var host := label.get_parent() as Control
+	var width := host.size.x if host != null else size.x
+	if width <= 1.0:
+		return
+	var height := label.get_content_height()
+	if is_equal_approx( label.custom_minimum_size.y, height ) \
+	and label.custom_minimum_size.x == 0.0:
+		return
+	label.custom_minimum_size = Vector2( 0, height )
 
 
 func _write_log( text:String ) -> void:
