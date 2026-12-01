@@ -9,6 +9,7 @@ extends Node
 ## Default batch is sequential. The batch reads [code]opts.parallel[/code] when it starts.
 
 const CaseSession = preload("uid://blrcpfnrs606p")
+const StrategySession = preload("uid://yfn2jm4gvf36")
 const TestScan = preload( "uid://dk7mscanwalk1" )
 const Log = preload( "uid://br7jtx5cntuan" )
 const _BATCH_UID := "uid://bsx0nrerfipri"
@@ -518,7 +519,7 @@ func _case_groups() -> Array:
 
 func _case_groups_under( root:String, label:String ) -> Array:
 	var out:Array = []
-	var root_files:Array[String] = TR_StrategySession.row_files( root )
+	var root_files:Array[String] = StrategySession.row_files( root )
 	if not root_files.is_empty():
 		out.append( {
 			&"group": label,
@@ -526,7 +527,7 @@ func _case_groups_under( root:String, label:String ) -> Array:
 			&"scripts": _script_rows( root, root_files ),
 		} )
 	var tree:Array[Dictionary] = TestScan.collect_test_tree(
-			root, max_scan_depth, TR_StrategySession.is_row_name, _folder_filter )
+			root, max_scan_depth, StrategySession.is_row_name, _folder_filter )
 	var nested:Array = _groups_from_tree( tree, label )
 	for g:Variant in nested:
 		if not ( g is Dictionary ):

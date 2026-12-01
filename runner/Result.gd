@@ -12,7 +12,7 @@ extends RefCounted
 ##
 ## Known fields are the members. [member extra] holds the rest. [member output] is the log text. [method line] is only for a person to read.
 
-const CaseSession = preload("CaseSession.gd")
+const CaseSession = preload("case_session.gd")
 
 const Status = CaseSession.Status
 const Host = CaseSession.Host

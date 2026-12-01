@@ -6,7 +6,7 @@ const Self = preload( "plugin.gd" )
 const MainPanel = preload("uid://d2kuss1cr4mg")
 const MAIN_PANEL = preload( "uid://cp6632s1ekh6i" )
 
-const CaseSession = preload("runner/CaseSession.gd")
+const CaseSession = preload("runner/case_session.gd")
 
 const ServiceScript = preload( "uid://dmaf85hvsuhon" )
 const CaseMenu = preload( "uid://bmxtuig6f1i7d" )

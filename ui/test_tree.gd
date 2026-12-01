@@ -5,6 +5,8 @@ extends Tree
 ## Clicks come back as signals.
 
 const CaseSession = preload("uid://blrcpfnrs606p")
+const StrategySession = preload("uid://yfn2jm4gvf36")
+
 
 const TestRows = preload( "test_rows.gd" )
 const TestDef = TestRows.TestDef
@@ -793,7 +795,7 @@ func _add_file_row( test_def:TestDef, filename:String, parent_item:TreeItem ) ->
 	item.set_metadata( 0, test_def )
 	item.set_text( 0, filename )
 	var icon_name:StringName = &"FILE_CODE"
-	if TR_StrategySession.is_strategy_path( test_def.folder_path.path_join( filename ) ):
+	if StrategySession.is_strategy_path( test_def.folder_path.path_join( filename ) ):
 		icon_name = &"CHECKLIST"
 
 	item.set_icon( 0, Icons.get_tex( icon_name ) )
@@ -850,7 +852,7 @@ func _row_flags( path:String ) -> int:
 		if gd.is_tool() and gd.can_instantiate():
 			flags |= RowKind.TOOL
 
-	if TR_StrategySession.is_strategy_path( path ):
+	if StrategySession.is_strategy_path( path ):
 		flags |= RowKind.STRATEGY
 	elif CaseSession.is_case_path( path ):
 		flags |= RowKind.CASE

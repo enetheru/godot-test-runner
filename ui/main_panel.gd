@@ -8,6 +8,8 @@ extends VBoxContainer
 
 # Scripts
 const CaseSession = preload("uid://blrcpfnrs606p")
+const StrategySession = preload("uid://yfn2jm4gvf36")
+
 const InfoBox = preload( "uid://gli414sa5hot" )
 const TestScan = preload( "uid://dk7mscanwalk1" )
 const TestRows = preload( "uid://dk7mtestrows1" )
@@ -457,7 +459,7 @@ func process_test( file_item:TreeItem ) -> void:
 		result.output = ["Cannot instantiate '%s'" % script_path ]
 	elif CaseSession.is_case_path( script_path ):
 		await _run_loaded( script, result, info_box.hook_slot() )
-	elif TR_StrategySession.is_strategy_path( script_path ):
+	elif StrategySession.is_strategy_path( script_path ):
 		await _run_loaded( script, result )
 		info_text = "Empty" if result.output.is_empty() else _join_lines( result.output )
 	else:
@@ -575,16 +577,20 @@ func _walk_rows( rows:Array[TreeItem] ) -> bool:
 	# One frame so Cancel paints before the first script, and a click can land.
 	var scene_tree:SceneTree = get_tree()
 	if scene_tree != null:
-		await scene_tree.process_frame
+		await scene_tree.process_frame # FIXME, this is a code smell.
+
 	var stopped := false
 	for file_item:TreeItem in rows:
 		if _halt_walk or CaseMenu.halt_set:
 			stopped = true
 			break
+
 		if not is_instance_valid( file_item ):
 			continue
+
 		# The menu counter can drop after one script. This walk is still open.
 		_apply_run_button()
+
 		await process_test( file_item )
 		if _break_on_fail and _column_missed( _tests_tree.row_path( file_item ) ):
 			stopped = true
@@ -593,6 +599,7 @@ func _walk_rows( rows:Array[TreeItem] ) -> bool:
 	_walks = maxi( _walks - 1, 0 )
 	if _walks == 0:
 		_halt_walk = false
+
 	CaseMenu.end_set()
 	_apply_run_button()
 	return stopped
@@ -698,7 +705,7 @@ func _run_loaded( script:GDScript, result:TestResult, slot:Control = null ) -> v
 	if slot != null:
 		ran = await CaseSession.run_editor( script, get_tree(), host, script.resource_path, slot )
 	else:
-		ran = await TR_StrategySession.run_editor( script, get_tree(), host, script.resource_path )
+		ran = await StrategySession.run_editor( script, get_tree(), host, script.resource_path )
 	_store_editor_run( script.resource_path, ran )
 	# The command reads the same report file the play hosts write.
 	CaseSession.report( ran )
@@ -978,9 +985,9 @@ func _cases_branch() -> TestDef:
 
 func _fill_case_root( def:TestDef, root:String ) -> void:
 	def.folder_path = root
-	def.test_scripts = TR_StrategySession.row_files( root )
+	def.test_scripts = StrategySession.row_files( root )
 	var tree:Array[Dictionary] = TestScan.collect_test_tree(
-			root, _max_scan_depth, TR_StrategySession.is_row_name )
+			root, _max_scan_depth, StrategySession.is_row_name )
 
 	for node:Dictionary in tree:
 		var child:TestDef = _prune_case_def( _test_def_from_node( node ) )

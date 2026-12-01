@@ -8,7 +8,9 @@ extends MainLoop
 ## [signal iterated] fires at the start of each later turn, after the
 ## platform frame mark. Capture waits on it instead of a scene-tree timer.
 
-const CaseSessionScript = preload( "uid://blrcpfnrs606p" )
+const CaseSession = preload( "uid://blrcpfnrs606p" )
+const StrategySession = preload("uid://yfn2jm4gvf36")
+
 
 ## Fired once per main-loop turn after the first. Capture awaits this.
 signal iterated
@@ -24,8 +26,8 @@ func                        ________PROPERTIES_______              ()->void:pass
 # TR_Case paths after `--`. _initialize reads them.
 var _paths: PackedStringArray = PackedStringArray()
 
-# Kept until [signal TR_StrategySession.Turn.idle].
-var _turn: TR_StrategySession.Turn
+# Kept until [signal StrategySession.Turn.idle].
+var _turn: StrategySession.Turn
 
 # True when no case path was passed.
 var _empty: bool = false
@@ -45,15 +47,15 @@ var _quit: bool = false
 func                        ________OVERRIDES________              ()->void:pass
 
 func _initialize() -> void:
-	_paths = CaseSessionScript.case_paths()
+	_paths = CaseSession.case_paths()
 	_empty = _paths.is_empty()
 	if not _empty:
 		return
 
-	var session := CaseSessionScript.new()
-	session.host = CaseSessionScript.Host.SCRIPT
+	var session := CaseSession.new()
+	session.host = CaseSession.Host.SCRIPT
 	session.refuse( "no path" )
-	CaseSessionScript.report( session.record() )
+	CaseSession.report( session.record() )
 
 
 func _process( _delta: float ) -> bool:
@@ -70,8 +72,8 @@ func _process( _delta: float ) -> bool:
 
 
 func _arm_turn() -> void:
-	_turn = TR_StrategySession.Turn.new()
-	_turn.host = CaseSessionScript.Host.SCRIPT
+	_turn = StrategySession.Turn.new()
+	_turn.host = CaseSession.Host.SCRIPT
 	for path: String in _paths:
 		_turn.add_path( path )
 
@@ -87,7 +89,7 @@ func _arm_turn() -> void:
 
 
 func _report_row( row: TR_Result ) -> void:
-	CaseSessionScript.report( row )
+	CaseSession.report( row )
 
 
 func _mark_quit() -> void:

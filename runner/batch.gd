@@ -5,6 +5,7 @@ extends Node
 ## Sequential by default. Parallel launches every script without awaiting the previous.
 
 const CaseSession = preload("uid://blrcpfnrs606p")
+const StrategySession = preload("uid://yfn2jm4gvf36")
 
 const TR_Service = preload( "uid://dmaf85hvsuhon" )
 
@@ -199,7 +200,7 @@ func _run_one( script_path:String, _use_lvl:int ) -> Dictionary:
 		return entry
 
 	if CaseSession.is_case_script( script ) \
-	or TR_StrategySession.is_strategy_script( script ):
+	or StrategySession.is_strategy_script( script ):
 		return await _run_loaded( script, entry )
 
 	entry.output = ["Not a case: %s" % script_path]
@@ -214,7 +215,7 @@ func _run_loaded( script:GDScript, entry:Dictionary ) -> Dictionary:
 		ran = await CaseSession.run_editor(
 				script, scene_tree, CaseSession.Host.EDITOR, path )
 	else:
-		ran = await TR_StrategySession.run_editor(
+		ran = await StrategySession.run_editor(
 				script, scene_tree, CaseSession.Host.EDITOR, path )
 	return _took( entry, ran )
 

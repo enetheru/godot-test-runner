@@ -18,7 +18,8 @@ extends RefCounted
 ## [member budget_s]. [method check] and the [code]TEST_[/code] functions
 ## record a miss on this run.
 
-const CaseSession = preload("CaseSession.gd")
+const CaseSession = preload("case_session.gd")
+const StrategySession = preload("uid://yfn2jm4gvf36")
 
 ## Level names and the output gate. [method log] and the checks both use it.
 const Log = preload( "uid://br7jtx5cntuan" )
@@ -525,7 +526,7 @@ func _fail_site() -> String:
 	var stack:Array = get_stack()
 	for frame:Dictionary in stack:
 		var source:String = str( frame.source )
-		if source.is_empty() or source.ends_with( "/CaseSession.gd" ) or source.ends_with( "/logging.gd" ):
+		if source.is_empty() or source.ends_with( "/case_session.gd" ) or source.ends_with( "/logging.gd" ):
 			continue
 
 		var line_no:int = frame.line
@@ -656,7 +657,7 @@ static func run_editor(
 	var body:TR_Case = session.instantiate( script )
 	assert( body != null )
 
-	var turn := TR_StrategySession.Turn.new()
+	var turn := StrategySession.Turn.new()
 	turn.host = run_host
 	turn.tree = scene_tree
 	turn.add_body( session, body )
@@ -1303,7 +1304,7 @@ func _begin_body() -> void:
 
 	var setup_start:int = Time.get_ticks_msec()
 	@warning_ignore("missing_await")
-	_begin_setup()
+	_begin_setup.call_deferred()
 	var setup_err:int = await setup_finished
 	setup_s = ( Time.get_ticks_msec() - setup_start ) / 1000.0
 	if _leaving:

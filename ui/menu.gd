@@ -13,6 +13,8 @@ extends EditorContextMenuPlugin
 ## cases. A folder is one strategy walk of the scripts inside it.
 
 const CaseSession = preload( "uid://blrcpfnrs606p" )
+const StrategySession = preload("uid://yfn2jm4gvf36")
+
 const HostLaunch = preload( "uid://beiudomeovuew" )
 const ServiceScript = preload( "uid://dmaf85hvsuhon" )
 
@@ -159,7 +161,7 @@ func make_run_menu( paths: PackedStringArray, title: String = "" ) -> PopupMenu:
 
 func run_path( path: String ) -> void:
 	var tree: SceneTree = EditorInterface.get_base_control().get_tree()
-	var row: TR_Result = await TR_StrategySession.run_recorded(
+	var row: TR_Result = await StrategySession.run_recorded(
 			path, CaseSession.Host.EDITOR, tree )
 	_store_editor_run( path, row )
 	CaseSession.report( row )
@@ -231,7 +233,7 @@ func _start_editor( paths: PackedStringArray ) -> bool:
 
 func _run_editor( paths: PackedStringArray ) -> bool:
 	begin_set()
-	var turn := TR_StrategySession.Turn.new()
+	var turn := StrategySession.Turn.new()
 	turn.host = CaseSession.Host.EDITOR
 	turn.tree = EditorInterface.get_base_control().get_tree()
 	turn.should_stop = _halted
@@ -295,10 +297,10 @@ func _case_paths_in( paths: PackedStringArray ) -> PackedStringArray:
 		if not _in_case_root( trimmed ):
 			continue
 		if trimmed.ends_with( ".gd" ):
-			if CaseSession.is_case_path( trimmed ) or TR_StrategySession.is_strategy_path( trimmed ):
+			if CaseSession.is_case_path( trimmed ) or StrategySession.is_strategy_path( trimmed ):
 				_keep_case( cases, trimmed )
 			continue
-		if TR_StrategySession.is_dir( trimmed ):
+		if StrategySession.is_dir( trimmed ):
 			_keep_case( cases, trimmed )
 	return PackedStringArray( cases )
 

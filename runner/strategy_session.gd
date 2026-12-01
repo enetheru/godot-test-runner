@@ -1,5 +1,4 @@
 @tool
-class_name TR_StrategySession
 extends RefCounted
 
 ## Walks a strategy, or a folder of cases and strategies.
@@ -9,6 +8,7 @@ extends RefCounted
 ## result the panel, play, and the script host read.
 
 const CaseSession = preload("uid://blrcpfnrs606p")
+const StrategySession = preload("strategy_session.gd")
 
 const Status = CaseSession.Status
 
@@ -156,8 +156,8 @@ func _case_file( path:String ) -> bool:
 		and not is_dir( path )
 
 
-func _child_walk() -> TR_StrategySession:
-	var sub := TR_StrategySession.new()
+func _child_walk() -> StrategySession:
+	var sub := StrategySession.new()
 	sub.host = host
 	sub.tree = tree
 	sub._seen = _seen
@@ -398,7 +398,7 @@ class Turn:
 		if item is String:
 			var path: String = item
 			frame.path = path
-			if TR_StrategySession.is_dir( path ) or TR_StrategySession.is_strategy_path( path ):
+			if StrategySession.is_dir( path ) or StrategySession.is_strategy_path( path ):
 				frame.kind = _WalkFrame.Kind.WALK
 				frame.walk = _make_walk()
 				frame.phase = _WalkFrame.Phase.ENTER
@@ -418,14 +418,14 @@ class Turn:
 		return true
 
 
-	func _make_walk() -> TR_StrategySession:
-		var walk := TR_StrategySession.new()
+	func _make_walk() -> StrategySession:
+		var walk := StrategySession.new()
 		walk.host = host
 		walk.tree = tree
 		return walk
 
 
-	func push_walk( walk:TR_StrategySession, path:String ) -> void:
+	func push_walk( walk:StrategySession, path:String ) -> void:
 		var frame := _WalkFrame.new()
 		frame.kind = _WalkFrame.Kind.WALK
 		frame.walk = walk
@@ -486,7 +486,7 @@ class _WalkFrame:
 
 	var kind: int = Kind.WALK
 	var phase: int = Phase.ENTER
-	var walk: TR_StrategySession
+	var walk: StrategySession
 	var path: String = ""
 	var report: bool = false
 	var names: Array[String] = []
@@ -583,17 +583,17 @@ class _WalkFrame:
 
 	func _enter( _turn:Turn ) -> int:
 		walk._begin( path )
-		if TR_StrategySession.is_dir( path ):
+		if StrategySession.is_dir( path ):
 			if not walk._enter( path ):
 				phase = Phase.SEAL
 				return Op.CONT
 
-			names = TR_StrategySession.row_files( path )
+			names = StrategySession.row_files( path )
 			index = 0
 			phase = Phase.FILES
 			return Op.CONT
 
-		if TR_StrategySession.is_strategy_path( path ):
+		if StrategySession.is_strategy_path( path ):
 			if not walk._enter( path ):
 				phase = Phase.SEAL
 				return Op.CONT
@@ -633,7 +633,7 @@ class _WalkFrame:
 
 		var child_path: String = path.path_join( names[ index ] )
 		index += 1
-		var sub: TR_StrategySession = walk._child_walk()
+		var sub: StrategySession = walk._child_walk()
 		turn.push_walk( sub, child_path )
 		return Op.CONT
 
@@ -666,7 +666,7 @@ class _WalkFrame:
 				return _open_strategy_file( turn, child_path )
 
 			phase = Phase.AFTER_NESTED
-			var sub: TR_StrategySession = walk._child_walk()
+			var sub: StrategySession = walk._child_walk()
 			turn.push_walk( sub, child_path )
 			return Op.CONT
 

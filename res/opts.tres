@@ -4,7 +4,7 @@
 
 [resource]
 script = ExtResource("1_opts")
-tree_folded = PackedStringArray("res://cases/builtin", "res://cases/scene_tree", "res://cases/server")
+tree_folded = PackedStringArray("res://cases/builtin", "res://cases/regression/failure", "res://cases/scene_tree", "res://cases/server")
 split_offset = 346
 lvl = 0
 cases_dirs = PackedStringArray("res://cases/")
