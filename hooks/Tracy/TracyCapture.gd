@@ -167,7 +167,7 @@ static func _hook_opts() -> GDScript:
 	return TracyOpts
 
 
-## Options-list gate. [member TR_CaseSession.hook_paths] still runs this script. A case may also append an instance in [method TR_Case._configure].
+## Options-list gate. [member CaseSession.hook_paths] still runs this script. A case may also append an instance in [method TR_Case._configure].
 func _accept() -> bool:
 	var opts:TracyOpts = _opts()
 	var on:bool = opts != null and opts.enabled
@@ -1156,7 +1156,7 @@ func _window_for( harness:float, pad:float ) -> int:
 	return maxi(1, ceili(harness + pad))
 
 
-## [member TR_CaseSession.budget_s].
+## [member CaseSession.budget_s].
 func _budget_label() -> String:
 	return "budget_s"
 

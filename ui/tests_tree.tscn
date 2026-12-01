@@ -22,5 +22,6 @@ theme_override_constants/children_hl_line_width = 2
 theme_override_constants/parent_hl_line_margin = 4
 columns = 7
 column_titles_visible = true
+hide_root = true
 select_mode = 2
 script = ExtResource("1_hyggh")

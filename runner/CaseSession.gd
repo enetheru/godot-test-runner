@@ -1,5 +1,4 @@
 @tool
-class_name TR_CaseSession
 extends RefCounted
 
 ##[codeblock lang=text]
@@ -18,6 +17,8 @@ extends RefCounted
 ## hook. The budget timer starts after _pre, using
 ## [member budget_s]. [method check] and the [code]TEST_[/code] functions
 ## record a miss on this run.
+
+const CaseSession = preload("CaseSession.gd")
 
 ## Level names and the output gate. [method log] and the checks both use it.
 const Log = preload( "uid://br7jtx5cntuan" )
@@ -113,7 +114,7 @@ func                        ________PROPERTIES_______              ()->void:pass
 # >==================================< Host >==================================<
 
 ## Process running this record. [enum Host.EDITOR] until the host replaces it.
-var host:TR_CaseSession.Host = Host.EDITOR
+var host:Host = Host.EDITOR
 
 ## Scene tree for a tree host. Null on the script host.
 var tree:SceneTree
@@ -126,6 +127,27 @@ var _loop_host:bool = false
 
 # Absolute msec when the script-host budget fires. Zero while that budget is stopped.
 var _loop_deadline_msec:int = 0
+
+# The case the dock can stop. One editor case runs at a time.
+static var _live_case:CaseSession
+
+# True once setup has started. Cancel before that leaves immediately.
+var _body_started:bool = false
+
+# True once post has started. A late body resume must not finish the case twice.
+var _leaving:bool = false
+
+# True once [signal finished] has been emitted.
+var _left:bool = false
+
+# Cancel asked this case to leave. The budget uses [constant Status.TIMEOUT].
+var _stopped:bool = false
+
+# True while setup, the body, or cleanup is the open wait.
+var _step_open:bool = false
+
+# Result of the wait that just returned. Unused when the budget wins.
+var _step_code:int = OK
 
 ## True when this run started the main scene and must stop it afterwards.
 var main_scene_started:bool = false
@@ -224,6 +246,9 @@ func                        _________SIGNALS_________              ()->void:pass
 ## Emitted once [method run] has left, including an early return.
 signal finished
 
+# The open setup, body, or cleanup wait. The budget and Cancel emit this so that wait can return.
+signal _step_done
+
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
@@ -233,12 +258,15 @@ signal finished
 func                        __________EVENTS_________              ()->void:pass
 
 # A case still running when the budget fires has to fail. A result that is already set must stay.
+# The open wait has to return. Leaving it suspended keeps the walk in progress.
 func _on_clock() -> void:
-	if status != Status.UNKNOWN:
+	if status != Status.UNKNOWN or _leaving or _left:
 		return
+
 	status = Status.TIMEOUT
 	runcode = TEST_FAILED
 	_note( "timeout" )
+	_release_step()
 
 
 # The script host has no [Timer]. [signal iterated] is its budget clock.
@@ -263,14 +291,16 @@ func _on_pre_done( code:Error, hook:TR_Hook ) -> void:
 	if _hooks_left > 0:
 		return
 
+	if _leaving or _stopped:
+		_emit_finished()
+		return
+
 	if _hook_failed:
 		status = Status.FAIL
 		runcode = TEST_FAILED
 		extra.hook_pre = true
 		_note( "hooks._pre() failed" )
-		_close()
-		_release_hooks()
-		finished.emit()
+		_emit_finished()
 		return
 
 	_begin_body.call_deferred()
@@ -287,8 +317,7 @@ func _on_post_done( code:Error, _hook:TR_Hook ) -> void:
 	if _hooks_left > 0:
 		return
 
-	_release_hooks()
-	finished.emit()
+	_emit_finished()
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -606,16 +635,16 @@ func refuse( why:String, script_path:String = "" ) -> void:
 static func run_editor(
 			script:GDScript,
 			scene_tree:SceneTree,
-			run_host:TR_CaseSession.Host = Host.EDITOR,
+			run_host:CaseSession.Host = CaseSession.Host.EDITOR,
 			path:String = "",
 			slot:Control = null ) -> TR_Result:
-	var session:TR_CaseSession = new()
+	var session:CaseSession = CaseSession.new()
 	session.host = run_host
 	session.card = slot
 	var where:String = path if path != "" else "case"
 	if scene_tree == null:
 		var missing := TR_Result.new()
-		missing.status = Status.REFUSED
+		missing.status = CaseSession.Status.REFUSED
 		missing.runcode = TEST_FAILED
 		missing.host = run_host
 		missing.reason = "No SceneTree for %s" % where
@@ -652,6 +681,15 @@ static func _cap_output( lines:Array[String] ) -> Array[String]:
 	return capped
 
 
+## Stop the case the dock is waiting on. Cancel uses this so the button can leave Cancelling.
+static func stop_live() -> void:
+	var live:CaseSession = _live_case
+	if live == null or not is_instance_valid( live ):
+		return
+
+	live._stop()
+
+
 ## Starts the case. [signal finished] fires when the case has left, including an early return.
 ## This call does not await the hooks or the body.
 func run( case:TR_Case ) -> void:
@@ -660,13 +698,14 @@ func run( case:TR_Case ) -> void:
 
 # This function returns before any hook suspends, so a hook is not its child. The body is a later call.
 func _run_case( case:TR_Case ) -> void:
+	_live_case = self
 	_body = case
 	if not _open( case ):
-		finished.emit()
+		_emit_finished()
 		return
 
 	if not _install_hooks():
-		finished.emit()
+		_emit_finished()
 		return
 
 	_configure_case( case )
@@ -866,7 +905,7 @@ func                        __Report_________________              ()->void:pass
 # ╰────────|_|─────────────────
 
 ## The process [param id] starts. The three play rows are all [constant Host.PLAY].
-static func launch_host( id:Launch ) -> TR_CaseSession.Host:
+static func launch_host( id:Launch ) -> Host:
 	match id:
 		Launch.HEADLESS:
 			return Host.SCRIPT
@@ -882,7 +921,7 @@ static func launch_host( id:Launch ) -> TR_CaseSession.Host:
 ## Editor runs any row. A strategy runs on every other host. [code]EDITOR_ONLY[/code]
 ## stays on the editor. Headless also refuses [code]NEEDS_TREE[/code].
 static func launch_allows( id:Launch, is_case:bool, is_strategy:bool, needs_tree:bool, editor_only:bool ) -> bool:
-	var which:TR_CaseSession.Host = launch_host( id )
+	var which:CaseSession.Host = launch_host( id )
 	if which == Host.EDITOR:
 		return true
 
@@ -914,7 +953,7 @@ static func clear_report() -> void:
 
 	var err:Error = DirAccess.remove_absolute( report_path )
 	if err != OK:
-		push_error( "TR_CaseSession.clear_report: %s" % error_string( err ) )
+		push_error( "CaseSession.clear_report: %s" % error_string( err ) )
 
 
 ## Print [param row] for a person and append one JSON line. The panel reads the line back.
@@ -940,11 +979,11 @@ static func report( row:TR_Result ) -> void:
 
 	var encoded:String = JSON.stringify( row.to_dict() )
 	if not file.store_string( encoded ):
-		push_error( "TR_CaseSession.report: write failed" )
+		push_error( "CaseSession.report: write failed" )
 		return
 
 	if not file.store_string( "\n" ):
-		push_error( "TR_CaseSession.report: write failed" )
+		push_error( "CaseSession.report: write failed" )
 
 
 ## Records written by [method report] since [method clear_report].
@@ -1145,7 +1184,7 @@ func _load_hook_paths( seen:Dictionary, paths:PackedStringArray, forced:bool ) -
 				continue
 			if forced:
 				return "%s (%s)" % [ path, why ]
-			push_error( "TR_CaseSession: %s (%s)" % [ path, why ] )
+			push_error( "CaseSession: %s (%s)" % [ path, why ] )
 			continue
 
 		var hook:TR_Hook = made
@@ -1173,18 +1212,21 @@ func _bind_budget_timer( scene_tree:SceneTree ) -> Timer:
 			timer.timeout.disconnect( c )
 		var adopt:int = timer.timeout.connect( _on_clock )
 		if adopt != OK:
-			push_error( "TR_CaseSession._bind_budget_timer: adopt failed (%s)" % error_string( adopt ) )
+			push_error( "CaseSession._bind_budget_timer: adopt failed (%s)" % error_string( adopt ) )
 		timer.one_shot = true
 		timer.paused = true
+		# The editor tree can be paused. An inherited timer then never ticks.
+		timer.process_mode = Node.PROCESS_MODE_ALWAYS
 		return timer
 
 	var made := Timer.new()
 	made.name = "CaseClock"
 	made.one_shot = true
 	made.paused = true
+	made.process_mode = Node.PROCESS_MODE_ALWAYS
 	var err:int = made.timeout.connect( _on_clock )
 	if err != OK:
-		push_error( "TR_CaseSession._bind_budget_timer: connect failed (%s)" % error_string( err ) )
+		push_error( "CaseSession._bind_budget_timer: connect failed (%s)" % error_string( err ) )
 	scene_tree.root.add_child( made )
 	return made
 
@@ -1202,7 +1244,7 @@ func _listen_loop() -> void:
 
 	var err:int = sig.connect( _on_loop_tick )
 	if err != OK:
-		push_error( "TR_CaseSession._listen_loop: connect failed (%s)" % error_string( err ) )
+		push_error( "CaseSession._listen_loop: connect failed (%s)" % error_string( err ) )
 
 
 # The wait is armed before pre, and paused so hook startup is not part of the budget.
@@ -1249,6 +1291,10 @@ func _begin_setup() -> void:
 
 # The case itself, started after the last pre so it is not under a hook. Posts are kicked at the end so they are not under this call.
 func _begin_body() -> void:
+	if _leaving or _left:
+		return
+
+	_body_started = true
 	harness_mark_msec = Time.get_ticks_msec()
 	if is_instance_valid(_budget_timer):
 		_budget_timer.paused = false
@@ -1256,11 +1302,14 @@ func _begin_body() -> void:
 		_loop_deadline_msec = int(budget_s * 1000) + harness_mark_msec
 
 	var setup_start:int = Time.get_ticks_msec()
+	@warning_ignore("missing_await")
 	_begin_setup()
 	var setup_err:int = await setup_finished
 	setup_s = ( Time.get_ticks_msec() - setup_start ) / 1000.0
+	if _leaving:
+		return
 
-	if status == Status.TIMEOUT:
+	if status == Status.TIMEOUT or _stopped:
 		_begin_post()
 		return
 
@@ -1273,11 +1322,12 @@ func _begin_body() -> void:
 	runcode = TEST_OK
 
 	var run_start:int = Time.get_ticks_msec()
-	@warning_ignore("redundant_await")
-	var run_err:int = await _body._run_test()
+	var run_err:int = await _await_run()
 	run_s = ( Time.get_ticks_msec() - run_start ) / 1000.0
+	if _leaving:
+		return
 
-	if status == Status.TIMEOUT:
+	if status == Status.TIMEOUT or _stopped:
 		_begin_post()
 		return
 
@@ -1286,9 +1336,10 @@ func _begin_body() -> void:
 	status = Status.PASS if runcode == TEST_OK else Status.FAIL
 
 	var clean_start:int = Time.get_ticks_msec()
-	@warning_ignore("redundant_await")
-	var clean_err:int = await _body._cleanup()
+	var clean_err:int = await _await_clean()
 	cleanup_s = ( Time.get_ticks_msec() - clean_start ) / 1000.0
+	if _leaving:
+		return
 
 	if status != Status.TIMEOUT and clean_err != OK and status == Status.PASS:
 		status = Status.CLEANUP_FAILED
@@ -1296,15 +1347,111 @@ func _begin_body() -> void:
 	_begin_post.call_deferred()
 
 
+# The phase function is still on its own signal. Releasing this wait lets the case return.
+# A timer that phase started can still be running. That is the leftover.
+func _await_setup() -> int:
+	return await _take_step( 0 )
+
+
+func _await_run() -> int:
+	return await _take_step( 1 )
+
+
+func _await_clean() -> int:
+	return await _take_step( 2 )
+
+
+func _take_step( which:int ) -> int:
+	_step_code = OK
+	_step_open = true
+	@warning_ignore( "missing_await" )
+	_drive_step( which )
+	if _step_open:
+		await _step_done
+	return _step_code
+
+
+func _drive_step( which:int ) -> void:
+	var code:int = OK
+	if which == 0:
+		@warning_ignore("redundant_await")
+		code = await _body._setup()
+	elif which == 1:
+		@warning_ignore("redundant_await")
+		code = await _body._run_test()
+	else:
+		@warning_ignore("redundant_await")
+		code = await _body._cleanup()
+	_close_step( code )
+
+
+func _close_step( code:int ) -> void:
+	if not _step_open:
+		return
+
+	_step_open = false
+	_step_code = code
+	_step_done.emit()
+
+
+func _release_step() -> void:
+	_close_step( TEST_FAILED )
+
+
 # The clock stops before post, so teardown is outside the budget. No live hook means the case can end.
 func _begin_post() -> void:
+	if _leaving:
+		return
+
+	_leaving = true
 	_close()
-	if _live.is_empty():
-		_release_hooks()
-		finished.emit()
+	# Timeout and Cancel return now. A phase that already started may still be in flight.
+	if _stopped or status == Status.TIMEOUT or _live.is_empty():
+		_emit_finished()
 		return
 
 	_process_hooks( _live, Phase.POST )
+
+
+# Cancel, or the budget, while the body is still on a timer. [signal finished] fires once.
+func _stop() -> void:
+	if _left:
+		return
+
+	# Post already started and has not emitted. Do not wait on it.
+	if _leaving:
+		_emit_finished()
+		return
+
+	_stopped = true
+	if status == Status.UNKNOWN:
+		status = Status.FAIL
+		runcode = TEST_FAILED
+		_note( "cancelled" )
+
+	if _step_open:
+		_release_step()
+		return
+
+	if _body_started:
+		_begin_post()
+		return
+
+	_emit_finished()
+
+
+
+func _emit_finished() -> void:
+	if _left:
+		return
+
+	_left = true
+	if _live_case == self:
+		_live_case = null
+
+	_close()
+	_release_hooks()
+	finished.emit()
 
 #endregion Phases
 
@@ -1327,7 +1474,7 @@ func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> void:
 	for hook:TR_Hook in pending:
 		var err:int = hook.done.connect( on_done.bind( hook ), CONNECT_ONE_SHOT )
 		if err != OK:
-			push_error( "TR_CaseSession: hook done connect failed (%s)" % error_string( err ) )
+			push_error( "CaseSession: hook done connect failed (%s)" % error_string( err ) )
 			on_done.call( ERR_CANT_CONNECT, hook )
 			continue
 		started.append( hook )

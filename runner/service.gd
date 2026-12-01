@@ -3,11 +3,12 @@ extends Node
 
 ## Headless façade for TestRunner discovery and batch runs.
 ## Owned by the TestRunner EditorPlugin. Safe for Command Server callers.
-## A [TR_Case] script runs through [TR_CaseSession] in this editor. The batch
+## A [TR_Case] script runs through [CaseSession] in this editor. The batch
 ## runner owns each script.
 ## UI (main_panel) remains the Tree view; this object owns agent-facing state.
 ## Default batch is sequential. The batch reads [code]opts.parallel[/code] when it starts.
 
+const CaseSession = preload("uid://blrcpfnrs606p")
 const TestScan = preload( "uid://dk7mscanwalk1" )
 const Log = preload( "uid://br7jtx5cntuan" )
 const _BATCH_UID := "uid://bsx0nrerfipri"
@@ -16,7 +17,7 @@ const LAST_JSON_PATH:String = "user://test_runner_last.json"
 const RESULTS_DIR:String = "user://test_runner_results"
 const DEFAULT_CASE_PATH:String = TR_Opts.DEFAULT_CASES_DIR
 
-const Status = TR_CaseSession.Status
+const Status = CaseSession.Status
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -200,7 +201,7 @@ func store_editor_run( script_path:String, row:TR_Result ) -> void:
 	var stamp:String = Time.get_datetime_string_from_system( false, true )
 	stamp = stamp.replace( ":", "-" ).replace( " ", "_" )
 	var run_id:String = "run_%s" % stamp
-	var passed:bool = row.runcode == TR_CaseSession.TEST_OK
+	var passed:bool = row.runcode == CaseSession.TEST_OK
 	var entry:Dictionary = {
 		&"path": script_path,
 		&"group": group_for_path( script_path ),
@@ -497,16 +498,21 @@ func _groups_from_tree( nodes:Array, prefix:String ) -> Array:
 ## TR_Case groups under [member case_paths]. Names start with [code]Cases[/code].
 func _case_groups() -> Array:
 	var roots:PackedStringArray = case_paths
+	var out:Array = []
+
 	if roots.is_empty():
 		roots = TR_Opts.cases_roots()
 		case_paths = roots
-	var out:Array = []
-	if roots.size() == 1:
-		out.append_array( _case_groups_under( roots[0], "Cases" ) )
-		return out
+
+	#if roots.size() == 1:
+		#out.append_array( _case_groups_under( roots[0], "Cases" ) )
+		#return out
+
 	for root:String in roots:
-		var label:String = "Cases/" + TR_Opts.case_leaf( root, roots )
+		#var label:String = "Cases/" + TR_Opts.case_leaf( root, roots )
+		var label:String = TR_Opts.case_leaf( root, roots )
 		out.append_array( _case_groups_under( root, label ) )
+
 	return out
 
 
@@ -525,10 +531,12 @@ func _case_groups_under( root:String, label:String ) -> Array:
 	for g:Variant in nested:
 		if not ( g is Dictionary ):
 			continue
+
 		var gd:Dictionary = g
 		var scripts:Array = gd.scripts
 		if scripts.is_empty():
 			continue
+
 		out.append( gd )
 	return out
 

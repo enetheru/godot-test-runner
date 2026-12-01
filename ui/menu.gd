@@ -12,7 +12,7 @@ extends EditorContextMenuPlugin
 ## empty. Scripts and folders under the configured cases folder are the
 ## cases. A folder is one strategy walk of the scripts inside it.
 
-const CaseSessionScript = preload( "uid://blrcpfnrs606p" )
+const CaseSession = preload( "uid://blrcpfnrs606p" )
 const HostLaunch = preload( "uid://beiudomeovuew" )
 const ServiceScript = preload( "uid://dmaf85hvsuhon" )
 
@@ -142,15 +142,15 @@ func make_run_menu( paths: PackedStringArray, title: String = "" ) -> PopupMenu:
 	if not title.is_empty():
 		popup.add_separator( title )
 	var play := PopupMenu.new()
-	play.add_item( "Editor", TR_CaseSession.Launch.PLAY_EDITOR )
-	play.add_item( "template_debug", TR_CaseSession.Launch.PLAY_DEBUG )
-	play.add_item( "template_release", TR_CaseSession.Launch.PLAY_RELEASE )
+	play.add_item( "Editor", CaseSession.Launch.PLAY_EDITOR )
+	play.add_item( "template_debug", CaseSession.Launch.PLAY_DEBUG )
+	play.add_item( "template_release", CaseSession.Launch.PLAY_RELEASE )
 	var play_err := play.id_pressed.connect( _on_play )
 	if play_err != OK:
 		push_error( "menu.make_run_menu: play connect failed (%s)" % error_string( play_err ) )
-	popup.add_item( "EditorScript", TR_CaseSession.Launch.EDITORSCRIPT )
+	popup.add_item( "EditorScript", CaseSession.Launch.EDITORSCRIPT )
 	popup.add_submenu_node_item( "Play", play )
-	popup.add_item( "Headless -s", TR_CaseSession.Launch.HEADLESS )
+	popup.add_item( "Headless -s", CaseSession.Launch.HEADLESS )
 	var err := popup.id_pressed.connect( _on_method )
 	if err != OK:
 		push_error( "menu.make_run_menu: connect failed (%s)" % error_string( err ) )
@@ -160,22 +160,22 @@ func make_run_menu( paths: PackedStringArray, title: String = "" ) -> PopupMenu:
 func run_path( path: String ) -> void:
 	var tree: SceneTree = EditorInterface.get_base_control().get_tree()
 	var row: TR_Result = await TR_StrategySession.run_recorded(
-			path, TR_CaseSession.Host.EDITOR, tree )
+			path, CaseSession.Host.EDITOR, tree )
 	_store_editor_run( path, row )
-	CaseSessionScript.report( row )
+	CaseSession.report( row )
 	row.show()
 
 
-## Every [enum TR_CaseSession.Launch] id starts here.
+## Every [enum CaseSession.Launch] id starts here.
 ## True when the walk stopped before the last launch.
 ## [param after_batch] runs once a process has finished, with the launch id
 ## and the paths whose results are ready. The panel reads the report there.
 func launch( id: int, paths: PackedStringArray, after_batch: Callable = Callable() ) -> bool:
-	if id == TR_CaseSession.Launch.EDITORSCRIPT:
-		CaseSessionScript.clear_report()
-		OS.set_environment( CaseSessionScript.REPORT_ENV, CaseSessionScript.report_file() )
+	if id == CaseSession.Launch.EDITORSCRIPT:
+		CaseSession.clear_report()
+		OS.set_environment( CaseSession.REPORT_ENV, CaseSession.report_file() )
 		var stopped: bool = await _start_editor( paths )
-		OS.unset_environment( CaseSessionScript.REPORT_ENV )
+		OS.unset_environment( CaseSession.REPORT_ENV )
 		return stopped
 
 	var done: Callable = after_batch if after_batch.is_valid() else _print_batch
@@ -213,7 +213,7 @@ func _editor_item_menu( title: String ) -> PopupMenu:
 	var popup := PopupMenu.new()
 	if not title.is_empty():
 		popup.add_separator( title )
-	popup.add_item( "EditorScript", TR_CaseSession.Launch.EDITORSCRIPT )
+	popup.add_item( "EditorScript", CaseSession.Launch.EDITORSCRIPT )
 	var err := popup.id_pressed.connect( _on_method )
 	if err != OK:
 		push_error( "menu._editor_item_menu: connect failed (%s)" % error_string( err ) )
@@ -232,7 +232,7 @@ func _start_editor( paths: PackedStringArray ) -> bool:
 func _run_editor( paths: PackedStringArray ) -> bool:
 	begin_set()
 	var turn := TR_StrategySession.Turn.new()
-	turn.host = TR_CaseSession.Host.EDITOR
+	turn.host = CaseSession.Host.EDITOR
 	turn.tree = EditorInterface.get_base_control().get_tree()
 	turn.should_stop = _halted
 	for path: String in paths:
@@ -255,7 +255,7 @@ func _halted() -> bool:
 
 func _on_editor_row( row: TR_Result ) -> void:
 	_store_editor_run( row.path, row )
-	CaseSessionScript.report( row )
+	CaseSession.report( row )
 	row.show()
 
 
@@ -295,7 +295,7 @@ func _case_paths_in( paths: PackedStringArray ) -> PackedStringArray:
 		if not _in_case_root( trimmed ):
 			continue
 		if trimmed.ends_with( ".gd" ):
-			if TR_CaseSession.is_case_path( trimmed ) or TR_StrategySession.is_strategy_path( trimmed ):
+			if CaseSession.is_case_path( trimmed ) or TR_StrategySession.is_strategy_path( trimmed ):
 				_keep_case( cases, trimmed )
 			continue
 		if TR_StrategySession.is_dir( trimmed ):
@@ -326,7 +326,7 @@ func _store_editor_run( script_path: String, row: TR_Result ) -> void:
 
 
 func _toast_report( captured: Array, empty_toast: String ) -> void:
-	var rows: Array[TR_Result] = CaseSessionScript.load_report()
+	var rows: Array[TR_Result] = CaseSession.load_report()
 	if rows.is_empty():
 		for entry: Variant in captured:
 			var text := str( entry ).strip_edges()
@@ -336,7 +336,7 @@ func _toast_report( captured: Array, empty_toast: String ) -> void:
 
 
 func _print_report() -> void:
-	for row: TR_Result in CaseSessionScript.load_report():
+	for row: TR_Result in CaseSession.load_report():
 		row.show()
 
 

@@ -10,7 +10,7 @@ extends RefCounted
 ## is set for the child and cleared before this returns.
 
 
-const CaseSessionScript = preload( "uid://blrcpfnrs606p" )
+const CaseSession = preload( "uid://blrcpfnrs606p" )
 const PlayPack = preload( "uid://bmt02dy5hnmht" )
 
 const PLAYER_SCENE: String = "res://addons/enetheru.test-runner/runner/player/player.tscn"
@@ -25,10 +25,10 @@ const _PIPE_READ: int = 4096
 ## [code]summary[/code] is the exit line for a process that has already finished.
 ## [code]output[/code] is the text that process printed.
 static func start( id: int, paths: PackedStringArray, should_stop: Callable = Callable() ) -> Dictionary:
-	CaseSessionScript.clear_report()
-	OS.set_environment( CaseSessionScript.REPORT_ENV, CaseSessionScript.report_file() )
+	CaseSession.clear_report()
+	OS.set_environment( CaseSession.REPORT_ENV, CaseSession.report_file() )
 	var outcome: Dictionary = await _start_host( id, paths, should_stop )
-	OS.unset_environment( CaseSessionScript.REPORT_ENV )
+	OS.unset_environment( CaseSession.REPORT_ENV )
 	return outcome
 
 
@@ -37,25 +37,25 @@ static func _start_host( id: int, paths: PackedStringArray, should_stop: Callabl
 	var summary: String = ""
 	var ok: bool = false
 	match id:
-		TR_CaseSession.Launch.PLAY_EDITOR:
+		CaseSession.Launch.PLAY_EDITOR:
 			var play_code: int = await _play( paths, output, should_stop )
 			ok = play_code >= 0
 			if ok:
 				summary = "play editor exit %d" % play_code
 
-		TR_CaseSession.Launch.PLAY_DEBUG:
+		CaseSession.Launch.PLAY_DEBUG:
 			var debug_code: int = await _template( paths, true, output, should_stop )
 			ok = debug_code >= 0
 			if ok:
 				summary = "template_debug exit %d" % debug_code
 
-		TR_CaseSession.Launch.PLAY_RELEASE:
+		CaseSession.Launch.PLAY_RELEASE:
 			var release_code: int = await _template( paths, false, output, should_stop )
 			ok = release_code >= 0
 			if ok:
 				summary = "template_release exit %d" % release_code
 
-		TR_CaseSession.Launch.HEADLESS:
+		CaseSession.Launch.HEADLESS:
 			var host_code: int = await _script_host( paths, output, should_stop )
 			ok = host_code >= 0
 			if ok:
@@ -223,7 +223,7 @@ static func _close_pipe( pipe: FileAccess ) -> void:
 
 
 static func _mark_project() -> void:
-	OS.set_environment( CaseSessionScript.PROJECT_ENV, ProjectSettings.globalize_path( "res://" ) )
+	OS.set_environment( CaseSession.PROJECT_ENV, ProjectSettings.globalize_path( "res://" ) )
 
 
 ## Walk [param paths] one launch batch at a time.
@@ -231,7 +231,7 @@ static func _mark_project() -> void:
 ## [param on_batch] is awaited with the id and the paths whose results are ready.
 ## [param should_stop] is checked between batches. True ends the walk and this returns true.
 static func walk( id: int, paths: PackedStringArray, start_batch: Callable, on_batch: Callable, should_stop: Callable ) -> bool:
-	var queue: Array[PackedStringArray] = CaseSessionScript.launch_batches( paths )
+	var queue: Array[PackedStringArray] = CaseSession.launch_batches( paths )
 	var index: int = 0
 	while index < queue.size():
 		if _halted( should_stop ):
@@ -247,7 +247,7 @@ static func walk( id: int, paths: PackedStringArray, start_batch: Callable, on_b
 
 		var missing: PackedStringArray = PackedStringArray()
 		if started and batch.size() > 1:
-			missing = CaseSessionScript.unreported( batch )
+			missing = CaseSession.unreported( batch )
 
 		var peel: bool = not missing.is_empty()
 		if on_batch.is_valid():
@@ -303,7 +303,7 @@ static func _requeue( queue: Array[PackedStringArray], index: int, missing: Pack
 	for at: int in range( 1, missing.size() ):
 		rest.append( missing[ at ] )
 
-	var follow: Array[PackedStringArray] = CaseSessionScript.launch_batches( PackedStringArray( rest ) )
+	var follow: Array[PackedStringArray] = CaseSession.launch_batches( PackedStringArray( rest ) )
 	var place: int = index + 1
 	for batch: PackedStringArray in follow:
 		@warning_ignore( "return_value_discarded" )

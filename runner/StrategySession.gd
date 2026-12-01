@@ -4,11 +4,13 @@ extends RefCounted
 
 ## Walks a strategy, or a folder of cases and strategies.
 ##
-## A case child gets a [TR_CaseSession]. A strategy child gets this walk
+## A case child gets a [CaseSession]. A strategy child gets this walk
 ## again. The host is the one the starter set. [method record] is the
 ## result the panel, play, and the script host read.
 
-const Status = TR_CaseSession.Status
+const CaseSession = preload("uid://blrcpfnrs606p")
+
+const Status = CaseSession.Status
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -18,13 +20,13 @@ const Status = TR_CaseSession.Status
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
 
-var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR
+var host:CaseSession.Host = CaseSession.Host.EDITOR
 
 var tree:SceneTree
 
 var status:Status = Status.UNKNOWN
 
-var runcode:int = TR_CaseSession.TEST_FAILED
+var runcode:int = CaseSession.TEST_FAILED
 
 var output:Array[String] = []
 
@@ -53,13 +55,13 @@ func                        _________METHODS_________              ()->void:pass
 
 static func is_strategy_script( scr:Script ) -> bool:
 	if scr == null \
-	or scr.get_global_name() == &"TR_StrategyScript" \
+	or scr.get_global_name() == &"TR_Strategy" \
 	or scr.is_abstract():
 		return false
 
 	var current:Script = scr.get_base_script()
 	while current != null:
-		if current.get_global_name() == &"TR_StrategyScript":
+		if current.get_global_name() == &"TR_Strategy":
 			return true
 
 		current = current.get_base_script()
@@ -92,7 +94,7 @@ static func is_row_name( folder:String, file_name:String ) -> bool:
 		return false
 
 	var path:String = folder.path_join( file_name )
-	return TR_CaseSession.is_case_path( path ) or is_strategy_path( path )
+	return CaseSession.is_case_path( path ) or is_strategy_path( path )
 
 
 ## Case scripts and strategy scripts in [param folder], sorted by name.
@@ -109,7 +111,7 @@ static func row_files( folder:String ) -> Array[String]:
 static func run_editor(
 			script:GDScript,
 			scene_tree:SceneTree,
-			run_host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR,
+			run_host:CaseSession.Host = CaseSession.Host.EDITOR,
 			path:String = "" ) -> TR_Result:
 	var where:String = path if path != "" else script.resource_path
 	return await run_recorded( where, run_host, scene_tree )
@@ -119,7 +121,7 @@ static func run_editor(
 ## [Turn] starts the case on a later turn. This call waits for [signal Turn.idle].
 static func run_recorded(
 			path:String,
-			run_host:TR_CaseSession.Host,
+			run_host:CaseSession.Host,
 			scene_tree:SceneTree = null ) -> TR_Result:
 	var turn := Turn.new()
 	turn.host = run_host
@@ -138,7 +140,7 @@ func record() -> TR_Result:
 
 
 func _begin( path:String ) -> void:
-	runcode = TR_CaseSession.TEST_OK
+	runcode = CaseSession.TEST_OK
 	status = Status.UNKNOWN
 	output = []
 	sections = []
@@ -149,7 +151,7 @@ func _begin( path:String ) -> void:
 
 
 func _case_file( path:String ) -> bool:
-	return TR_CaseSession.is_case_path( path ) \
+	return CaseSession.is_case_path( path ) \
 		and not is_strategy_path( path ) \
 		and not is_dir( path )
 
@@ -162,7 +164,7 @@ func _child_walk() -> TR_StrategySession:
 	return sub
 
 
-func _load_strategy( path:String ) -> TR_StrategyScript:
+func _load_strategy( path:String ) -> TR_Strategy:
 	var loaded:Resource = load( path )
 	if not loaded is GDScript:
 		return null
@@ -172,13 +174,13 @@ func _load_strategy( path:String ) -> TR_StrategyScript:
 		return null
 
 	var made:Variant = scr.new()
-	if made is TR_StrategyScript:
+	if made is TR_Strategy:
 		return made
 
 	return null
 
 
-func _instantiate( session:TR_CaseSession, path:String ) -> TR_Case:
+func _instantiate( session:CaseSession, path:String ) -> TR_Case:
 	var loaded:Resource = load( path )
 	if not loaded is Script:
 		return null
@@ -187,8 +189,8 @@ func _instantiate( session:TR_CaseSession, path:String ) -> TR_Case:
 	return session.instantiate( scr )
 
 
-func _prepared( path:String ) -> TR_CaseSession:
-	var session := TR_CaseSession.new()
+func _prepared( path:String ) -> CaseSession:
+	var session := CaseSession.new()
 	session.host = host
 	session.case_path = path
 	if tree != null:
@@ -219,13 +221,13 @@ func _take(
 		_keep( "\t" + row )
 
 	if got.status != wanted:
-		runcode = TR_CaseSession.TEST_FAILED
+		runcode = CaseSession.TEST_FAILED
 
 	if hook_plant:
 		return
 
 	if got.extra.get( &"hook_pre", false ) or got.extra.get( &"hook_post", false ):
-		runcode = TR_CaseSession.TEST_FAILED
+		runcode = CaseSession.TEST_FAILED
 
 
 func _enter( path:String ) -> bool:
@@ -235,7 +237,7 @@ func _enter( path:String ) -> bool:
 
 	if _seen.has( key ):
 		_keep( "repeat %s" % key )
-		runcode = TR_CaseSession.TEST_FAILED
+		runcode = CaseSession.TEST_FAILED
 		return false
 
 	_seen[ key ] = true
@@ -255,7 +257,7 @@ func _child_dirs( folder:String ) -> Array[String]:
 
 
 func _seal() -> void:
-	status = Status.PASS if runcode == TR_CaseSession.TEST_OK else Status.FAIL
+	status = Status.PASS if runcode == CaseSession.TEST_OK else Status.FAIL
 
 
 func _keep( text:String ) -> void:
@@ -276,7 +278,7 @@ func _flavour() -> String:
 
 
 # One queue for every host. Each case starts from [signal _turn] on the main
-# thread. The handler returns without awaiting [method TR_CaseSession.run].
+# thread. The handler returns without awaiting [method CaseSession.run].
 class Turn:
 	## One finished root path, or one planted body.
 	signal reported( row:TR_Result )
@@ -284,7 +286,7 @@ class Turn:
 	## The queue has nothing left to start.
 	signal idle
 
-	var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR
+	var host:CaseSession.Host = CaseSession.Host.EDITOR
 
 	var tree:SceneTree
 
@@ -316,7 +318,7 @@ class Turn:
 		_roots.append( path )
 
 
-	func add_body( session:TR_CaseSession, case_body:TR_Case ) -> void:
+	func add_body( session:CaseSession, case_body:TR_Case ) -> void:
 		var job := _BodyJob.new()
 		job.session = session
 		job.case_body = case_body
@@ -334,8 +336,8 @@ class Turn:
 	func one_row() -> TR_Result:
 		if rows.is_empty():
 			var missing := TR_Result.new()
-			missing.status = TR_CaseSession.Status.FAIL
-			missing.runcode = TR_CaseSession.TEST_FAILED
+			missing.status = CaseSession.Status.FAIL
+			missing.runcode = CaseSession.TEST_FAILED
 			missing.reason = "no result"
 			return missing
 
@@ -433,7 +435,7 @@ class Turn:
 		_stack.append( frame )
 
 
-	func _launch( session:TR_CaseSession, case_body:TR_Case ) -> void:
+	func _launch( session:CaseSession, case_body:TR_Case ) -> void:
 		_case_open = true
 		var err: int = session.finished.connect( _on_case_finished, CONNECT_ONE_SHOT )
 		if err != OK:
@@ -473,7 +475,7 @@ class Turn:
 
 
 class _BodyJob:
-	var session:TR_CaseSession
+	var session:CaseSession
 	var case_body:TR_Case
 
 
@@ -489,11 +491,11 @@ class _WalkFrame:
 	var report: bool = false
 	var names: Array[String] = []
 	var index: int = 0
-	var body: TR_StrategyScript
+	var body: TR_Strategy
 	var children: Array = []
 	var child_i: int = 0
 	var child: Dictionary = {}
-	var session: TR_CaseSession
+	var session: CaseSession
 	var case_body: TR_Case
 	var row: TR_Result
 
@@ -508,7 +510,7 @@ class _WalkFrame:
 	func receive( done:_WalkFrame ) -> void:
 		if phase == Phase.FILES or phase == Phase.DIRS:
 			walk._absorb( done.walk.sections )
-			walk._take( done.path.get_file(), TR_CaseSession.Status.PASS, done.row, false )
+			walk._take( done.path.get_file(), CaseSession.Status.PASS, done.row, false )
 			return
 
 		if phase == Phase.AFTER_NESTED:
@@ -530,7 +532,7 @@ class _WalkFrame:
 
 
 	func _open_plain( turn:Turn ) -> bool:
-		session = TR_CaseSession.new()
+		session = CaseSession.new()
 		session.host = turn.host
 		if turn.tree != null:
 			session.attach_tree( turn.tree )
@@ -566,7 +568,7 @@ class _WalkFrame:
 
 		if phase == Phase.AFTER_CASE:
 			walk._absorb( session.sections )
-			walk._take( path.get_file(), TR_CaseSession.Status.PASS, session.record(), false )
+			walk._take( path.get_file(), CaseSession.Status.PASS, session.record(), false )
 			phase = Phase.SEAL
 			return Op.CONT
 
@@ -598,7 +600,7 @@ class _WalkFrame:
 
 			body = walk._load_strategy( path )
 			if body == null:
-				walk.runcode = TR_CaseSession.TEST_FAILED
+				walk.runcode = CaseSession.TEST_FAILED
 				walk._keep( "not a strategy" )
 				phase = Phase.SEAL
 				return Op.CONT
@@ -608,11 +610,11 @@ class _WalkFrame:
 			phase = Phase.CHILDREN
 			return Op.CONT
 
-		if TR_CaseSession.is_case_path( path ):
+		if CaseSession.is_case_path( path ):
 			phase = Phase.OPEN_CASE
 			return Op.CONT
 
-		walk.runcode = TR_CaseSession.TEST_FAILED
+		walk.runcode = CaseSession.TEST_FAILED
 		walk._keep( "not a case or strategy" )
 		phase = Phase.SEAL
 		return Op.CONT
@@ -668,7 +670,7 @@ class _WalkFrame:
 			turn.push_walk( sub, child_path )
 			return Op.CONT
 
-		walk.runcode = TR_CaseSession.TEST_FAILED
+		walk.runcode = CaseSession.TEST_FAILED
 		walk._keep( "child has no case" )
 		return Op.CONT
 
@@ -688,11 +690,11 @@ class _WalkFrame:
 
 	func _took_strategy( got:TR_Result, extra_sections:Array ) -> void:
 		walk._absorb( extra_sections )
-		var expect: TR_CaseSession.Status = TR_CaseSession.status_from( child.get( &"expect", TR_CaseSession.Status.PASS ), TR_CaseSession.Status.PASS )
+		var expect: CaseSession.Status = CaseSession.status_from( child.get( &"expect", CaseSession.Status.PASS ), CaseSession.Status.PASS )
 		var hook_plant: bool = child.get( &"hook_plant", false )
 		walk._take( str( child.get( &"name", path ) ), expect, got, hook_plant )
 		if body != null and not body._accept( child, got.status ):
-			walk.runcode = TR_CaseSession.TEST_FAILED
+			walk.runcode = CaseSession.TEST_FAILED
 
 		phase = Phase.CHILDREN
 
@@ -703,7 +705,7 @@ class _WalkFrame:
 		if case_body == null:
 			session.refuse( "not a case", path )
 			walk._absorb( session.sections )
-			walk._take( path.get_file(), TR_CaseSession.Status.PASS, session.record(), false )
+			walk._take( path.get_file(), CaseSession.Status.PASS, session.record(), false )
 			phase = Phase.SEAL
 			return Op.CONT
 

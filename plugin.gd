@@ -6,6 +6,8 @@ const Self = preload( "plugin.gd" )
 const MainPanel = preload("uid://d2kuss1cr4mg")
 const MAIN_PANEL = preload( "uid://cp6632s1ekh6i" )
 
+const CaseSession = preload("runner/CaseSession.gd")
+
 const ServiceScript = preload( "uid://dmaf85hvsuhon" )
 const CaseMenu = preload( "uid://bmxtuig6f1i7d" )
 
@@ -340,12 +342,12 @@ func _scan_pending( resume:Callable ) -> bool:
 
 
 func _headless_editor_script( paths:PackedStringArray ) -> void:
-	await _filesystem_menu.launch( TR_CaseSession.Launch.EDITORSCRIPT, paths )
+	await _filesystem_menu.launch( CaseSession.Launch.EDITORSCRIPT, paths )
 	var ran:int = 0
 	var failed:int = 0
-	for row:TR_Result in TR_CaseSession.load_report():
+	for row:TR_Result in CaseSession.load_report():
 		ran += 1
-		if row.status != TR_CaseSession.Status.PASS:
+		if row.status != CaseSession.Status.PASS:
 			failed += 1
 
 	print( "GDFB_HEADLESS_TESTS: ran %d failed %d" % [ran, failed] )

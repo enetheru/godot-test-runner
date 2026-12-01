@@ -7,19 +7,20 @@ extends VBoxContainer
 
 
 # Scripts
+const CaseSession = preload("uid://blrcpfnrs606p")
 const InfoBox = preload( "uid://gli414sa5hot" )
 const TestScan = preload( "uid://dk7mscanwalk1" )
 const TestRows = preload( "uid://dk7mtestrows1" )
 const Log = preload( "uid://br7jtx5cntuan" )
 const CaseMenu = preload( "uid://bmxtuig6f1i7d" )
-const ServiceScript = preload( "uid://dmaf85hvsuhon" )
+const Service = preload( "uid://dmaf85hvsuhon" )
 const TestTree = preload( "uid://dvvnrjmjouxec" )
 const CaseInspector = preload( "case_inspector.gd" )
 
 # Classes
 const TestDef = TestRows.TestDef
 const TestResult = TestRows.TestResult
-const Status = TR_CaseSession.Status
+const Status = CaseSession.Status
 
 
 # Scenes
@@ -73,7 +74,7 @@ var _max_scan_depth:int = TestScan.DEFAULT_MAX_SCAN_DEPTH
 var _test_lvl:int = Log.Level.DEFAULT
 
 # bind_service assigns this after _ready.
-var _service:ServiceScript = null
+var _service:Service = null
 
 # Built on demand after the dock is ready.
 
@@ -101,7 +102,7 @@ var _halt_walk: bool = false
 var _break_on_fail: bool = false
 var _column_kind_id: int = -1
 var _column_fail: String = ""
-var _column_lines: PackedStringArray = PackedStringArray()
+var _column_lines: Array = []
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
@@ -120,6 +121,8 @@ func _on_run_pressed() -> void:
 			CaseMenu.halt_set = true
 		if CaseMenu.set_count > 0:
 			CaseMenu.halt_set = true
+		# The open case may be waiting out its own timer. Leave that case now.
+		CaseSession.stop_live()
 		# The command flag is cleared here. The walk may still be leaving.
 		_release_run()
 		_apply_run_button()
@@ -149,34 +152,6 @@ func _on_run_pressed() -> void:
 func _on_set_changed( _active: bool ) -> void:
 	_apply_run_button()
 
-
-func _apply_run_button() -> void:
-	if not is_node_ready():
-		return
-
-	var active: bool = _walks > 0 or CaseMenu.set_count > 0
-	var cancelling: bool = active and ( ( _walks > 0 and _halt_walk ) or CaseMenu.halt_set )
-	if _run_kind != null:
-		_run_kind.disabled = active
-	if cancelling:
-		_run_btn.text = "Cancelling"
-		_run_btn.icon = null
-		_run_btn.disabled = true
-		_run_btn.tooltip_text = "The current script is still finishing."
-		return
-
-	if active:
-		_run_btn.text = "Cancel"
-		_run_btn.icon = null
-		_run_btn.disabled = false
-		_run_btn.tooltip_text = "After the current script finishes, leave the rest of the set unrun."
-		return
-
-	var picking:bool = Engine.is_editor_hint() and _checked_run_ids().is_empty()
-	_run_btn.text = "Play"
-	_run_btn.icon = _play_icon
-	_run_btn.disabled = picking
-	_run_btn.tooltip_text = "Check a run in the menu." if picking else "Start the checked runs for the rows on screen."
 
 
 func _on_reload_pressed() -> void:
@@ -254,7 +229,7 @@ func _on_file_picked( item:TreeItem ) -> void:
 		item_results.latest.call_deferred( "grab_focus" )
 
 
-func _popup_case_menu( item:TreeItem, at:Vector2 ) -> void:
+func _on_context_menu_requested( item:TreeItem, at:Vector2 ) -> void:
 	if not Engine.is_editor_hint():
 		return
 
@@ -271,34 +246,6 @@ func _popup_case_menu( item:TreeItem, at:Vector2 ) -> void:
 		return
 
 
-func _show_run_menu( paths:PackedStringArray, at:Vector2, run_rows:bool = false ) -> bool:
-	if not Engine.is_editor_hint():
-		return false
-
-	if _run_menu == null:
-		_run_menu = CaseMenu.new()
-	_run_menu.editor_runner = _run_rows_as_editor if run_rows else Callable()
-	if paths.is_empty() and not run_rows:
-		return false
-
-	var popup:PopupMenu = _run_menu.make_run_menu( paths, "Run As" )
-	if popup == null:
-		return false
-
-	# A hide from the menu we are replacing must not free the one just opened.
-	var previous:PopupMenu = _case_popup
-	_case_popup = null
-	if is_instance_valid( previous ):
-		if previous.popup_hide.is_connected( _on_case_popup_hide ):
-			previous.popup_hide.disconnect( _on_case_popup_hide )
-		previous.queue_free()
-	_case_popup = popup
-	add_child( popup )
-	popup.popup( Rect2i( Vector2i( at ), Vector2i.ZERO ) )
-	var err:int = popup.popup_hide.connect( _on_case_popup_hide, CONNECT_ONE_SHOT as Object.ConnectFlags )
-	if err != OK:
-		push_error( "main_panel._show_run_menu: hide connect failed (%s)" % error_string( err ) )
-	return true
 
 
 func _on_case_popup_hide() -> void:
@@ -319,17 +266,21 @@ func _ready() -> void:
 	and not opts.changed.is_connected( _on_opts_changed ):
 		@warning_ignore( "return_value_discarded" )
 		opts.changed.connect( _on_opts_changed )
+
 	_apply_opts()
+
 	_play_icon = _run_btn.icon
 	CaseMenu.set_changed = _on_set_changed
 	_on_set_changed( CaseMenu.set_count > 0 )
+
 	_build_run_kinds()
+
 	if not _tests_tree.run_requested.is_connected( _on_run_requested ):
 		@warning_ignore( "return_value_discarded" )
 		_tests_tree.run_requested.connect( _on_run_requested )
-	if not _tests_tree.context_menu_requested.is_connected( _popup_case_menu ):
+	if not _tests_tree.context_menu_requested.is_connected( _on_context_menu_requested ):
 		@warning_ignore( "return_value_discarded" )
-		_tests_tree.context_menu_requested.connect( _popup_case_menu )
+		_tests_tree.context_menu_requested.connect( _on_context_menu_requested )
 	if not _tests_tree.file_picked.is_connected( _on_file_picked ):
 		@warning_ignore( "return_value_discarded" )
 		_tests_tree.file_picked.connect( _on_file_picked )
@@ -342,6 +293,7 @@ func _ready() -> void:
 	if not _split.drag_ended.is_connected( _on_split_drag_ended ):
 		@warning_ignore( "return_value_discarded" )
 		_split.drag_ended.connect( _on_split_drag_ended )
+
 	_restore_split.call_deferred()
 	_bind_selection_label()
 	_on_reload_pressed()
@@ -350,11 +302,14 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if _split_moved and is_instance_valid( _split ):
 		_store_flag( &"split_offset", _split_px() )
+
 	if opts != null \
 	and opts.changed.is_connected( _on_opts_changed ):
 		opts.changed.disconnect( _on_opts_changed )
+
 	if CaseMenu.set_changed == _on_set_changed:
 		CaseMenu.set_changed = Callable()
+
 	if is_instance_valid( _run_kind ) \
 	and _run_kind.get_popup().index_pressed.is_connected( _on_run_kind_index_pressed ):
 		_run_kind.get_popup().index_pressed.disconnect( _on_run_kind_index_pressed )
@@ -367,7 +322,7 @@ func _exit_tree() -> void:
 #         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
 func                        _________METHODS_________              ()->void:pass
 
-func bind_service( svc:ServiceScript ) -> void:
+func bind_service( svc:Service ) -> void:
 	_service = svc
 	_apply_opts()
 
@@ -385,17 +340,139 @@ func collect_tests() -> Array[TestDef]:
 	return tests
 
 
-func _reveal_card( card:Node ) -> void:
-	# The list grows downward. A miss has to land in view or the passes above hide it.
-	var box:Control = card as Control
-	if box == null:
+## Run every case on one host, then the next host.
+## Cases that can share a process stay in one launch. [code]OWN_PROCESS[/code] stays alone.
+## Stops when a result is not a pass. [param on_done] receives the text.
+## Each launch uses the same card path as the Run button.
+func run_play_set(
+			paths:PackedStringArray,
+			kind_ids:Array,
+			on_done:Callable ) -> void:
+	var lines:Array = []
+	_tests_tree.drop_kind_cache()
+	if _walks > 0 or CaseMenu.set_count > 0:
+		_finish_play( on_done, "ERROR: test runner is already running" )
+		return
+	var items:Array[TreeItem] = []
+	for path:String in paths:
+		var item:TreeItem = _file_for_path( path )
+		if item == null:
+			lines.append( "ERROR: no tree row for %s" % path )
+			_finish_play( on_done, "\n".join( lines ) )
+			return
+		items.append( item )
+	_break_on_fail = true
+	for kind_v:Variant in kind_ids:
+		var kind_id:int = kind_v
+		var files:Array[TreeItem] = []
+		for item:TreeItem in items:
+			if _tests_tree.kind_allows( kind_id, item ):
+				files.append( item )
+		if files.is_empty():
+			continue
+		_column_kind_id = kind_id
+		_column_fail = ""
+		_column_lines = PackedStringArray()
+		var stopped:bool = await _launch_kind( kind_id, files )
+		for line:String in _column_lines:
+			lines.append( line )
+		if not _column_fail.is_empty():
+			lines.append( _column_fail )
+			_break_on_fail = false
+			_finish_play( on_done, "ERROR: TESTS_RUN play stopped\n" + "\n".join( lines ) )
+			return
+		if stopped:
+			_break_on_fail = false
+			_release_run()
+			_finish_play( on_done, "ERROR: TESTS_RUN play cancelled" )
+			return
+	_break_on_fail = false
+	var done:String = "OK: TESTS_RUN play complete"
+	if lines.size() > 0:
+		done = "OK: TESTS_RUN play complete\n" + "\n".join( lines )
+	_finish_play( on_done, done )
+
+
+func regenerate_tree() -> void:
+	_test_list = collect_tests()
+	_pending_rows.clear()
+	_tests_tree.rebuild( _test_list )
+	if opts != null:
+		_tests_tree.apply_folded( opts.tree_folded )
+	_apply_list_filter()
+	_refresh_selection_label()
+
+
+## Clear InfoBoxes and tree status. The rows, the filter, and which folders are open stay.
+func clear_results_ui() -> void:
+	if is_instance_valid( _service ):
+		_service.clear_results()
+	_clear_stored_results( _test_list )
+	_tests_tree.clear_marks()
+
+	if _info_items:
+		for child in _info_items.get_children():
+			_info_items.remove_child( child )
+			child.queue_free()
+
+
+
+func process_test( file_item:TreeItem ) -> void:
+	if not _tests_tree.is_file_item( file_item ):
 		return
 
-	var scroll:ScrollContainer = _info_items.get_parent() as ScrollContainer
-	if scroll == null:
+	if not _tests_tree.kind_allows( CaseSession.Launch.EDITORSCRIPT, file_item ):
 		return
 
-	scroll.ensure_control_visible( box )
+	var test_def:TestDef = file_item.get_metadata(0)
+	var script_path:String = _tests_tree.row_path( file_item )
+	var case_title:String = ""
+	var case_description:String = ""
+	var opened:Variant = _open_case( script_path )
+	if opened is TR_Case:
+		var body:TR_Case = opened
+		case_title = body._title().strip_edges()
+		case_description = body._description().strip_edges()
+	elif opened is TR_Strategy:
+		var plan:TR_Strategy = opened
+		case_title = plan._title().strip_edges()
+		case_description = plan._description().strip_edges()
+
+	var info_box:InfoBox = await create_info( _card_name( script_path, case_title ) )
+	info_box.set_script_path( script_path )
+	info_box.set_description( case_description )
+	var info_text := ""
+
+	# We're only keeping around one rest result per test.
+	var result:TestResult = test_def.results.get_or_add( file_item, TestResult.new() )
+	result.latest = info_box
+	result.retcode = CaseSession.TEST_FAILED
+	result.output = ["Only Just Created"]
+	_tests_tree.remember( script_path, CaseSession.Launch.EDITORSCRIPT, TestTree.Mark.RUN )
+	_tests_tree.paint_kind( file_item, CaseSession.Launch.EDITORSCRIPT )
+	_tests_tree.set_status( file_item, TestTree.Status.INPROGRESS )
+
+	var script:GDScript = load( script_path )
+	if script == null or not script.can_instantiate():
+		result.output = ["Cannot instantiate '%s'" % script_path ]
+	elif CaseSession.is_case_path( script_path ):
+		await _run_loaded( script, result, info_box.hook_slot() )
+	elif TR_StrategySession.is_strategy_path( script_path ):
+		await _run_loaded( script, result )
+		info_text = "Empty" if result.output.is_empty() else _join_lines( result.output )
+	else:
+		result.output = ["Not a case: %s" % script_path ]
+
+	if Log.allows( _test_lvl, Log.Level.INFO ) \
+	or result.retcode == CaseSession.TEST_FAILED:
+		info_text = "Empty" if result.output.is_empty() \
+			else _join_lines( result.output )
+
+	_finish_editor( file_item, script_path, result, info_box, info_text )
+
+
+func process_selection() -> void:
+	await _walk_rows( _selection_files() )
 
 
 func create_info( title:String ) -> InfoBox:
@@ -405,7 +482,80 @@ func create_info( title:String ) -> InfoBox:
 	if not info_box.is_node_ready(): await info_box.ready
 
 	info_box.set_title( title )
+	_reveal_card( info_box )
 	return info_box
+
+
+#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+func                        ________INTERNAL_________              ()->void:pass
+
+
+func _apply_run_button() -> void:
+	if not is_node_ready():
+		return
+
+	var active: bool = _walks > 0 or CaseMenu.set_count > 0
+	var cancelling: bool = active and ( ( _walks > 0 and _halt_walk ) or CaseMenu.halt_set )
+	if _run_kind != null:
+		_run_kind.disabled = active
+	if cancelling:
+		_run_btn.text = "Cancelling"
+		_run_btn.icon = null
+		_run_btn.disabled = true
+		_run_btn.tooltip_text = "The current script is still finishing."
+		return
+
+	if active:
+		_run_btn.text = "Cancel"
+		_run_btn.icon = null
+		_run_btn.disabled = false
+		_run_btn.tooltip_text = "After the current script finishes, leave the rest of the set unrun."
+		return
+
+	var picking:bool = Engine.is_editor_hint() and _checked_run_ids().is_empty()
+	_run_btn.text = "Play"
+	_run_btn.icon = _play_icon
+	_run_btn.disabled = picking
+	_run_btn.tooltip_text = "Check a run in the menu." if picking else "Start the checked runs for the rows on screen."
+
+
+
+func _reveal_card( card:Node ) -> void:
+	# Later cards sit below the fold. Scroll next frame, after the log has a height.
+	var box:Control = card as Control
+	if box == null or not is_instance_valid( box ):
+		return
+
+	var tree:SceneTree = get_tree()
+	if tree == null:
+		return
+
+	var follow:Callable = _scroll_card.bind( box )
+	if tree.process_frame.is_connected( follow ):
+		return
+
+	var err:int = tree.process_frame.connect( follow, CONNECT_ONE_SHOT as Object.ConnectFlags )
+	if err != OK:
+		push_error( "main_panel._reveal_card: process_frame failed (%s)" % error_string( err ) )
+
+
+
+func _scroll_card( box:Control ) -> void:
+	if not is_instance_valid( box ):
+		return
+
+	var scroll:ScrollContainer = _info_items.get_parent() as ScrollContainer
+	if scroll == null:
+		return
+
+	scroll.ensure_control_visible( box )
+
+
+
 
 
 ## EditorScript starter for [method CaseMenu.launch]. The rows were stored on the panel.
@@ -415,8 +565,6 @@ func _run_rows_as_editor( _paths:PackedStringArray ) -> bool:
 	return await _walk_rows( rows )
 
 
-func process_selection() -> void:
-	await _walk_rows( _selection_files() )
 
 
 ## True when Cancel stopped this walk. Later checked runs stay unstarted.
@@ -467,11 +615,11 @@ func _build_run_kinds() -> void:
 	# The menu draws the mark. It does not change it.
 	popup.hide_on_item_selection = false
 	popup.hide_on_checkable_item_selection = false
-	_add_run_kind( popup, "EditorScript", TR_CaseSession.Launch.EDITORSCRIPT, true )
-	_add_run_kind( popup, "Play Editor", TR_CaseSession.Launch.PLAY_EDITOR, false )
-	_add_run_kind( popup, "Play template_debug", TR_CaseSession.Launch.PLAY_DEBUG, false )
-	_add_run_kind( popup, "Play template_release", TR_CaseSession.Launch.PLAY_RELEASE, false )
-	_add_run_kind( popup, "Headless -s", TR_CaseSession.Launch.HEADLESS, false )
+	_add_run_kind( popup, "EditorScript", CaseSession.Launch.EDITORSCRIPT, true )
+	_add_run_kind( popup, "Play Editor", CaseSession.Launch.PLAY_EDITOR, false )
+	_add_run_kind( popup, "Play template_debug", CaseSession.Launch.PLAY_DEBUG, false )
+	_add_run_kind( popup, "Play template_release", CaseSession.Launch.PLAY_RELEASE, false )
+	_add_run_kind( popup, "Headless -s", CaseSession.Launch.HEADLESS, false )
 	if not popup.index_pressed.is_connected( _on_run_kind_index_pressed ):
 		var err:int = popup.index_pressed.connect( _on_run_kind_index_pressed )
 		if err != OK:
@@ -533,60 +681,6 @@ func _checked_run_ids() -> Array[int]:
 	return ids
 
 
-func process_test( file_item:TreeItem ) -> void:
-	if not _tests_tree.is_file_item( file_item ):
-		return
-
-	if not _tests_tree.kind_allows( TR_CaseSession.Launch.EDITORSCRIPT, file_item ):
-		return
-
-	var test_def:TestDef = file_item.get_metadata(0)
-	var script_path:String = _tests_tree.row_path( file_item )
-	var case_title:String = ""
-	var case_description:String = ""
-	var opened:Variant = _open_case( script_path )
-	if opened is TR_Case:
-		var body:TR_Case = opened
-		case_title = body._title().strip_edges()
-		case_description = body._description().strip_edges()
-	elif opened is TR_StrategyScript:
-		var plan:TR_StrategyScript = opened
-		case_title = plan._title().strip_edges()
-		case_description = plan._description().strip_edges()
-
-	var info_box:InfoBox = await create_info( _card_name( script_path, case_title ) )
-	info_box.set_script_path( script_path )
-	info_box.set_description( case_description )
-	var info_text := ""
-
-	# We're only keeping around one rest result per test.
-	var result:TestResult = test_def.results.get_or_add( file_item, TestResult.new() )
-	result.latest = info_box
-	result.retcode = TR_CaseSession.TEST_FAILED
-	result.output = ["Only Just Created"]
-	_tests_tree.remember( script_path, TR_CaseSession.Launch.EDITORSCRIPT, TestTree.Mark.RUN )
-	_tests_tree.paint_kind( file_item, TR_CaseSession.Launch.EDITORSCRIPT )
-	_tests_tree.set_status( file_item, TestTree.Status.INPROGRESS )
-
-	var script:GDScript = load( script_path )
-	if script == null or not script.can_instantiate():
-		result.output = ["Cannot instantiate '%s'" % script_path ]
-	elif TR_CaseSession.is_case_path( script_path ):
-		await _run_loaded( script, result, info_box.hook_slot() )
-	elif TR_StrategySession.is_strategy_path( script_path ):
-		await _run_loaded( script, result )
-		info_text = "Empty" if result.output.is_empty() else _join_lines( result.output )
-	else:
-		result.output = ["Not a case: %s" % script_path ]
-
-	if Log.allows( _test_lvl, Log.Level.INFO ) \
-	or result.retcode == TR_CaseSession.TEST_FAILED:
-		info_text = "Empty" if result.output.is_empty() \
-			else _join_lines( result.output )
-
-	_finish_editor( file_item, script_path, result, info_box, info_text )
-
-
 func _join_lines( rows:Array ) -> String:
 	var parts:Array[String] = []
 	for row:Variant in rows:
@@ -599,46 +693,29 @@ func _join_lines( rows:Array ) -> String:
 ## A card slot marks a case. A strategy has no slot, and keeps its full output.
 func _run_loaded( script:GDScript, result:TestResult, slot:Control = null ) -> void:
 	_apply_opts()
-	var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR if Engine.is_editor_hint() else TR_CaseSession.Host.PLAY
+	var host:CaseSession.Host = CaseSession.Host.EDITOR if Engine.is_editor_hint() else CaseSession.Host.PLAY
 	var ran:TR_Result
 	if slot != null:
-		ran = await TR_CaseSession.run_editor( script, get_tree(), host, script.resource_path, slot )
+		ran = await CaseSession.run_editor( script, get_tree(), host, script.resource_path, slot )
 	else:
 		ran = await TR_StrategySession.run_editor( script, get_tree(), host, script.resource_path )
 	_store_editor_run( script.resource_path, ran )
 	# The command reads the same report file the play hosts write.
-	TR_CaseSession.report( ran )
+	CaseSession.report( ran )
 	result.retcode = ran.runcode
 	result.status = ran.status
 	result.output = []
-	if slot != null and ran.runcode != TR_CaseSession.TEST_OK:
+	if slot != null and ran.runcode != CaseSession.TEST_OK:
 		result.output.append( _failure_text( ran ) )
 		return
 	for row:String in ran.output:
 		result.output.append( row )
 
 
-## Clear InfoBoxes and tree status. The rows, the filter, and which folders are open stay.
-func clear_results_ui() -> void:
-	if is_instance_valid( _service ):
-		_service.clear_results()
-	_clear_stored_results( _test_list )
-	_tests_tree.clear_marks()
-
-	if _info_items:
-		for child in _info_items.get_children():
-			_info_items.remove_child( child )
-			child.queue_free()
 
 
-func regenerate_tree() -> void:
-	_test_list = collect_tests()
-	_pending_rows.clear()
-	_tests_tree.rebuild( _test_list )
-	if opts != null:
-		_tests_tree.apply_folded( opts.tree_folded )
-	_apply_list_filter()
-	_refresh_selection_label()
+
+
 
 
 func _apply_list_filter() -> void:
@@ -724,12 +801,36 @@ func _ensure_selection_label() -> Label:
 	return created
 
 
-#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
-#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
-#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
-#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
-#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
-func                        ________INTERNAL_________              ()->void:pass
+
+
+func _show_run_menu( paths:PackedStringArray, at:Vector2, run_rows:bool = false ) -> bool:
+	if not Engine.is_editor_hint():
+		return false
+
+	if _run_menu == null:
+		_run_menu = CaseMenu.new()
+	_run_menu.editor_runner = _run_rows_as_editor if run_rows else Callable()
+	if paths.is_empty() and not run_rows:
+		return false
+
+	var popup:PopupMenu = _run_menu.make_run_menu( paths, "Run As" )
+	if popup == null:
+		return false
+
+	# A hide from the menu we are replacing must not free the one just opened.
+	var previous:PopupMenu = _case_popup
+	_case_popup = null
+	if is_instance_valid( previous ):
+		if previous.popup_hide.is_connected( _on_case_popup_hide ):
+			previous.popup_hide.disconnect( _on_case_popup_hide )
+		previous.queue_free()
+	_case_popup = popup
+	add_child( popup )
+	popup.popup( Rect2i( Vector2i( at ), Vector2i.ZERO ) )
+	var err:int = popup.popup_hide.connect( _on_case_popup_hide, CONNECT_ONE_SHOT as Object.ConnectFlags )
+	if err != OK:
+		push_error( "main_panel._show_run_menu: hide connect failed (%s)" % error_string( err ) )
+	return true
 
 func _clear_stored_results( defs:Array ) -> void:
 	for def_v:Variant in defs:
@@ -849,8 +950,11 @@ func _cases_branch() -> TestDef:
 		roots = TR_Opts.cases_roots()
 		_case_paths = roots
 
+	# We create a base test case so that all tests can be run under it in a
+	# single strategy
 	var branch:TestDef = TestDef.new()
-	branch.name = "Cases"
+	branch.name = "All Test Cases"
+
 	if roots.size() == 1:
 		_fill_case_root( branch, roots[0] )
 	else:
@@ -859,13 +963,16 @@ func _cases_branch() -> TestDef:
 			child.name = TR_Opts.case_leaf( root, roots )
 			_fill_case_root( child, root )
 
-			if child.test_scripts.is_empty() and child.children.is_empty():
+			if child.test_scripts.is_empty() \
+			and child.children.is_empty():
 				continue
 
 			branch.children.append( child )
 
-	if branch.test_scripts.is_empty() and branch.children.is_empty():
+	if branch.test_scripts.is_empty() \
+	and branch.children.is_empty():
 		return null
+
 	return branch
 
 
@@ -922,58 +1029,6 @@ func _run_kind_on_row( item:TreeItem, kind_id:int ) -> void:
 	await _launch_kind( kind_id, files )
 
 
-## Run every case on one host, then the next host.
-## Cases that can share a process stay in one launch. [code]OWN_PROCESS[/code] stays alone.
-## Stops when a result is not a pass. [param on_done] receives the text.
-## Each launch uses the same card path as the Run button.
-func run_play_set(
-		paths:PackedStringArray,
-		kind_ids:Array,
-		on_done:Callable
-) -> void:
-	var lines:PackedStringArray = PackedStringArray()
-	_tests_tree.drop_kind_cache()
-	if _walks > 0 or CaseMenu.set_count > 0:
-		_finish_play( on_done, "ERROR: test runner is already running" )
-		return
-	var items:Array[TreeItem] = []
-	for path:String in paths:
-		var item:TreeItem = _file_for_path( path )
-		if item == null:
-			lines.append( "ERROR: no tree row for %s" % path )
-			_finish_play( on_done, "\n".join( lines ) )
-			return
-		items.append( item )
-	_break_on_fail = true
-	for kind_v:Variant in kind_ids:
-		var kind_id:int = int( kind_v )
-		var files:Array[TreeItem] = []
-		for item:TreeItem in items:
-			if _tests_tree.kind_allows( kind_id, item ):
-				files.append( item )
-		if files.is_empty():
-			continue
-		_column_kind_id = kind_id
-		_column_fail = ""
-		_column_lines = PackedStringArray()
-		var stopped:bool = await _launch_kind( kind_id, files )
-		for line:String in _column_lines:
-			lines.append( line )
-		if not _column_fail.is_empty():
-			lines.append( _column_fail )
-			_break_on_fail = false
-			_finish_play( on_done, "ERROR: TESTS_RUN play stopped\n" + "\n".join( lines ) )
-			return
-		if stopped:
-			_break_on_fail = false
-			_release_run()
-			_finish_play( on_done, "ERROR: TESTS_RUN play cancelled" )
-			return
-	_break_on_fail = false
-	var done:String = "OK: TESTS_RUN play complete"
-	if lines.size() > 0:
-		done = "OK: TESTS_RUN play complete\n" + "\n".join( lines )
-	_finish_play( on_done, done )
 
 
 # The command callback is not a coroutine. This is the hand-back.
@@ -1012,7 +1067,7 @@ func _column_record( kind_id:int, path:String, row:TR_Result ) -> bool:
 	var kind_name:String = _play_kind_name( kind_id )
 	var passed:bool = row != null \
 			and row.status == Status.PASS \
-			and row.runcode == TR_CaseSession.TEST_OK
+			and row.runcode == CaseSession.TEST_OK
 	if not passed:
 		_column_fail = "FAIL %s %s" % [ kind_name, _play_failure( row ) ]
 		return true
@@ -1032,7 +1087,7 @@ func _file_for_path( script_path:String ) -> TreeItem:
 
 func _report_row( script_path:String ) -> TR_Result:
 	var found:TR_Result = null
-	for row:TR_Result in TR_CaseSession.load_report():
+	for row:TR_Result in CaseSession.load_report():
 		if row.path == script_path:
 			found = row
 	return found
@@ -1049,15 +1104,15 @@ func _play_failure( row:TR_Result ) -> String:
 
 func _play_kind_name( kind_id:int ) -> String:
 	match kind_id:
-		TR_CaseSession.Launch.EDITORSCRIPT:
+		CaseSession.Launch.EDITORSCRIPT:
 			return "EditorScript"
-		TR_CaseSession.Launch.PLAY_EDITOR:
+		CaseSession.Launch.PLAY_EDITOR:
 			return "Play Editor"
-		TR_CaseSession.Launch.PLAY_DEBUG:
+		CaseSession.Launch.PLAY_DEBUG:
 			return "template_debug"
-		TR_CaseSession.Launch.PLAY_RELEASE:
+		CaseSession.Launch.PLAY_RELEASE:
 			return "template_release"
-		TR_CaseSession.Launch.HEADLESS:
+		CaseSession.Launch.HEADLESS:
 			return "headless"
 		_:
 			return str( kind_id )
@@ -1067,7 +1122,7 @@ func _play_kind_name( kind_id:int ) -> String:
 func _launch_kind( kind_id:int, files:Array[TreeItem] ) -> bool:
 	if _run_menu == null:
 		_run_menu = CaseMenu.new()
-	if kind_id == TR_CaseSession.Launch.EDITORSCRIPT:
+	if kind_id == CaseSession.Launch.EDITORSCRIPT:
 		_pending_rows = files
 		_run_menu.editor_runner = _run_rows_as_editor
 		return await _run_menu.launch( kind_id, PackedStringArray() )
@@ -1096,7 +1151,7 @@ func _launch_kind( kind_id:int, files:Array[TreeItem] ) -> bool:
 func _apply_report( kind_id:int, paths:PackedStringArray ) -> void:
 	var rows:Array[TR_Result] = []
 	var seen:Dictionary = {}
-	for row:TR_Result in TR_CaseSession.load_report():
+	for row:TR_Result in CaseSession.load_report():
 		if row.path == "":
 			continue
 
@@ -1112,7 +1167,7 @@ func _apply_report( kind_id:int, paths:PackedStringArray ) -> void:
 		var missing := TR_Result.new()
 		missing.path = path
 		missing.status = Status.FAIL
-		missing.runcode = TR_CaseSession.TEST_FAILED
+		missing.runcode = CaseSession.TEST_FAILED
 		missing.reason = "No result."
 		missing.output.append( missing.reason )
 		rows.append( missing )
@@ -1132,13 +1187,13 @@ func _card_for_case( kind_id:int, row:TR_Result ) -> void:
 
 	var kind_name:String = "Run"
 	match kind_id:
-		TR_CaseSession.Launch.PLAY_EDITOR:
+		CaseSession.Launch.PLAY_EDITOR:
 			kind_name = "Play Editor"
-		TR_CaseSession.Launch.PLAY_DEBUG:
+		CaseSession.Launch.PLAY_DEBUG:
 			kind_name = "Play template_debug"
-		TR_CaseSession.Launch.PLAY_RELEASE:
+		CaseSession.Launch.PLAY_RELEASE:
 			kind_name = "Play template_release"
-		TR_CaseSession.Launch.HEADLESS:
+		CaseSession.Launch.HEADLESS:
 			kind_name = "Headless -s"
 
 	var case_title:String = ""
@@ -1168,8 +1223,7 @@ func _card_for_case( kind_id:int, row:TR_Result ) -> void:
 	elif Log.allows( _test_lvl, Log.Level.INFO ):
 		info_text = "\n".join( PackedStringArray( row.output ) )
 	info_box.set_content( word, info_text )
-	if not passed:
-		_reveal_card( info_box )
+	_reveal_card( info_box )
 
 	if item == null:
 		return
@@ -1207,7 +1261,7 @@ func _open_case( script_path:String ) -> Variant:
 		return null
 
 	var made:Variant = scr.new()
-	if made is TR_Case or made is TR_StrategyScript:
+	if made is TR_Case or made is TR_Strategy:
 		return made
 
 	return null
@@ -1232,7 +1286,7 @@ func _finish_editor(
 			info_text:String ) -> void:
 	var mark := TestTree.Mark.FAIL
 	var status := TestTree.Status.FAILED
-	if result.retcode != TR_CaseSession.TEST_FAILED:
+	if result.retcode != CaseSession.TEST_FAILED:
 		if "warn" in info_text.to_lower():
 			mark = TestTree.Mark.WARN
 			status = TestTree.Status.WARNING
@@ -1244,10 +1298,9 @@ func _finish_editor(
 	if result.status == Status.TIMEOUT:
 		label = TR_Result.word( result.status )
 
-	_tests_tree.remember( path, TR_CaseSession.Launch.EDITORSCRIPT, mark )
-	_tests_tree.paint_kind( item, TR_CaseSession.Launch.EDITORSCRIPT )
+	_tests_tree.remember( path, CaseSession.Launch.EDITORSCRIPT, mark )
+	_tests_tree.paint_kind( item, CaseSession.Launch.EDITORSCRIPT )
 	_tests_tree.set_status( item, status )
 	if info_box != null:
 		info_box.set_content( label, info_text )
-		if status == TestTree.Status.FAILED:
-			_reveal_card( info_box )
+		_reveal_card( info_box )

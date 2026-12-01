@@ -15,7 +15,7 @@ extends EditorInspectorPlugin
 const _CASE_NAME:StringName = &"TR_Case"
 
 # Global class name of a strategy script.
-const _STRATEGY_NAME:StringName = &"TR_StrategyScript"
+const _STRATEGY_NAME:StringName = &"TR_Strategy"
 
 
 ## Caption and the text under it.
@@ -53,7 +53,7 @@ func _parse_begin( object:Object ) -> void:
 	assert( object is GDScript )
 	var scr:GDScript = object
 	var made:Variant = scr.new()
-	assert( made is TR_Case or made is TR_StrategyScript )
+	assert( made is TR_Case or made is TR_Strategy )
 
 	var title:String = ""
 	var description:String = ""
@@ -62,7 +62,7 @@ func _parse_begin( object:Object ) -> void:
 		title = body._title().strip_edges()
 		description = body._description().strip_edges()
 	else:
-		var plan:TR_StrategyScript = made
+		var plan:TR_Strategy = made
 		title = plan._title().strip_edges()
 		description = plan._description().strip_edges()
 

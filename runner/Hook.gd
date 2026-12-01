@@ -16,9 +16,10 @@ extends RefCounted
 ## controls to the result card. [method _section] may add a saved block.
 ## [method _message] is a timeline mark and does nothing until a subclass writes it.
 ## [method _hook_opts] names the options script, or returns null.
-## [member TR_CaseSession.hook_paths] names extra scripts for that run.
+## [member CaseSession.hook_paths] names extra scripts for that run.
 ## [method TR_Case._configure] may append another hook before pre.
 
+const CaseSession = preload("uid://blrcpfnrs606p")
 
 ## [method pre] or [method post] has stored [member retcode].
 signal done( code:Error )
@@ -31,8 +32,8 @@ signal done( code:Error )
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
 
-## Case record, when the owner is a [TR_CaseSession].
-var session:TR_CaseSession
+## Case record, when the owner is a [CaseSession].
+var session:CaseSession
 
 ## Error from the last [method pre] or [method post].
 var retcode:Error = OK
@@ -48,7 +49,7 @@ var _host:Object
 #              ████   ██ ██   ██    ██     ██████  ██   ██ ███████             #
 func                        _________VIRTUAL_________              ()->void:pass
 
-## False leaves this script out of the options list. [member TR_CaseSession.hook_paths] still runs it.
+## False leaves this script out of the options list. [member CaseSession.hook_paths] still runs it.
 func _accept() -> bool:
 	return true
 
@@ -91,10 +92,10 @@ static func _hook_opts() -> GDScript:
 #         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
 func                        _________METHODS_________              ()->void:pass
 
-## Store [param owner]. A [TR_CaseSession] is also [member session].
+## Store [param owner]. A [CaseSession] is also [member session].
 func bind_host( owner:Object ) -> void:
 	_host = owner
-	session = owner as TR_CaseSession
+	session = owner as CaseSession
 
 
 ## Run [method _pre], store its error in [member retcode], and emit [signal done].

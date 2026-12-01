@@ -12,8 +12,10 @@ extends RefCounted
 ##
 ## Known fields are the members. [member extra] holds the rest. [member output] is the log text. [method line] is only for a person to read.
 
-const Status = TR_CaseSession.Status
-const Host = TR_CaseSession.Host
+const CaseSession = preload("CaseSession.gd")
+
+const Status = CaseSession.Status
+const Host = CaseSession.Host
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -23,14 +25,14 @@ const Host = TR_CaseSession.Host
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
 
-## [enum TR_CaseSession.Status] for this run.
+## [enum CaseSession.Status] for this run.
 var status:Status = Status.UNKNOWN
 
-## [constant TR_CaseSession.TEST_OK] or [constant TR_CaseSession.TEST_FAILED].
-var runcode:int = TR_CaseSession.TEST_FAILED
+## [constant CaseSession.TEST_OK] or [constant CaseSession.TEST_FAILED].
+var runcode:int = CaseSession.TEST_FAILED
 
 ## Process that ran this record.
-var host:TR_CaseSession.Host = TR_CaseSession.Host.EDITOR
+var host:CaseSession.Host = CaseSession.Host.EDITOR
 
 ## [code]editor[/code], [code]template_debug[/code], or [code]template_release[/code].
 var flavour:String = ""
@@ -117,7 +119,7 @@ func show() -> void:
 static func from_run(
 		run_status:Status,
 		run_code:int,
-		run_host:TR_CaseSession.Host,
+		run_host:CaseSession.Host,
 		run_flavour:String,
 		run_hint:bool,
 		run_path:String,
@@ -140,7 +142,7 @@ static func from_run(
 
 
 
-## One JSON object. [method TR_CaseSession.report] writes it as a line.
+## One JSON object. [method CaseSession.report] writes it as a line.
 func to_dict() -> Dictionary:
 	var lines:Array = []
 	for entry:String in output:
@@ -165,7 +167,7 @@ func to_dict() -> Dictionary:
 static func from_dict( raw:Dictionary ) -> TR_Result:
 	var row := TR_Result.new()
 	row.status = raw.get( &"status", Status.UNKNOWN )
-	var code_v:Variant = raw.get( &"runcode", TR_CaseSession.TEST_FAILED )
+	var code_v:Variant = raw.get( &"runcode", CaseSession.TEST_FAILED )
 	if code_v is int:
 		var code_i:int = code_v
 		row.runcode = code_i

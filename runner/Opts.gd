@@ -15,15 +15,11 @@ extends Resource
 
 const Self = preload("Opts.gd")
 
-const Hook = preload("Hook.gd")
-
-const HookOpts = preload("hooks/hook_opts.gd")
-
-const Log = preload( "uid://br7jtx5cntuan" )
+const Log = preload( "../scripts/logging.gd" )
 
 const PREFIX:String = "plugin/test_runner"
 
-const DEFAULT_CASES_DIR:String = "res://cases"
+const DEFAULT_CASES_DIR:String = "res://tests"
 
 # Nested hook folders stop here. The same cap as the case walk.
 const _MAX_HOOK_SCAN_DEPTH:int = 32
@@ -92,7 +88,7 @@ static var _hook_order:Array[String] = []
 
 ## Folders searched for hook scripts. Each script that extends TR_Hook is
 ## cached with its options script and the shared options resource.
-## [member TR_CaseSession.hook_paths] adds a script for that run alone.
+## [member CaseSession.hook_paths] adds a script for that run alone.
 @export_dir var hook_dirs:PackedStringArray = PackedStringArray():
 	set( value ):
 		if hook_dirs == value:
@@ -229,10 +225,10 @@ static func script_for( script_path:String ) -> GDScript:
 
 
 ## Shared options resource for the hook script at [param script_path].
-static func configuration_for( script_path:String ) -> HookOpts:
+static func configuration_for( script_path:String ) -> TR_HookOpts:
 	var row:Dictionary = hook_row( script_path )
 	var shared_v:Variant = row.get( &"shared", null )
-	if shared_v is HookOpts:
+	if shared_v is TR_HookOpts:
 		return shared_v
 	return null
 
@@ -377,7 +373,7 @@ static func _consider_hook( script_path:String ) -> void:
 		push_error( "TR_Opts.scan_hooks: not a script %s" % script_path )
 		return
 
-	if not _extends_script( gd, Hook ):
+	if not _extends_script( gd, TR_Hook ):
 		return
 
 	if not gd.can_instantiate():
@@ -385,7 +381,7 @@ static func _consider_hook( script_path:String ) -> void:
 		return
 
 	var opts_gd:GDScript = null
-	var shared_opts:HookOpts = null
+	var shared_opts:TR_HookOpts = null
 	# The loaded script is a [TR_Hook]. The analyzer only sees [GDScript].
 	@warning_ignore( "unsafe_method_access" )
 	var named:Variant = gd._hook_opts()
@@ -393,13 +389,13 @@ static func _consider_hook( script_path:String ) -> void:
 		push_error( "TR_Opts.scan_hooks: options script is not a script %s" % script_path )
 	elif named is GDScript:
 		var named_gd:GDScript = named
-		if not _extends_script( named_gd, HookOpts ):
+		if not _extends_script( named_gd, TR_HookOpts ):
 			push_error( "TR_Opts.scan_hooks: options script does not extend TR_HookOpts %s" % script_path )
 		else:
 			opts_gd = named_gd
 			@warning_ignore( "unsafe_method_access" )
 			var shared_v:Variant = opts_gd.shared()
-			if shared_v is HookOpts:
+			if shared_v is TR_HookOpts:
 				shared_opts = shared_v
 			elif shared_v != null:
 				push_error( "TR_Opts.scan_hooks: shared options are not TR_HookOpts %s" % script_path )

@@ -4,6 +4,8 @@ extends Node
 ## Runs one batch for the test runner service.
 ## Sequential by default. Parallel launches every script without awaiting the previous.
 
+const CaseSession = preload("uid://blrcpfnrs606p")
+
 const TR_Service = preload( "uid://dmaf85hvsuhon" )
 
 
@@ -79,7 +81,7 @@ func _run_sequential(
 		var tests_arr:Array = results.tests
 		tests_arr.append( entry )
 		results.ran = results.ran + 1
-		if entry.retcode == TR_CaseSession.TEST_OK:
+		if entry.retcode == CaseSession.TEST_OK:
 			results.passed = results.passed + 1
 		else:
 			results.failed = results.failed + 1
@@ -141,7 +143,7 @@ func _run_slot(
 	var tests_arr:Array = results.tests
 	tests_arr[index] = entry
 
-	if entry.retcode == TR_CaseSession.TEST_OK:
+	if entry.retcode == CaseSession.TEST_OK:
 		results.passed = results.passed + 1
 	else:
 		results.failed = results.failed + 1
@@ -171,8 +173,8 @@ func _run_one( script_path:String, _use_lvl:int ) -> Dictionary:
 	var entry:Dictionary = {
 		&"path": script_path,
 		&"group": group_name,
-		&"retcode": TR_CaseSession.TEST_FAILED,
-		&"status": TR_CaseSession.Status.FAIL,
+		&"retcode": CaseSession.TEST_FAILED,
+		&"status": CaseSession.Status.FAIL,
 		&"output": [],
 	}
 
@@ -196,7 +198,7 @@ func _run_one( script_path:String, _use_lvl:int ) -> Dictionary:
 		entry.output = ["Cannot instantiate: %s" % script_path]
 		return entry
 
-	if TR_CaseSession.is_case_script( script ) \
+	if CaseSession.is_case_script( script ) \
 	or TR_StrategySession.is_strategy_script( script ):
 		return await _run_loaded( script, entry )
 
@@ -208,12 +210,12 @@ func _run_loaded( script:GDScript, entry:Dictionary ) -> Dictionary:
 	var scene_tree:SceneTree = _host_tree()
 	var path:String = entry.path
 	var ran:TR_Result
-	if TR_CaseSession.is_case_script( script ):
-		ran = await TR_CaseSession.run_editor(
-				script, scene_tree, TR_CaseSession.Host.EDITOR, path )
+	if CaseSession.is_case_script( script ):
+		ran = await CaseSession.run_editor(
+				script, scene_tree, CaseSession.Host.EDITOR, path )
 	else:
 		ran = await TR_StrategySession.run_editor(
-				script, scene_tree, TR_CaseSession.Host.EDITOR, path )
+				script, scene_tree, CaseSession.Host.EDITOR, path )
 	return _took( entry, ran )
 
 

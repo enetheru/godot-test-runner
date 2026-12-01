@@ -6,6 +6,8 @@ extends CommandServerTool
 # no await between suites). Do NOT await here — bare RefCounted coroutines are
 # unreliable. Service is a Node and completes via begin_run → on_done.
 
+const CaseSession = preload("uid://blrcpfnrs606p")
+
 const Common = preload( "uid://byjo8kv2agqny" )
 const Log = preload( "uid://br7jtx5cntuan" )
 const Service = preload( "../runner/service.gd" )
@@ -308,17 +310,17 @@ func _begin_play(
 	var kinds:Array[int] = []
 	match play_mode:
 		"editor":
-			kinds.append( TR_CaseSession.Launch.PLAY_EDITOR )
+			kinds.append( CaseSession.Launch.PLAY_EDITOR )
 		"debug":
-			kinds.append( TR_CaseSession.Launch.PLAY_DEBUG )
+			kinds.append( CaseSession.Launch.PLAY_DEBUG )
 		"release":
-			kinds.append( TR_CaseSession.Launch.PLAY_RELEASE )
+			kinds.append( CaseSession.Launch.PLAY_RELEASE )
 		"all":
-			kinds.append( TR_CaseSession.Launch.EDITORSCRIPT )
-			kinds.append( TR_CaseSession.Launch.PLAY_EDITOR )
-			kinds.append( TR_CaseSession.Launch.PLAY_DEBUG )
-			kinds.append( TR_CaseSession.Launch.PLAY_RELEASE )
-			kinds.append( TR_CaseSession.Launch.HEADLESS )
+			kinds.append( CaseSession.Launch.EDITORSCRIPT )
+			kinds.append( CaseSession.Launch.PLAY_EDITOR )
+			kinds.append( CaseSession.Launch.PLAY_DEBUG )
+			kinds.append( CaseSession.Launch.PLAY_RELEASE )
+			kinds.append( CaseSession.Launch.HEADLESS )
 		_:
 			on_done.call( _ConfirmScript.with_response(
 					"ERROR: bad play '%s'" % play_mode,

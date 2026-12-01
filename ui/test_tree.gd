@@ -4,18 +4,24 @@ extends Tree
 ## The test list. The panel rebuilds it and starts runs.
 ## Clicks come back as signals.
 
-const TestRows = preload( "uid://dk7mtestrows1" )
+const CaseSession = preload("uid://blrcpfnrs606p")
+
+const TestRows = preload( "test_rows.gd" )
 const TestDef = TestRows.TestDef
 const Icons = preload( "../res/icons.tres" )
 
 const RUN_ICON_SIZE:Vector2i = Vector2i( 24, 24 )
 
+## FIXME Missing docstrings
 enum Column { TEST, STATUS }
 
+## FIXME Missing docstrings
 enum RunKind { EDITORSCRIPT, PLAY, DEBUG, RELEASE, HEADLESS }
 
+## FIXME Missing docstrings
 enum Mark { NONE, RUN, OK, WARN, FAIL }
 
+## FIXME Missing docstring
 enum Status { PENDING, INPROGRESS, OK, WARNING, FAILED }
 
 ## A row can hold more than one of these.
@@ -28,32 +34,32 @@ enum RowKind {
 	PLAY = 32,
 }
 
-## In [enum RunKind] order. [code]launch[/code] is a [enum TR_CaseSession.Launch] id.
+## In [enum RunKind] order. [code]launch[/code] is a [enum CaseSession.Launch] id.
 const RUN:Array[Dictionary] = [
 	{
 		&"icon": &"SCRIPT_TEXT_PLAY",
 		&"tip": "EditorScript",
-		&"launch": TR_CaseSession.Launch.EDITORSCRIPT,
+		&"launch": CaseSession.Launch.EDITORSCRIPT,
 	},
 	{
 		&"icon": &"PLAY_BOX_EDIT_OUTLINE",
 		&"tip": "Play Editor",
-		&"launch": TR_CaseSession.Launch.PLAY_EDITOR,
+		&"launch": CaseSession.Launch.PLAY_EDITOR,
 	},
 	{
 		&"icon": &"BUG_PLAY",
 		&"tip": "Play template_debug",
-		&"launch": TR_CaseSession.Launch.PLAY_DEBUG,
+		&"launch": CaseSession.Launch.PLAY_DEBUG,
 	},
 	{
 		&"icon": &"MOVIE_PLAY",
 		&"tip": "Play template_release",
-		&"launch": TR_CaseSession.Launch.PLAY_RELEASE,
+		&"launch": CaseSession.Launch.PLAY_RELEASE,
 	},
 	{
 		&"icon": &"COG_PLAY",
 		&"tip": "Headless -s",
-		&"launch": TR_CaseSession.Launch.HEADLESS,
+		&"launch": CaseSession.Launch.HEADLESS,
 	},
 ]
 
@@ -70,6 +76,8 @@ var _kind_ids:Array[int] = []
 
 # Filled when the rows are built, and as results arrive.
 var _row_kind:Dictionary[String, int] = {}
+
+# FIXME Missing docstring
 var _kind_mark:Dictionary = {}
 
 # Header icons. Laid out once the tree has a size.
@@ -98,10 +106,13 @@ var _hold_fold:bool = false
 #            ███████ ██  ██████  ██   ████ ██   ██ ███████ ███████             #
 func                        _________SIGNALS_________              ()->void:pass
 
+## FIXME Missing docstring
 signal run_requested( item:TreeItem, kind_id:int )
 
+## FIXME Missing docstring
 signal context_menu_requested( item:TreeItem, at:Vector2 )
 
+## FIXME Missing docstring
 signal file_picked( item:TreeItem )
 
 ## Collapsed row paths, after a fold the user made.
@@ -115,6 +126,7 @@ signal fold_changed( paths:PackedStringArray )
 #             ███████   ████   ███████ ██   ████    ██    ███████              #
 func                        __________EVENTS_________              ()->void:pass
 
+# FIXME Missing docstring
 func _on_gui_input( event:InputEvent ) -> void:
 	if not event is InputEventMouseButton:
 		return
@@ -147,6 +159,7 @@ func _on_gui_input( event:InputEvent ) -> void:
 	file_picked.emit( item )
 
 
+# FIXME Missing docstring
 func _on_collapsed( _item:TreeItem ) -> void:
 	if _folding \
 	or _hold_fold:
@@ -155,10 +168,12 @@ func _on_collapsed( _item:TreeItem ) -> void:
 	fold_changed.emit( folded_paths() )
 
 
+# FIXME Missing docstring
 func _on_unfold() -> void:
 	_fold_all( false )
 
 
+# FIXME Missing docstring
 func _on_fold() -> void:
 	_fold_all( true )
 
@@ -170,6 +185,7 @@ func _on_fold() -> void:
 #      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
 func                        ________OVERRIDES________              ()->void:pass
 
+# FIXME Missing docstring
 func _ready() -> void:
 	_listen( gui_input, _on_gui_input )
 	_listen( resized, _layout_kind_headers )
@@ -180,6 +196,7 @@ func _ready() -> void:
 		_show_edit_samples()
 
 
+# FIXME Missing docstring
 func _notification( what:int ) -> void:
 	if what != NOTIFICATION_THEME_CHANGED \
 	or not is_node_ready():
@@ -252,11 +269,13 @@ func rebuild( defs:Array ) -> void:
 			_add_folder_branch( branch, root_item )
 
 
+## FIXME Missing docstring
 func is_file_item( item:TreeItem ) -> bool:
 	var meta:Variant = item.get_metadata( 0 )
 	return meta is TestDef and str( item.get_text( 0 ) ).ends_with( ".gd" )
 
 
+## FIXME Missing docstring
 func row_path( item:TreeItem ) -> String:
 	var meta:Variant = item.get_metadata( 0 )
 	if not meta is TestDef:
@@ -269,6 +288,7 @@ func row_path( item:TreeItem ) -> String:
 	return test_def.folder_path
 
 
+## FIXME Missing docstring
 func files_under( item:TreeItem ) -> Array[TreeItem]:
 	var out:Array[TreeItem] = []
 	if not item.visible:
@@ -294,6 +314,7 @@ func marked_rows() -> Array[TreeItem]:
 	return picked
 
 
+## FIXME Missing docstring
 func selected_files() -> Array[TreeItem]:
 	var files:Array[TreeItem] = []
 	var root:TreeItem = get_root()
@@ -324,14 +345,14 @@ func                        __Launch_________________              ()->void:pass
 # │|____\__,_|\_,_|_||_\__|_||_|
 # ╰──────────────────────────────
 
-## EditorScript runs a script the editor can construct. Other hosts use [method TR_CaseSession.launch_allows].
+## EditorScript runs a script the editor can construct. Other hosts use [method CaseSession.launch_allows].
 func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 	var path:String = row_path( item )
 	if path.is_empty():
 		return false
 
 	var flags:int = _row_flags( path )
-	if TR_CaseSession.launch_host( kind_id ) == TR_CaseSession.Host.EDITOR:
+	if CaseSession.launch_host( kind_id ) == CaseSession.Host.EDITOR:
 		if not ResourceLoader.exists( path ):
 			return true
 
@@ -341,7 +362,7 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 		# Play-only cases stand a region on the played panel.
 		return ( flags & RowKind.PLAY ) == 0
 
-	return TR_CaseSession.launch_allows(
+	return CaseSession.launch_allows(
 		kind_id,
 		( flags & RowKind.CASE ) != 0,
 		( flags & RowKind.STRATEGY ) != 0,
@@ -350,6 +371,7 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 	)
 
 
+## FIXME Missing docstring
 func paths_for_kind( kind_id:int, files:Array[TreeItem] ) -> PackedStringArray:
 	var paths:Array[String] = []
 	for file_item:TreeItem in files:
@@ -368,6 +390,7 @@ func paths_for_kind( kind_id:int, files:Array[TreeItem] ) -> PackedStringArray:
 	return PackedStringArray( paths )
 
 
+## FIXME Missing docstring
 func case_paths_of( files:Array[TreeItem] ) -> PackedStringArray:
 	var paths:Array[String] = []
 	for file_item:TreeItem in files:
@@ -375,7 +398,7 @@ func case_paths_of( files:Array[TreeItem] ) -> PackedStringArray:
 			continue
 
 		var path:String = row_path( file_item )
-		if not TR_CaseSession.is_case_path( path ):
+		if not CaseSession.is_case_path( path ):
 			continue
 
 		paths.append( path )
@@ -393,6 +416,7 @@ func                        __Marks__________________              ()->void:pass
 # │|_|  |_\__,_|_| |_\_\/__/
 # ╰──────────────────────────
 
+## FIXME Missing docstring
 func clear_marks() -> void:
 	_kind_mark.clear()
 	var root:TreeItem = get_root()
@@ -401,6 +425,7 @@ func clear_marks() -> void:
 	_repaint_files( root )
 
 
+## FIXME Missing docstring
 func remember( path:String, host_id:int, mark:Mark ) -> void:
 	var kind:int = _kind_for_host( host_id )
 	if path == "" \
@@ -414,6 +439,7 @@ func remember( path:String, host_id:int, mark:Mark ) -> void:
 	_kind_mark[path] = row
 
 
+## FIXME Missing docstring
 func paint_kind( item:TreeItem, host_id:int ) -> void:
 	var kind:int = _kind_for_host( host_id )
 	if kind < 0 \
@@ -423,6 +449,7 @@ func paint_kind( item:TreeItem, host_id:int ) -> void:
 	_set_run_button( item, kind, _stored_mark( row_path( item ), kind ) )
 
 
+## FIXME Missing docstring
 func repaint_path( path:String ) -> void:
 	var item:TreeItem = _file_by_path( path )
 	if item == null:
@@ -431,6 +458,7 @@ func repaint_path( path:String ) -> void:
 	_paint_run_cells( item )
 
 
+## FIXME Missing docstring
 func set_status( item:TreeItem, status:Status = Status.PENDING ) -> void:
 	if item == null:
 		return
@@ -444,6 +472,7 @@ func set_status( item:TreeItem, status:Status = Status.PENDING ) -> void:
 	item.set_custom_color( Column.STATUS, _status_color( status ) )
 
 
+## FIXME Missing docstring
 func status_text( status:Status ) -> String:
 	return str( Status.keys()[status] )
 
@@ -457,6 +486,7 @@ func status_text( status:Status ) -> String:
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
 
+# FIXME Missing docstring
 func _listen( sig:Signal, method:Callable ) -> void:
 	if sig.is_connected( method ):
 		return
@@ -466,25 +496,30 @@ func _listen( sig:Signal, method:Callable ) -> void:
 		push_error( "test_tree: connect failed (%s)" % error_string( err ) )
 
 
+# FIXME Missing docstring
 func _icon( icon_name:StringName ) -> Texture2D:
 	return Icons.at_size( Icons.get_tex( icon_name ), RUN_ICON_SIZE )
 
 
+# FIXME Missing docstring
 func _run_column( kind:int ) -> int:
 	return Column.size() + kind
 
 
+# FIXME Missing docstring
 func _launch_of( kind:int ) -> int:
 	var launch:Variant = RUN[kind][&"launch"]
 	if launch is int:
 		return launch
-	return TR_CaseSession.Launch.EDITORSCRIPT
+	return CaseSession.Launch.EDITORSCRIPT
 
 
+# FIXME Missing docstring
 func _tip( kind:int ) -> String:
 	return str( RUN[kind][&"tip"] )
 
 
+# FIXME Missing docstring
 func _kind_icon( kind:int ) -> StringName:
 	var icon:Variant = RUN[kind][&"icon"]
 	if icon is StringName:
@@ -493,6 +528,7 @@ func _kind_icon( kind:int ) -> StringName:
 	return &""
 
 
+# FIXME Missing docstring
 func _kind_for_host( host_id:int ) -> int:
 	for kind:int in RunKind.size():
 		if _launch_of( kind ) == host_id:
@@ -509,6 +545,7 @@ func                        __Headers________________              ()->void:pass
 # │|_||_\___\__,_\__,_\___|_| /__/
 # ╰────────────────────────────────
 
+# FIXME Missing docstring
 func _ensure_kind_headers() -> void:
 	if _kind_headers.size() == RunKind.size():
 		return
@@ -529,6 +566,7 @@ func _ensure_kind_headers() -> void:
 		_kind_headers.append( rect )
 
 
+# FIXME Missing docstring
 func _layout_kind_headers() -> void:
 	if _kind_headers.size() != RunKind.size():
 		return
@@ -576,6 +614,7 @@ func _layout_kind_headers() -> void:
 		_layout_kind_headers.call_deferred()
 
 
+# FIXME Missing docstring
 func _ensure_fold_buttons() -> void:
 	if _fold_buttons.size() == 2:
 		return
@@ -588,6 +627,7 @@ func _ensure_fold_buttons() -> void:
 	_fold_buttons.append( _fold_button( "Fold", _icon( &"UNFOLD_LESS" ), "Fold all", _on_fold ) )
 
 
+# FIXME Missing docstring
 func _fold_button( node_name:String, texture:Texture2D, tip:String, method:Callable ) -> TextureButton:
 	var button := TextureButton.new()
 	button.name = node_name
@@ -604,6 +644,7 @@ func _fold_button( node_name:String, texture:Texture2D, tip:String, method:Calla
 	return button
 
 
+# FIXME Missing docstring
 func _layout_fold_buttons( top:float, left:float, scroll:Vector2, band_h:float ) -> void:
 	if _fold_buttons.size() != 2:
 		return
@@ -630,6 +671,7 @@ func                        __Columns________________              ()->void:pass
 # │ \___\___/_|\_,_|_|_|_|_||_/__/
 # ╰────────────────────────────────
 
+# FIXME Missing docstring
 func _text_px( text:String, font:Font, font_size:int ) -> int:
 	if font == null:
 		return text.length() * 8
@@ -637,6 +679,7 @@ func _text_px( text:String, font:Font, font_size:int ) -> int:
 	return ceili( font.get_string_size( text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size ).x )
 
 
+# FIXME Missing docstring
 func _column_pad( icon_width:int ) -> int:
 	var outline:int = get_theme_constant( &"outline_size" )
 	var inner:int = get_theme_constant( &"inner_item_margin_left" ) \
@@ -649,6 +692,7 @@ func _column_pad( icon_width:int ) -> int:
 	return extra + icon_width + get_theme_constant( &"button_margin" )
 
 
+# FIXME Missing docstring
 func _widest_px( words:Array[String] ) -> int:
 	var body_font:Font = get_theme_font( &"font" )
 	var body_size:int = get_theme_font_size( &"font_size" )
@@ -662,6 +706,7 @@ func _widest_px( words:Array[String] ) -> int:
 	return widest
 
 
+# FIXME Missing docstring
 func _fit_result_columns() -> void:
 	var title_words:Array[String] = [ "Test" ]
 	var fold_room:int = RUN_ICON_SIZE.x * 2 + 6
@@ -682,6 +727,7 @@ func _fit_result_columns() -> void:
 
 #endregion Columns
 
+
 #region Rows - Build folder and file rows, then find one.
 #MARK: Rows
 func                        __Rows___________________              ()->void:pass
@@ -696,28 +742,30 @@ func _show_edit_samples() -> void:
 	var folder := TestDef.new()
 	folder.name = "Examples"
 	folder.folder_path = "res://examples"
-	folder.test_scripts = [ "one.gd", "two.gd" ]
+	#folder.test_scripts = [ "one.gd", "two.gd" ]
 	rebuild( [ folder ] )
 
 	var root:TreeItem = get_root()
 	if root == null:
 		return
+
 	var files:Array[TreeItem] = files_under( root )
 	if not files.is_empty():
 		var first:TreeItem = files[0]
-		remember( row_path( first ), TR_CaseSession.Launch.EDITORSCRIPT, Mark.OK )
-		paint_kind( first, TR_CaseSession.Launch.EDITORSCRIPT )
+		remember( row_path( first ), CaseSession.Launch.EDITORSCRIPT, Mark.OK )
+		paint_kind( first, CaseSession.Launch.EDITORSCRIPT )
 		set_status( first, Status.OK )
 
 	if files.size() > 1:
 		var second:TreeItem = files[1]
-		remember( row_path( second ), TR_CaseSession.Launch.EDITORSCRIPT, Mark.FAIL )
-		paint_kind( second, TR_CaseSession.Launch.EDITORSCRIPT )
+		remember( row_path( second ), CaseSession.Launch.EDITORSCRIPT, Mark.FAIL )
+		paint_kind( second, CaseSession.Launch.EDITORSCRIPT )
 		set_status( second, Status.FAILED )
 
 	_stripe_tree()
 
 
+# FIXME Missing docstring
 func _add_folder_branch( test_def:TestDef, parent_item:TreeItem ) -> void:
 	var folder_item:TreeItem = parent_item.create_child()
 	folder_item.set_text( 0, test_def.name )
@@ -728,6 +776,7 @@ func _add_folder_branch( test_def:TestDef, parent_item:TreeItem ) -> void:
 	_add_folder_contents( test_def, folder_item )
 
 
+# FIXME Missing docstring
 func _add_folder_contents( test_def:TestDef, parent_item:TreeItem ) -> void:
 	for child_v:Variant in test_def.children:
 		if child_v is TestDef:
@@ -738,6 +787,7 @@ func _add_folder_contents( test_def:TestDef, parent_item:TreeItem ) -> void:
 		_add_file_row( test_def, file, parent_item )
 
 
+# FIXME Missing docstring
 func _add_file_row( test_def:TestDef, filename:String, parent_item:TreeItem ) -> void:
 	var item:TreeItem = parent_item.create_child()
 	item.set_metadata( 0, test_def )
@@ -754,6 +804,7 @@ func _add_file_row( test_def:TestDef, filename:String, parent_item:TreeItem ) ->
 	_paint_run_cells( item )
 
 
+# FIXME Missing docstring
 func _lock_result_columns( item:TreeItem ) -> void:
 	var last:int = _run_column( RunKind.size() )
 	for column:int in range( Column.STATUS, last ):
@@ -761,6 +812,7 @@ func _lock_result_columns( item:TreeItem ) -> void:
 		item.set_text_alignment( column, HORIZONTAL_ALIGNMENT_CENTER )
 
 
+# FIXME Missing docstring
 func _file_by_path( path:String ) -> TreeItem:
 	var root:TreeItem = get_root()
 	if root == null:
@@ -768,6 +820,7 @@ func _file_by_path( path:String ) -> TreeItem:
 	return _file_by_path_under( root, path )
 
 
+# FIXME Missing docstring
 func _file_by_path_under( item:TreeItem, path:String ) -> TreeItem:
 	if is_file_item( item ) and row_path( item ) == path:
 		return item
@@ -785,6 +838,7 @@ func drop_kind_cache() -> void:
 	_row_kind.clear()
 
 
+# FIXME Missing docstring
 func _row_flags( path:String ) -> int:
 	if _row_kind.has( path ):
 		return _row_kind[path]
@@ -798,21 +852,22 @@ func _row_flags( path:String ) -> int:
 
 	if TR_StrategySession.is_strategy_path( path ):
 		flags |= RowKind.STRATEGY
-	elif TR_CaseSession.is_case_path( path ):
+	elif CaseSession.is_case_path( path ):
 		flags |= RowKind.CASE
 		if loaded is Script:
 			var scr:Script = loaded
-			if TR_CaseSession.script_flag( scr, "NEEDS_TREE" ):
+			if CaseSession.script_flag( scr, "NEEDS_TREE" ):
 				flags |= RowKind.TREE
-			if TR_CaseSession.script_flag( scr, "EDITOR_ONLY" ):
+			if CaseSession.script_flag( scr, "EDITOR_ONLY" ):
 				flags |= RowKind.EDITOR
-			if TR_CaseSession.script_flag( scr, "PLAY_ONLY" ):
+			if CaseSession.script_flag( scr, "PLAY_ONLY" ):
 				flags |= RowKind.PLAY
 
 	_row_kind[path] = flags
 	return flags
 
 #endregion Rows
+
 
 #region Filter - Show rows by name and by the checked run kinds.
 #MARK: Filter
@@ -823,6 +878,7 @@ func                        __Filter_________________              ()->void:pass
 # │|_| |_|_|\__\___|_|
 # ╰──────────────────────
 
+# FIXME Missing docstring
 func _list_glob( needle:String ) -> String:
 	var text:String = needle.strip_edges()
 	if text.is_empty():
@@ -834,6 +890,7 @@ func _list_glob( needle:String ) -> String:
 	return "*%s*" % text
 
 
+# FIXME Missing docstring
 func _filter_item( item:TreeItem, glob:String ) -> bool:
 	if item == get_root():
 		var any_child:bool = false
@@ -866,6 +923,7 @@ func _filter_item( item:TreeItem, glob:String ) -> bool:
 	return child_hit
 
 
+# FIXME Missing docstring
 func _filter_branch_hosts( folder:TreeItem ) -> bool:
 	var any_child:bool = false
 	for child:TreeItem in folder.get_children():
@@ -884,13 +942,14 @@ func _filter_branch_hosts( folder:TreeItem ) -> bool:
 	return any_child
 
 
+# FIXME Missing docstring
 func _host_allows( item:TreeItem ) -> bool:
 	if not Engine.is_editor_hint():
 		return true
 
 	var editor_checked:bool = false
 	for kind_id:int in _kind_ids:
-		if TR_CaseSession.launch_host( kind_id ) == TR_CaseSession.Host.EDITOR:
+		if CaseSession.launch_host( kind_id ) == CaseSession.Host.EDITOR:
 			editor_checked = true
 			continue
 
@@ -901,6 +960,7 @@ func _host_allows( item:TreeItem ) -> bool:
 
 #endregion Filter
 
+
 #region Fold - Open or close every branch.
 #MARK: Fold
 func                        __Fold___________________              ()->void:pass
@@ -910,6 +970,7 @@ func                        __Fold___________________              ()->void:pass
 # │|_|\___/_\__,_|
 # ╰────────────────
 
+# FIXME Missing docstring
 func _fold_all( collapsed:bool ) -> void:
 	var root:TreeItem = get_root()
 	if root == null:
@@ -925,6 +986,7 @@ func _fold_all( collapsed:bool ) -> void:
 	fold_changed.emit( folded_paths() )
 
 
+# FIXME Missing docstring
 func _fold_branch( item:TreeItem, collapsed:bool ) -> void:
 	item.collapsed = collapsed
 	for child:TreeItem in item.get_children():
@@ -955,6 +1017,7 @@ func apply_folded( paths:PackedStringArray ) -> void:
 	_stripe_tree()
 
 
+# FIXME Missing docstring
 func _fold_key( item:TreeItem ) -> String:
 	if item == get_root():
 		return item.get_text( 0 )
@@ -962,6 +1025,7 @@ func _fold_key( item:TreeItem ) -> String:
 	return row_path( item )
 
 
+# FIXME Missing docstring
 func _collect_folded( item:TreeItem, found:Array[String] ) -> void:
 	var key:String = _fold_key( item )
 	if item.collapsed and not key.is_empty():
@@ -970,6 +1034,7 @@ func _collect_folded( item:TreeItem, found:Array[String] ) -> void:
 		_collect_folded( child, found )
 
 
+# FIXME Missing docstring
 func _apply_folded_item( item:TreeItem, want:Dictionary ) -> void:
 	var key:String = _fold_key( item )
 	if not key.is_empty():
@@ -988,6 +1053,7 @@ func                        __Stripe_________________              ()->void:pass
 # │|___/\__|_| |_| .__/\___|
 # ╰──────────────|_|─────────
 
+# FIXME Missing docstring
 func _stripe_tree() -> void:
 	var root:TreeItem = get_root()
 	if root == null:
@@ -997,6 +1063,7 @@ func _stripe_tree() -> void:
 	_stripe_item( root, tint, index )
 
 
+# FIXME Missing docstring
 func _stripe_item( item:TreeItem, tint:Color, index:Array[int] ) -> void:
 	if not item.visible:
 		return
@@ -1015,6 +1082,7 @@ func _stripe_item( item:TreeItem, tint:Color, index:Array[int] ) -> void:
 
 #endregion Stripe
 
+
 #region Results - Paint the stored mark and the status word.
 #MARK: Results
 func                        __Results________________              ()->void:pass
@@ -1024,6 +1092,7 @@ func                        __Results________________              ()->void:pass
 # │|_|_\___/__/\_,_|_|\__/__/
 # ╰───────────────────────────
 
+# FIXME Missing docstring
 func _repaint_files( item:TreeItem ) -> void:
 	if is_file_item( item ):
 		_paint_run_cells( item )
@@ -1031,6 +1100,7 @@ func _repaint_files( item:TreeItem ) -> void:
 		_repaint_files( child )
 
 
+# FIXME Missing docstring
 func _paint_run_cells( item:TreeItem ) -> void:
 	var path:String = row_path( item )
 	set_status( item, _status_for( path ) )
@@ -1038,6 +1108,7 @@ func _paint_run_cells( item:TreeItem ) -> void:
 		_set_run_button( item, kind, _stored_mark( path, kind ) )
 
 
+# FIXME Missing docstring
 func _stored_mark( path:String, kind:int ) -> int:
 	if not _kind_mark.has( path ):
 		return Mark.NONE
@@ -1047,6 +1118,7 @@ func _stored_mark( path:String, kind:int ) -> int:
 	return row[kind]
 
 
+# FIXME Missing docstring
 func _status_for( path:String ) -> Status:
 	var any:bool = false
 	var failed:bool = false
@@ -1057,24 +1129,32 @@ func _status_for( path:String ) -> Status:
 		for mark:int in row.values():
 			if mark == Mark.NONE:
 				continue
+
 			any = true
 			if mark == Mark.RUN:
 				running = true
+
 			elif mark == Mark.FAIL:
 				failed = true
+
 			elif mark == Mark.WARN:
 				warn = true
+
 	if running:
 		return Status.INPROGRESS
+
 	if not any:
 		return Status.PENDING
+
 	if failed:
 		return Status.FAILED
+
 	if warn:
 		return Status.WARNING
 	return Status.OK
 
 
+# FIXME Missing docstring
 func _set_run_button( item:TreeItem, kind:int, mark:Mark ) -> void:
 	var column:int = _run_column( kind )
 	var tip:String = _tip( kind )
@@ -1109,7 +1189,7 @@ func _set_run_button( item:TreeItem, kind:int, mark:Mark ) -> void:
 	_put_icon( item, column, tex, tip, color )
 
 
-## Cell icon, centered in the column the stripe already paints.
+# Cell icon, centered in the column the stripe already paints.
 func _put_icon( item:TreeItem, column:int, tex:Texture2D, tip:String, color:Color ) -> void:
 	while item.get_button_count( column ) > 0:
 		item.erase_button( column, 0 )
@@ -1121,6 +1201,7 @@ func _put_icon( item:TreeItem, column:int, tex:Texture2D, tip:String, color:Colo
 	item.set_tooltip_text( column, tip )
 
 
+# FIXME Missing docstring
 func _status_color( status:Status ) -> Color:
 	var item:StringName = &"font_color"
 	match status:
