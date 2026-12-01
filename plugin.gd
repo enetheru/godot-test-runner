@@ -182,10 +182,11 @@ func _enter_tree() -> void:
 
 	main_panel_instance = MAIN_PANEL.instantiate()
 	main_panel_instance.opts =  _opts
+	# Bind before the dock enters the tree so _ready can read the scan.
+	main_panel_instance.bind_service( _service )
 	EditorInterface.get_editor_main_screen().add_child( main_panel_instance )
 
 	_make_visible( false )
-	main_panel_instance.bind_service( _service )
 
 	_register_with_command_server.call_deferred()
 

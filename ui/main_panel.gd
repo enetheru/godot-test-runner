@@ -11,7 +11,6 @@ const CaseSession = preload("uid://blrcpfnrs606p")
 const StrategySession = preload("uid://yfn2jm4gvf36")
 
 const InfoBox = preload( "uid://gli414sa5hot" )
-const TestScan = preload( "uid://dk7mscanwalk1" )
 const TestRows = preload( "uid://dk7mtestrows1" )
 const Log = preload( "uid://br7jtx5cntuan" )
 const CaseMenu = preload( "uid://bmxtuig6f1i7d" )
@@ -69,13 +68,10 @@ var _play_icon: Texture2D
 # Folders of TR_Case scripts.
 var _case_paths:PackedStringArray = PackedStringArray([TR_Opts.DEFAULT_CASES_DIR])
 
-# Junction and symlink cycle guard. Not a UI depth limit.
-var _max_scan_depth:int = TestScan.DEFAULT_MAX_SCAN_DEPTH
-
 # Inclusive log ceiling for the next run.
 var _test_lvl:int = Log.Level.DEFAULT
 
-# bind_service assigns this after _ready.
+# The plugin assigns this before the dock enters the tree.
 var _service:Service = null
 
 # Built on demand after the dock is ready.
@@ -319,7 +315,8 @@ func _ready() -> void:
 
 	_restore_split.call_deferred()
 	_bind_selection_label()
-	_on_reload_pressed()
+	# The plugin scanned before this dock entered the tree.
+	regenerate_tree()
 
 
 func _exit_tree() -> void:
@@ -969,24 +966,23 @@ func _store_flag( prop:StringName, value:Variant ) -> void:
 	_apply_opts()
 
 
+# One outer row so every case can run as one strategy.
 func _cases_branch() -> TestDef:
-	var roots:PackedStringArray = _case_paths
-	if roots.is_empty():
-		roots = TR_Opts.cases_roots()
-		_case_paths = roots
+	var scan:Array = _case_scan()
+	if scan.is_empty():
+		return null
 
-	# We create a base test case so that all tests can be run under it in a
-	# single strategy
 	var branch:TestDef = TestDef.new()
 	branch.name = "All Test Cases"
 
-	if roots.size() == 1:
-		_fill_case_root( branch, roots[0] )
+	if scan.size() == 1:
+		var only:Dictionary = scan[ 0 ]
+		_fill_case_root( branch, only )
 	else:
-		for root:String in roots:
+		for entry:Dictionary in scan:
 			var child:TestDef = TestDef.new()
-			child.name = TR_Opts.case_leaf( root, roots )
-			_fill_case_root( child, root )
+			child.name = str( entry.label )
+			_fill_case_root( child, entry )
 
 			if child.test_scripts.is_empty() \
 			and child.children.is_empty():
@@ -1001,13 +997,30 @@ func _cases_branch() -> TestDef:
 	return branch
 
 
-func _fill_case_root( def:TestDef, root:String ) -> void:
-	def.folder_path = root
-	def.test_scripts = StrategySession.row_files( root )
-	var tree:Array[Dictionary] = TestScan.collect_test_tree(
-			root, _max_scan_depth, StrategySession.is_row_name )
+# The dock holds the service. A second panel finds the same node.
+func _case_scan() -> Array:
+	var svc:Service = _service
+	if not is_instance_valid( svc ):
+		var found:Node = Service.editor_service()
+		if found is Service:
+			svc = found
 
-	for node:Dictionary in tree:
+	if not is_instance_valid( svc ):
+		var none:Array = []
+		return none
+
+	return svc.case_scan
+
+
+# Copies one cached root. The service already walked this folder.
+func _fill_case_root( def:TestDef, entry:Dictionary ) -> void:
+	def.folder_path = str( entry.root )
+	def.test_scripts = entry.files
+	for node_v:Variant in entry.tree:
+		if not ( node_v is Dictionary ):
+			continue
+
+		var node:Dictionary = node_v
 		var child:TestDef = _prune_case_def( _test_def_from_node( node ) )
 		if child != null:
 			def.children.append( child )

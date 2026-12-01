@@ -47,6 +47,10 @@ var _folder_filter:Callable = default_folder_filter
 ## Cached groups from the last discovery. Each entry is group, folder, and scripts.
 var groups:Array = []
 
+## Nested case scan from the last [method reload].
+## Each entry is root, label, files, and tree. [member groups] is the flat form.
+var case_scan:Array = []
+
 ## [method begin_run] sets the flag. The batch writes the payload when it finishes.
 ## True from [method begin_run] until the batch finishes.
 var is_running:bool = false
@@ -101,10 +105,11 @@ func set_lvl( level:int ) -> void:
 	flags_changed.emit()
 
 
-## Rescan case folders and hook folders, then refresh [member groups].
+## Rescan case folders and hook folders, then refresh [member case_scan] and [member groups].
 func reload() -> void:
 	case_paths = TR_Opts.cases_roots()
-	groups = _case_groups()
+	case_scan = _scan_cases()
+	groups = _groups_from_scan( case_scan )
 	TR_Opts.scan_hooks()
 	tests_reloaded.emit()
 
@@ -552,49 +557,62 @@ func _groups_from_tree( nodes:Array, prefix:String ) -> Array:
 	return out
 
 
-## TR_Case groups under [member case_paths]. Names start with [code]Cases[/code].
-func _case_groups() -> Array:
+# One walk per case root. Files in the root sit beside the child folders.
+func _scan_cases() -> Array:
 	var roots:PackedStringArray = case_paths
-	var out:Array = []
-
 	if roots.is_empty():
 		roots = TR_Opts.cases_roots()
 		case_paths = roots
 
-	#if roots.size() == 1:
-		#out.append_array( _case_groups_under( roots[0], "Cases" ) )
-		#return out
-
+	var out:Array = []
 	for root:String in roots:
-		#var label:String = "Cases/" + TR_Opts.case_leaf( root, roots )
-		var label:String = TR_Opts.case_leaf( root, roots )
-		out.append_array( _case_groups_under( root, label ) )
-
+		var files:Array[String] = StrategySession.row_files( root )
+		var tree:Array[Dictionary] = TestScan.collect_test_tree(
+				root, max_scan_depth, StrategySession.is_row_name, _folder_filter )
+		out.append( {
+			&"root": root,
+			&"label": TR_Opts.case_leaf( root, roots ),
+			&"files": files,
+			&"tree": tree,
+		} )
 	return out
 
 
-func _case_groups_under( root:String, label:String ) -> Array:
+# Flat groups for TESTS_LIST. A folder with no scripts is left out.
+func _groups_from_scan( scan:Array ) -> Array:
 	var out:Array = []
-	var root_files:Array[String] = StrategySession.row_files( root )
-	if not root_files.is_empty():
-		out.append( {
-			&"group": label,
-			&"folder": root,
-			&"scripts": _script_rows( root, root_files ),
-		} )
-	var tree:Array[Dictionary] = TestScan.collect_test_tree(
-			root, max_scan_depth, StrategySession.is_row_name, _folder_filter )
-	var nested:Array = _groups_from_tree( tree, label )
-	for g:Variant in nested:
-		if not ( g is Dictionary ):
+	for entry_v:Variant in scan:
+		if not ( entry_v is Dictionary ):
 			continue
 
-		var gd:Dictionary = g
-		var scripts:Array = gd.scripts
-		if scripts.is_empty():
-			continue
+		var entry:Dictionary = entry_v
+		var root:String = str( entry.root )
+		var label:String = str( entry.label )
+		var raw_files:Variant = entry.files
+		if raw_files is Array:
+			var files:Array = raw_files
+			if not files.is_empty():
+				out.append( {
+					&"group": label,
+					&"folder": root,
+					&"scripts": _script_rows( root, files ),
+				} )
 
-		out.append( gd )
+		var nested:Array = []
+		var raw_tree:Variant = entry.tree
+		if raw_tree is Array:
+			var tree:Array = raw_tree
+			nested = _groups_from_tree( tree, label )
+		for g:Variant in nested:
+			if not ( g is Dictionary ):
+				continue
+
+			var gd:Dictionary = g
+			var scripts:Array = gd.scripts
+			if scripts.is_empty():
+				continue
+
+			out.append( gd )
 	return out
 
 

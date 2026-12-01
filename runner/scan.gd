@@ -1,7 +1,7 @@
 @tool
 extends RefCounted
 
-## Folder walk for the panel and the service.
+## Folder walk. The service caches the result and the panel reads that cache.
 ##
 ## Each dictionary has [code]name[/code], [code]folder_path[/code],
 ## [code]test_scripts[/code], and [code]children[/code]. A folder with no
