@@ -6,14 +6,16 @@ extends Node
 ## A [TR_Case] script runs through [CaseSession] in this editor. The batch
 ## runner owns each script.
 ## UI (main_panel) remains the Tree view; this object owns agent-facing state.
+## [method launch] is the shared play, headless, and EditorScript walk.
 ## Default batch is sequential. The batch reads [code]opts.parallel[/code] when it starts.
 
 const CaseSession = preload("uid://blrcpfnrs606p")
 const StrategySession = preload("uid://yfn2jm4gvf36")
 const TestScan = preload( "uid://dk7mscanwalk1" )
 const Log = preload( "uid://br7jtx5cntuan" )
-const _BATCH_UID := "uid://bsx0nrerfipri"
+const HostLaunch = preload( "uid://beiudomeovuew" )
 
+const _BATCH_UID:String = "uid://bsx0nrerfipri"
 const LAST_JSON_PATH:String = "user://test_runner_last.json"
 const RESULTS_DIR:String = "user://test_runner_results"
 const DEFAULT_CASE_PATH:String = TR_Opts.DEFAULT_CASES_DIR
@@ -28,8 +30,7 @@ const Status = CaseSession.Status
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
 
-# Defaults. A caller can replace the paths and the ceiling before a run.
-
+## Defaults. A caller can replace the paths and the ceiling before a run.
 ## Folders of TR_Case scripts.
 var case_paths:PackedStringArray = PackedStringArray([DEFAULT_CASE_PATH])
 
@@ -42,13 +43,11 @@ var lvl:int = Log.Level.DEFAULT
 # Discovery filter. Accepts every folder. Children may hold the scripts.
 var _folder_filter:Callable = default_folder_filter
 
-# [method reload] fills this.
-
+## [method reload] fills this.
 ## Cached groups from the last discovery. Each entry is group, folder, and scripts.
 var groups:Array = []
 
-# [method begin_run] sets the flag. The batch writes the payload when it finishes.
-
+## [method begin_run] sets the flag. The batch writes the payload when it finishes.
 ## True from [method begin_run] until the batch finishes.
 var is_running:bool = false
 
@@ -66,10 +65,19 @@ var last_log_path:String = ""
 #            ███████ ██  ██████  ██   ████ ██   ██ ███████ ███████             #
 func                        _________SIGNALS_________              ()->void:pass
 
+## FIXME: Missing docstring
 signal flags_changed
+
+## FIXME: Missing docstring
 signal tests_reloaded
+
+## FIXME: Missing docstring
 signal results_cleared
+
+## FIXME: Missing docstring
 signal batch_progress( current:int, total:int, entry:Dictionary )
+
+## FIXME: Missing docstring
 signal batch_finished( results:Dictionary )
 
 
@@ -148,10 +156,9 @@ func can_begin_run() -> String:
 ## [method can_begin_run] is empty, [param paths] is not empty, and [param on_done] is valid.
 ## Never use bare await from CommandServerCommand — call this instead.
 func begin_run(
-		paths:PackedStringArray,
-		opts:Dictionary,
-		on_done:Callable
-) -> void:
+			paths:PackedStringArray,
+			opts:Dictionary,
+			on_done:Callable ) -> void:
 	assert( can_begin_run().is_empty() )
 	assert( not paths.is_empty() )
 	assert( on_done.is_valid() )
@@ -159,6 +166,28 @@ func begin_run(
 	is_running = true
 	# Deferred so the runner owns the async stack (caller is sync begin_execute).
 	_runner().call_deferred( &"start", paths, opts, on_done )
+
+
+## Play, headless, and EditorScript share this walk. The menu only chooses the id.
+## True when the walk stopped before the last launch.
+## [param after_batch] runs once a host batch has finished. Empty prints the report.
+## [param editor_rows] walks EditorScript. Empty skips that walk.
+## [param should_halt] is checked between play and headless batches.
+func launch(
+			id:int,
+			paths:PackedStringArray,
+			after_batch:Callable = Callable(),
+			editor_rows:Callable = Callable(),
+			should_halt:Callable = Callable() ) -> bool:
+	if id == CaseSession.Launch.EDITORSCRIPT:
+		CaseSession.clear_report()
+		OS.set_environment( CaseSession.REPORT_ENV, CaseSession.report_file() )
+		var stopped:bool = await _editor_rows( paths, editor_rows )
+		OS.unset_environment( CaseSession.REPORT_ENV )
+		return stopped
+
+	var done:Callable = after_batch if after_batch.is_valid() else _show_report
+	return await HostLaunch.walk( id, paths, _host_batch.bind( should_halt ), done, should_halt )
 
 
 func report_progress( current:int, total:int, entry:Dictionary ) -> void:
@@ -393,6 +422,33 @@ func _runner() -> Node:
 	return created
 
 
+# EditorScript is the panel or the menu. A missing callback skips the walk.
+func _editor_rows( paths:PackedStringArray, editor_rows:Callable ) -> bool:
+	if not editor_rows.is_valid():
+		return false
+
+	var walked:Variant = await editor_rows.call( paths )
+	if walked is bool:
+		return walked
+
+	return false
+
+
+# The host already wrote the report. The toast is the exit line.
+func _host_batch( id:int, batch:PackedStringArray, should_halt:Callable ) -> bool:
+	var ran:Dictionary = await HostLaunch.start( id, batch, should_halt )
+	var started:bool = ran.ok
+	if started:
+		var output:Array = []
+		var stored:Variant = ran.output
+		if stored is Array:
+			output = stored
+		_toast_report( output, str( ran.summary ) )
+	return started
+
+
+
+
 ## Paths and the reason [method can_resolve_targets] reports. The error is empty on a hit.
 func _target_match( spec:String ) -> Dictionary:
 	var none := PackedStringArray()
@@ -571,6 +627,40 @@ func _result_lvl( results:Dictionary ) -> int:
 	return Log.Level.DEFAULT
 
 
+
+#region Report
+#MARK: Report
+func                        __Report_________________              ()->void:pass
+# │ ___                   _
+# │| _ \___ _ __  ___ _ _| |_
+# │|   / -_) '_ \/ _ \ '_|  _|
+# │|_|_\___| .__/\___/_|  \__|
+# ╰────────|_|─────────────────
+
+# A context-menu launch has no panel callback.
+func _show_report( _id:int, _paths:PackedStringArray ) -> void:
+	for row:TR_Result in CaseSession.load_report():
+		row.show()
+
+
+# A child that wrote no case line still leaves its process text.
+func _toast_report( captured:Array, empty_toast:String ) -> void:
+	var rows:Array[TR_Result] = CaseSession.load_report()
+	if rows.is_empty():
+		for entry:Variant in captured:
+			var text:String = str( entry ).strip_edges()
+			if text != "":
+				printerr( text )
+	_toast( empty_toast )
+
+
+# A headless editor has no toaster.
+func _toast( text:String ) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	EditorInterface.get_editor_toaster().push_toast( text )
+
+
 func _format_log( results:Dictionary ) -> String:
 	var lines:Array = []
 	lines.append( "run_id=%s ok=%s ran=%s passed=%s failed=%s lvl=%s parallel=%s godot=%s" % [
@@ -658,3 +748,4 @@ func _color_output_line( line:String ) -> String:
 	if line.begins_with( "WARNING:" ):
 		return "[color=gold]WARNING[/color]" + line.substr( 7 )
 	return line
+#endregion Report

@@ -581,7 +581,7 @@ func _scroll_card( box:Control ) -> void:
 
 
 
-## EditorScript starter for [method CaseMenu.launch]. The rows were stored on the panel.
+## EditorScript starter for [method Service.launch]. The rows were stored on the panel.
 func _run_rows_as_editor( _paths:PackedStringArray ) -> bool:
 	var rows:Array[TreeItem] = []
 	rows.assign( _pending_rows )
@@ -1129,15 +1129,20 @@ func _play_kind_name( kind_id:int ) -> String:
 			return str( kind_id )
 
 
-## True when Cancel stopped this kind. Every id starts in [method CaseMenu.launch].
+# Play and headless stop on the menu flag. Run sets that flag.
+func _case_halt() -> bool:
+	return CaseMenu.halt_set
+
+
+## True when Cancel stopped this kind. Every id starts in [method Service.launch].
 func _launch_kind( kind_id:CaseSession.Launch, files:Array[TreeItem] ) -> bool:
-	if _run_menu == null:
-		_run_menu = CaseMenu.new()
+	if not is_instance_valid( _service ):
+		push_error( "main_panel._launch_kind: TestRunnerService is missing" )
+		return false
 
 	if kind_id == CaseSession.Launch.EDITORSCRIPT:
 		_pending_rows = files
-		_run_menu.editor_runner = _run_rows_as_editor
-		return await _run_menu.launch( kind_id, PackedStringArray() )
+		return await _service.launch( kind_id, PackedStringArray(), Callable(), _run_rows_as_editor, _case_halt )
 
 	var paths:PackedStringArray = _tests_tree.paths_for_kind( kind_id, files )
 	if paths.is_empty():
@@ -1149,7 +1154,7 @@ func _launch_kind( kind_id:CaseSession.Launch, files:Array[TreeItem] ) -> bool:
 		_tests_tree.remember( path, kind_id, TestTree.Mark.RUN )
 		_tests_tree.repaint_path( path )
 
-	var stopped:bool = await _run_menu.launch( kind_id, paths, _apply_report )
+	var stopped:bool = await _service.launch( kind_id, paths, _apply_report, Callable(), _case_halt )
 	_walks = maxi( _walks - 1, 0 )
 	if _walks == 0:
 		_halt_walk = false

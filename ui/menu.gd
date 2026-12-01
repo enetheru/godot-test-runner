@@ -168,20 +168,19 @@ func run_path( path: String ) -> void:
 	row.show()
 
 
-## Every [enum CaseSession.Launch] id starts here.
+## Hands the picked id to [method ServiceScript.launch].
 ## True when the walk stopped before the last launch.
 ## [param after_batch] runs once a process has finished, with the launch id
-## and the paths whose results are ready. The panel reads the report there.
+## and the paths whose results are ready. Empty leaves the service to print the report.
 func launch( id: int, paths: PackedStringArray, after_batch: Callable = Callable() ) -> bool:
-	if id == CaseSession.Launch.EDITORSCRIPT:
-		CaseSession.clear_report()
-		OS.set_environment( CaseSession.REPORT_ENV, CaseSession.report_file() )
-		var stopped: bool = await _start_editor( paths )
-		OS.unset_environment( CaseSession.REPORT_ENV )
-		return stopped
+	var found: Node = ServiceScript.editor_service()
+	if not found is ServiceScript:
+		push_error( "menu.launch: TestRunnerService is missing" )
+		return false
 
-	var done: Callable = after_batch if after_batch.is_valid() else _print_batch
-	return await HostLaunch.walk( id, paths, _start_and_wait, done, _should_halt )
+	var svc: ServiceScript = found
+	var rows: Callable = editor_runner if editor_runner.is_valid() else _run_editor
+	return await svc.launch( id, paths, after_batch, rows, _should_halt )
 
 
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
@@ -222,15 +221,6 @@ func _editor_item_menu( title: String ) -> PopupMenu:
 	return popup
 
 
-func _start_editor( paths: PackedStringArray ) -> bool:
-	if editor_runner.is_valid():
-		var walked: Variant = await editor_runner.call( paths )
-		if walked is bool:
-			return walked
-		return false
-	return await _run_editor( paths )
-
-
 func _run_editor( paths: PackedStringArray ) -> bool:
 	begin_set()
 	var turn := StrategySession.Turn.new()
@@ -266,28 +256,8 @@ static func _emit_set_changed() -> void:
 		set_changed.call( set_count > 0 )
 
 
-func _start_process( id: int, paths: PackedStringArray ) -> bool:
-	var ran: Dictionary = await HostLaunch.start( id, paths, _should_halt )
-	var started: bool = ran.ok
-	if started:
-		var output: Array = []
-		var stored: Variant = ran.output
-		if stored is Array:
-			output = stored
-		_toast_report( output, str( ran.summary ) )
-	return started
-
-
-func _start_and_wait( id: int, batch: PackedStringArray ) -> bool:
-	return await _start_process( id, batch )
-
-
 func _should_halt() -> bool:
 	return halt_set
-
-
-func _print_batch( _id: int, _paths: PackedStringArray ) -> void:
-	_print_report()
 
 
 func _case_paths_in( paths: PackedStringArray ) -> PackedStringArray:
@@ -325,24 +295,3 @@ func _store_editor_run( script_path: String, row: TR_Result ) -> void:
 
 	var svc: ServiceScript = found
 	svc.store_editor_run( script_path, row )
-
-
-func _toast_report( captured: Array, empty_toast: String ) -> void:
-	var rows: Array[TR_Result] = CaseSession.load_report()
-	if rows.is_empty():
-		for entry: Variant in captured:
-			var text := str( entry ).strip_edges()
-			if text != "":
-				printerr( text )
-	_toast( empty_toast )
-
-
-func _print_report() -> void:
-	for row: TR_Result in CaseSession.load_report():
-		row.show()
-
-
-func _toast( text: String ) -> void:
-	if DisplayServer.get_name() == "headless":
-		return
-	EditorInterface.get_editor_toaster().push_toast( text )
