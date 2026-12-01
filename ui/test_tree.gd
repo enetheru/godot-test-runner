@@ -74,7 +74,7 @@ const RUN:Array[Dictionary] = [
 func                        ________PROPERTIES_______              ()->void:pass
 
 # Which run columns are shown. The panel sets this before a rebuild.
-var _kind_ids:Array[int] = []
+var _kind_ids:Array[CaseSession.Launch] = []
 
 # Filled when the rows are built, and as results arrive.
 var _row_kind:Dictionary[String, int] = {}
@@ -141,24 +141,22 @@ func _on_gui_input( event:InputEvent ) -> void:
 	if item == null:
 		return
 
-	if click.button_index == MOUSE_BUTTON_RIGHT:
-		context_menu_requested.emit( item, click.global_position )
-		accept_event()
-		return
-
-	if click.button_index != MOUSE_BUTTON_LEFT \
-	or not is_file_item( item ):
-		return
-
-	var column:int = get_column_at_position( click.position )
-	if column >= Column.size():
-		var kind:int = column - Column.size()
-		if kind_allows( _launch_of( kind ), item ):
-			run_requested.emit( item, _launch_of( kind ) )
+	match click.button_index:
+		# Raise the right click menu
+		MOUSE_BUTTON_RIGHT:
+			context_menu_requested.emit( item, click.global_position )
 			accept_event()
-		return
 
-	file_picked.emit( item )
+		# Raise the right click menu
+		MOUSE_BUTTON_LEFT when is_file_item( item ):
+			var column:int = get_column_at_position( click.position )
+			if column >= Column.size():
+				var kind:int = column - Column.size()
+				if kind_allows( _launch_of( kind ), item ):
+					run_requested.emit( item, _launch_of( kind ) )
+					accept_event()
+			else:
+				file_picked.emit( item )
 
 
 # FIXME Missing docstring
@@ -217,7 +215,7 @@ func _notification( what:int ) -> void:
 func                        _________METHODS_________              ()->void:pass
 
 ## [param kind_ids] are the checked runs. An empty list hides runnable rows in the editor.
-func apply_filter( pattern:String, kind_ids:Array[int] ) -> void:
+func apply_filter( pattern:String, kind_ids:Array[CaseSession.Launch] ) -> void:
 	_kind_ids = kind_ids
 	var root:TreeItem = get_root()
 	if root == null:

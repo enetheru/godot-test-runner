@@ -139,12 +139,12 @@ func _on_run_pressed() -> void:
 	if files.is_empty():
 		return
 
-	var kinds:Array[int] = _checked_run_ids()
+	var kinds:Array[CaseSession.Launch] = _checked_run_ids()
 	if kinds.is_empty():
 		return
 
 	_pending_rows = files
-	for kind_id:int in kinds:
+	for kind_id:CaseSession.Launch in kinds:
 		if _halt_walk or CaseMenu.halt_set:
 			break
 		if await _launch_kind( kind_id, files ):
@@ -207,8 +207,31 @@ func _on_clear_results_pressed() -> void:
 	clear_results_ui()
 
 
+func _on_case_popup_hide() -> void:
+	if is_instance_valid( _case_popup ):
+		_case_popup.queue_free()
+	_case_popup = null
+
+
+#region TestTree
+#MARK: TestTree
+func                        __TestTree_______________              ()->void:pass
+# │ _____       _  _____
+# │|_   _|__ __| ||_   _| _ ___ ___
+# │  | |/ -_|_-<  _|| || '_/ -_) -_)
+# │  |_|\___/__/\__||_||_| \___\___|
+# ╰──────────────────────────────────
+
+## One file, one run kind. EditorScript walks the row. The other kinds launch.
 func _on_run_requested( item:TreeItem, kind_id:int ) -> void:
-	await _run_kind_on_row( item, kind_id )
+	if _walks > 0 or CaseMenu.set_count > 0:
+		return
+
+	if not _tests_tree.is_file_item( item ):
+		return
+
+	var files:Array[TreeItem] = [item]
+	_launch_kind.call_deferred( kind_id, files )
 
 
 func _on_file_picked( item:TreeItem ) -> void:
@@ -238,7 +261,7 @@ func _on_context_menu_requested( item:TreeItem, at:Vector2 ) -> void:
 	if not is_instance_valid( item ):
 		return
 
-	var files := _tests_tree.files_under( item )
+	var files:Array[TreeItem] = _tests_tree.files_under( item )
 	if files.is_empty():
 		return
 
@@ -248,12 +271,10 @@ func _on_context_menu_requested( item:TreeItem, at:Vector2 ) -> void:
 		return
 
 
+func _on_tree_folded( paths:PackedStringArray ) -> void:
+	_store_flag( &"tree_folded", paths )
 
-
-func _on_case_popup_hide() -> void:
-	if is_instance_valid( _case_popup ):
-		_case_popup.queue_free()
-	_case_popup = null
+#endregion TestTree
 
 
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
@@ -567,8 +588,6 @@ func _run_rows_as_editor( _paths:PackedStringArray ) -> bool:
 	return await _walk_rows( rows )
 
 
-
-
 ## True when Cancel stopped this walk. Later checked runs stay unstarted.
 func _walk_rows( rows:Array[TreeItem] ) -> bool:
 	_walks += 1
@@ -675,8 +694,8 @@ func _refresh_run_kind_title() -> void:
 	_run_kind.text = "%d runs" % labels.size()
 
 
-func _checked_run_ids() -> Array[int]:
-	var ids:Array[int] = []
+func _checked_run_ids() -> Array[CaseSession.Launch]:
+	var ids:Array[CaseSession.Launch] = []
 	if _run_kind == null or not _run_kind.visible:
 		return ids
 
@@ -907,8 +926,7 @@ func _md_inline( line:String ) -> String:
 	return out
 
 
-func _on_tree_folded( paths:PackedStringArray ) -> void:
-	_store_flag( &"tree_folded", paths )
+
 
 
 func _on_split_drag_started() -> void:
@@ -1024,20 +1042,6 @@ func _test_def_from_node( node:Dictionary ) -> TestDef:
 	return def
 
 
-## One file, one run kind. EditorScript walks the row. The other kinds launch.
-func _run_kind_on_row( item:TreeItem, kind_id:int ) -> void:
-	if not _tests_tree.is_file_item( item ):
-		return
-
-	if _walks > 0 or CaseMenu.set_count > 0:
-		return
-
-	var files:Array[TreeItem] = [item]
-	await _launch_kind( kind_id, files )
-
-
-
-
 # The command callback is not a coroutine. This is the hand-back.
 func _release_run() -> void:
 	if is_instance_valid( _service ):
@@ -1126,9 +1130,10 @@ func _play_kind_name( kind_id:int ) -> String:
 
 
 ## True when Cancel stopped this kind. Every id starts in [method CaseMenu.launch].
-func _launch_kind( kind_id:int, files:Array[TreeItem] ) -> bool:
+func _launch_kind( kind_id:CaseSession.Launch, files:Array[TreeItem] ) -> bool:
 	if _run_menu == null:
 		_run_menu = CaseMenu.new()
+
 	if kind_id == CaseSession.Launch.EDITORSCRIPT:
 		_pending_rows = files
 		_run_menu.editor_runner = _run_rows_as_editor
