@@ -16,7 +16,12 @@ extends RefCounted
 ## editor builds a placeholder and the session refuses the case.
 ##[br][br]
 ## A case that needs a different host declares that as a constant the
-## session can read: NEEDS_TREE, EDITOR_ONLY, PLAY_ONLY, NEEDS_MAIN_SCENE, NATIVE,
+## session can read:
+## NEEDS_TREE
+## EDITOR_ONLY
+## PLAY_ONLY
+## NEEDS_MAIN_SCENE
+## NATIVE
 ## BUDGET_S. Absent means no, empty, or five seconds.
 ## [code]OWN_PROCESS[/code] asks the launcher for a fresh executable.
 ## Absent means this case shares the executable. The session and its
@@ -37,6 +42,15 @@ extends RefCounted
 
 const Status = TR_CaseSession.Status
 
+## FIXME, needs docstring
+enum Flags {
+	NEEDS_TREE, ## FIXME, needs docstring
+	EDITOR_ONLY,## FIXME, needs docstring
+	PLAY_ONLY,## FIXME, needs docstring
+	NEEDS_MAIN_SCENE,## FIXME, needs docstring
+	NATIVE,## FIXME, needs docstring
+	BUDGET_S,## FIXME, needs docstring
+}
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
@@ -48,7 +62,30 @@ func                        ________PROPERTIES_______              ()->void:pass
 ## Record that built this case. Assigned before [method _configure].
 var session: TR_CaseSession
 
+## FIXME, needs docstring
 static var config:Dictionary = {}
+
+
+#       █████  ██████  ███████ ████████ ██████   █████   ██████ ████████       #
+#      ██   ██ ██   ██ ██         ██    ██   ██ ██   ██ ██         ██          #
+#      ███████ ██████  ███████    ██    ██████  ███████ ██         ██          #
+#      ██   ██ ██   ██      ██    ██    ██   ██ ██   ██ ██         ██          #
+#      ██   ██ ██████  ███████    ██    ██   ██ ██   ██  ██████    ██          #
+func                        ________ABSTRACT_________              ()->void:pass
+
+@abstract
+## Name on the result card. Empty lets the card use the script path without its extension.
+func _title() -> String
+
+
+@abstract
+## Text the result card header opens. An empty string leaves the header closed.
+func _description() -> String
+
+
+@abstract
+## FIXME, needs docstring
+func _run_test() -> int
 
 
 #            ██    ██ ██ ██████  ████████ ██    ██  █████  ██                  #
@@ -58,28 +95,18 @@ static var config:Dictionary = {}
 #              ████   ██ ██   ██    ██     ██████  ██   ██ ███████             #
 func                        _________VIRTUAL_________              ()->void:pass
 
-## Name on the result card. Empty lets the card use the script path without its extension.
-func _title() -> String:
-	return ""
-
-
-## Text the result card header opens. An empty string leaves the header closed.
-func _description() -> String:
-	return ""
-
-
-## Assign [member TR_CaseSession.budget_s] here. Append to [member TR_CaseSession.hooks] for a hook built in this script. That hook's [method TR_Hook.pre] runs next. No await.
+## Assign [member TR_CaseSession.budget_s] here. Append to [member TR_CaseSession.hooks] for a hook built in this script.
+##[br]That hook's [method TR_Hook.pre] runs next.
+##[br]This method must not await.
 func _configure() -> void:
 	pass
 
 
+## FIXME, needs docstring
 func _setup() -> int:
 	return OK
 
 
-@abstract
-func _run_test() -> int
-
-
+## FIXME, needs docstring
 func _cleanup() -> int:
 	return OK

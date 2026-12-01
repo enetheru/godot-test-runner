@@ -377,7 +377,7 @@ func TEST_EQ_RET( want_v:Variant, got_v:Variant, desc:String = "" ) -> int:
 	if _test_eq( want_v, got_v, desc ):
 		return TEST_OK
 
-	_fail()
+	runcode = TEST_FAILED
 	return TEST_FAILED
 
 
@@ -387,7 +387,7 @@ func TEST_EQ( want_v:Variant, got_v:Variant, desc:String = "" ) -> void:
 	if _test_eq( want_v, got_v, desc ):
 		return
 
-	_fail()
+	runcode = TEST_FAILED
 
 
 ## True when [param want_v] and [param got_v] are approximately equal.
@@ -397,7 +397,7 @@ func TEST_APPROX_RET( want_v:float, got_v:float, desc:String = "" ) -> int:
 	if _test_approx( want_v, got_v, desc ):
 		return TEST_OK
 
-	_fail()
+	runcode = TEST_FAILED
 	return TEST_FAILED
 
 
@@ -407,7 +407,7 @@ func TEST_APPROX( want_v:float, got_v:float, desc:String = "" ) -> void:
 	if _test_approx( want_v, got_v, desc ):
 		return
 
-	_fail()
+	runcode = TEST_FAILED
 
 
 ## True when [param value] is truthy. A miss fails the run.
@@ -417,7 +417,7 @@ func TEST_TRUE_RET( value:Variant, desc:String = "" ) -> int:
 	if _test_true( value, desc ):
 		return TEST_OK
 
-	_fail()
+	runcode = TEST_FAILED
 	return TEST_FAILED
 
 
@@ -427,7 +427,7 @@ func TEST_TRUE( value:Variant, desc:String = "" ) -> void:
 	if _test_true( value, desc ):
 		return
 
-	_fail()
+	runcode = TEST_FAILED
 
 
 ## True when [param value] is falsy. A miss fails the run.
@@ -437,7 +437,7 @@ func TEST_FALSE_RET( value:Variant, desc:String = "" ) -> int:
 	if _test_false( value, desc ):
 		return TEST_OK
 
-	_fail()
+	runcode = TEST_FAILED
 	return TEST_FAILED
 
 
@@ -447,7 +447,7 @@ func TEST_FALSE( value:Variant, desc:String = "" ) -> void:
 	if _test_false( value, desc ):
 		return
 
-	_fail()
+	runcode = TEST_FAILED
 
 
 ## True when [param val1] [param op] [param val2] holds. [param op] is a [enum Variant.Operator].
@@ -457,7 +457,7 @@ func TEST_OP_RET( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> int:
 	if _test_op( val1, op, val2, desc ):
 		return TEST_OK
 
-	_fail()
+	runcode = TEST_FAILED
 	return TEST_FAILED
 
 
@@ -467,11 +467,6 @@ func TEST_OP( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> void:
 	if _test_op( val1, op, val2, desc ):
 		return
 
-	_fail()
-
-
-# The public checks return a code. The run itself has to remember the miss.
-func _fail() -> void:
 	runcode = TEST_FAILED
 
 
@@ -1244,6 +1239,14 @@ func _begin_pre() -> void:
 	_process_hooks( hooks, Phase.PRE )
 
 
+signal setup_finished(code:int)
+
+func _begin_setup() -> void:
+	@warning_ignore("redundant_await")
+	var setup_err:int = await _body._setup()
+	setup_finished.emit(setup_err)
+
+
 # The case itself, started after the last pre so it is not under a hook. Posts are kicked at the end so they are not under this call.
 func _begin_body() -> void:
 	harness_mark_msec = Time.get_ticks_msec()
@@ -1253,8 +1256,8 @@ func _begin_body() -> void:
 		_loop_deadline_msec = int(budget_s * 1000) + harness_mark_msec
 
 	var setup_start:int = Time.get_ticks_msec()
-	@warning_ignore("redundant_await")
-	var setup_err:int = await _body._setup()
+	_begin_setup()
+	var setup_err:int = await setup_finished
 	setup_s = ( Time.get_ticks_msec() - setup_start ) / 1000.0
 
 	if status == Status.TIMEOUT:
