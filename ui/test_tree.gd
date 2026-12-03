@@ -14,6 +14,12 @@ const Icons = preload( "../res/icons.tres" )
 
 const RUN_ICON_SIZE:Vector2i = Vector2i( 24, 24 )
 
+## Name of the text filter in [member _filters].
+const FILTER_TEXT:StringName = &"text"
+
+## Name of the checked-run filter in [member _filters].
+const FILTER_KINDS:StringName = &"kinds"
+
 ## FIXME Missing docstrings
 enum Column { TEST, STATUS }
 
@@ -73,8 +79,8 @@ const RUN:Array[Dictionary] = [
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
 
-# Which run columns are shown. The panel sets this before a rebuild.
-var _kind_ids:Array[CaseSession.Launch] = []
+# text is the filter-row pattern. kinds is the checked run ids.
+var _filters:Dictionary = {}
 
 # Filled when the rows are built, and as results arrive.
 var _row_kind:Dictionary[String, int] = {}
@@ -214,15 +220,22 @@ func _notification( what:int ) -> void:
 #         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
 func                        _________METHODS_________              ()->void:pass
 
-## [param kind_ids] are the checked runs. An empty list hides runnable rows in the editor.
-func apply_filter( pattern:String, kind_ids:Array[CaseSession.Launch] ) -> void:
-	_kind_ids = kind_ids
+## Store one filter and show the rows that pass the whole set.
+## [param key] is [constant FILTER_TEXT] or [constant FILTER_KINDS].
+func set_filter( key:StringName, value:Variant ) -> void:
+	_filters[key] = value
+	apply_filters()
+
+
+## Show the rows that pass the stored filters.
+## An empty kind list hides runnable rows in the editor.
+func apply_filters() -> void:
 	var root:TreeItem = get_root()
 	if root == null:
 		return
 
 	_hold_fold = true
-	var _shown:bool = _filter_item( root, _list_glob( pattern ) )
+	var _shown:bool = _filter_item( root, _list_glob( _filter_text() ) )
 	_hold_fold = false
 	_stripe_tree()
 
@@ -878,6 +891,21 @@ func                        __Filter_________________              ()->void:pass
 # │|_| |_|_|\__\___|_|
 # ╰──────────────────────
 
+# The filter-row pattern. Empty shows every name.
+func _filter_text() -> String:
+	return str( _filters.get( FILTER_TEXT, "" ) )
+
+
+# Checked run ids. Empty hides runnable rows in the editor.
+func _filter_kinds() -> Array:
+	var got:Variant = _filters.get( FILTER_KINDS, [] )
+	if got is Array:
+		return got
+
+	var none:Array = []
+	return none
+
+
 # FIXME Missing docstring
 func _list_glob( needle:String ) -> String:
 	var text:String = needle.strip_edges()
@@ -948,7 +976,7 @@ func _host_allows( item:TreeItem ) -> bool:
 		return true
 
 	var editor_checked:bool = false
-	for kind_id:int in _kind_ids:
+	for kind_id:int in _filter_kinds():
 		if CaseSession.launch_host( kind_id ) == CaseSession.Host.EDITOR:
 			editor_checked = true
 			continue

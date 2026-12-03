@@ -1,0 +1,19 @@
+[gd_scene format=3 uid="uid://blyj34h236gsm"]
+
+[ext_resource type="Script" uid="uid://cntv0il6dxlmv" path="res://addons/enetheru.test-runner/ui/filter_row.gd" id="1_7yiey"]
+
+[node name="FilterRow" type="HBoxContainer" unique_id=1183744007]
+size_flags_horizontal = 3
+alignment = 1
+script = ExtResource("1_7yiey")
+
+[node name="FilterLabel" type="Label" parent="." unique_id=539114640]
+layout_mode = 2
+text = "Filter"
+
+[node name="Filter" type="LineEdit" parent="." unique_id=126812464]
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Glob on the row name. * and ? are wildcards. Other text matches anywhere in the name."
+placeholder_text = "*glob*"
+clear_button_enabled = true

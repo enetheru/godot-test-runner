@@ -1,0 +1,39 @@
+[gd_scene format=3 uid="uid://c3i1bv11igpc5"]
+
+[ext_resource type="Script" uid="uid://dofeuh6tpv4h8" path="res://addons/enetheru.test-runner/ui/tree_panel.gd" id="1_6q0yi"]
+[ext_resource type="Theme" path="res://addons/enetheru.test-runner/res/main_panel_theme.tres" id="2_70jkb"]
+[ext_resource type="PackedScene" uid="uid://blyj34h236gsm" path="res://addons/enetheru.test-runner/ui/FilterRow.tscn" id="2_uhqn0"]
+[ext_resource type="Script" uid="uid://dvvnrjmjouxec" path="res://addons/enetheru.test-runner/ui/test_tree.gd" id="3_uhqn0"]
+
+[node name="TreePanel" type="VBoxContainer" unique_id=34295805]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+size_flags_stretch_ratio = 0.5
+script = ExtResource("1_6q0yi")
+
+[node name="FilterRow" parent="." unique_id=1183744007 instance=ExtResource("2_uhqn0")]
+layout_mode = 2
+
+[node name="Tree" type="Tree" parent="." unique_id=440403718]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme = ExtResource("2_70jkb")
+theme_type_variation = &"TestTree"
+theme_override_constants/outline_size = 4
+theme_override_constants/draw_guides = 4
+theme_override_constants/draw_relationship_lines = 4
+theme_override_constants/relationship_line_width = 2
+theme_override_constants/parent_hl_line_width = 2
+theme_override_constants/children_hl_line_width = 2
+theme_override_constants/parent_hl_line_margin = 4
+columns = 7
+column_titles_visible = true
+hide_root = true
+select_mode = 2
+script = ExtResource("3_uhqn0")

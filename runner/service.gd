@@ -58,6 +58,9 @@ var is_running:bool = false
 ## Last batch payload. Command Server reads this.
 var last_results:Dictionary = {}
 
+# [method halt] sets this. [method process_selection] reads it between scripts.
+var _halt_selection:bool = false
+
 ## Log written beside [member last_results]. Empty until a run finishes.
 var last_log_path:String = ""
 
@@ -83,6 +86,22 @@ signal batch_progress( current:int, total:int, entry:Dictionary )
 
 ## FIXME: Missing docstring
 signal batch_finished( results:Dictionary )
+
+## A script is about to run. Panels create the card and the in-progress mark.
+## [param hooks] may receive [code]slot[/code], the card's hook control.
+signal test_started( path:String, title:String, description:String, hooks:Dictionary )
+
+## The editor run finished. Panels fill the card and the row mark.
+signal test_finished( path:String, row:TR_Result, info_text:String )
+
+## A play or headless batch wrote its report. The paths are the cases in that batch.
+signal host_batch( kind_id:int, paths:PackedStringArray )
+
+## [method process_selection] started.
+signal selection_started
+
+## [method process_selection] finished. True when the walk stopped early.
+signal selection_finished( stopped:bool )
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -191,8 +210,42 @@ func launch(
 		OS.unset_environment( CaseSession.REPORT_ENV )
 		return stopped
 
-	var done:Callable = after_batch if after_batch.is_valid() else _show_report
-	return await HostLaunch.walk( id, paths, _host_batch.bind( should_halt ), done, should_halt )
+	return await HostLaunch.walk( id, paths, _host_batch.bind( should_halt ), _finish_batch.bind( after_batch ), should_halt )
+
+
+## Stop [method process_selection] after the script already running.
+func halt() -> void:
+	_halt_selection = true
+
+
+## Run one editor script. [signal test_started] and [signal test_finished] carry the UI.
+func process_test( script_path:String ) -> void:
+	var heading:Dictionary = _case_heading( script_path )
+	var hooks:Dictionary = {}
+	test_started.emit( script_path, str( heading.title ), str( heading.description ), hooks )
+	var slot:Control = null
+	var stored:Variant = hooks.get( &"slot" )
+	if stored is Control:
+		slot = stored
+
+	var ran:TR_Result = await _run_path( script_path, slot )
+	test_finished.emit( script_path, ran, _info_text( ran ) )
+
+
+## Run each path. True when [method halt] stopped the walk early.
+func process_selection( paths:PackedStringArray ) -> bool:
+	_halt_selection = false
+	selection_started.emit()
+	var stopped:bool = false
+	for script_path:String in paths:
+		if _halt_selection:
+			stopped = true
+			break
+
+		await process_test( script_path )
+
+	selection_finished.emit( stopped )
+	return stopped
 
 
 func report_progress( current:int, total:int, entry:Dictionary ) -> void:
@@ -427,6 +480,97 @@ func _runner() -> Node:
 	return created
 
 
+# Title and description from the case, when it has them.
+func _case_heading( script_path:String ) -> Dictionary:
+	var title:String = ""
+	var description:String = ""
+	var opened:Variant = _open_case( script_path )
+	if opened is TR_Case:
+		var body:TR_Case = opened
+		title = body._title().strip_edges()
+		description = body._description().strip_edges()
+	elif opened is TR_Strategy:
+		var plan:TR_Strategy = opened
+		title = plan._title().strip_edges()
+		description = plan._description().strip_edges()
+
+	return { &"title": title, &"description": description }
+
+
+# A case instance. Null when the path is not a case or a strategy.
+func _open_case( script_path:String ) -> Variant:
+	var loaded:Resource = load( script_path )
+	if not loaded is GDScript:
+		return null
+
+	var scr:GDScript = loaded
+	if not scr.can_instantiate():
+		return null
+
+	var made:Variant = scr.new()
+	if made is TR_Case or made is TR_Strategy:
+		return made
+
+	return null
+
+
+# Run the script and store the row. A case with a card slot keeps the failure text.
+func _run_path( script_path:String, slot:Control ) -> TR_Result:
+	var script:GDScript = load( script_path ) as GDScript
+	if script == null or not script.can_instantiate():
+		return _refused( script_path, "Cannot instantiate '%s'" % script_path )
+
+	var ran:TR_Result
+	var host:CaseSession.Host = CaseSession.Host.EDITOR if Engine.is_editor_hint() else CaseSession.Host.PLAY
+	if CaseSession.is_case_path( script_path ):
+		ran = await CaseSession.run_editor( script, get_tree(), host, script_path, slot )
+	elif StrategySession.is_strategy_path( script_path ):
+		ran = await StrategySession.run_editor( script, get_tree(), host, script_path )
+	else:
+		return _refused( script_path, "Not a case: %s" % script_path )
+
+	store_editor_run( script_path, ran )
+	CaseSession.report( ran )
+	if slot != null and ran.runcode != CaseSession.TEST_OK:
+		ran.output = [ _failure_text( ran ) ]
+
+	return ran
+
+
+func _refused( script_path:String, why:String ) -> TR_Result:
+	var ran:TR_Result = TR_Result.new()
+	ran.path = script_path
+	ran.status = CaseSession.Status.FAIL
+	ran.runcode = CaseSession.TEST_FAILED
+	ran.output = [ why ]
+	return ran
+
+
+# Log lines when the level includes Info, and always when the run failed.
+func _info_text( ran:TR_Result ) -> String:
+	if not Log.allows( lvl, Log.Level.INFO ) and ran.runcode != CaseSession.TEST_FAILED:
+		return ""
+
+	if ran.output.is_empty():
+		return "Empty"
+
+	var parts:Array[String] = []
+	for row:Variant in ran.output:
+		parts.append( str( row ) )
+
+	return "\n".join( PackedStringArray( parts ) )
+
+
+func _failure_text( row:TR_Result ) -> String:
+	if not row.output.is_empty():
+		return "\n".join( PackedStringArray( row.output ) )
+
+	if row.reason != "":
+		return row.reason
+
+	return TR_Result.word( row.status )
+
+
 # EditorScript is the panel or the menu. A missing callback skips the walk.
 func _editor_rows( paths:PackedStringArray, editor_rows:Callable ) -> bool:
 	if not editor_rows.is_valid():
@@ -437,6 +581,15 @@ func _editor_rows( paths:PackedStringArray, editor_rows:Callable ) -> bool:
 		return walked
 
 	return false
+
+
+# Tell listeners the report is ready, then the menu's callback or the printed report.
+func _finish_batch( id:int, paths:PackedStringArray, after_batch:Callable ) -> void:
+	host_batch.emit( id, paths )
+	if after_batch.is_valid():
+		await after_batch.call( id, paths )
+	else:
+		_show_report( id, paths )
 
 
 # The host already wrote the report. The toast is the exit line.

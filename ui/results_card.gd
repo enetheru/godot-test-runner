@@ -40,6 +40,7 @@ func _ready() -> void:
 	_allow_shrink( _description )
 	_allow_shrink( _rtl )
 	if not resized.is_connected( _refit_text ):
+		@warning_ignore("return_value_discarded")
 		resized.connect( _refit_text )
 	if not _rtl.meta_clicked.is_connected( _on_log_meta ):
 		@warning_ignore( "return_value_discarded" )

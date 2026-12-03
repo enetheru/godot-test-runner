@@ -1,9 +1,9 @@
 [gd_scene format=3 uid="uid://dt0eqt7nuorql"]
 
-[ext_resource type="Script" uid="uid://gli414sa5hot" path="res://addons/enetheru.test-runner/ui/info_box.gd" id="1_hcdtn"]
-[ext_resource type="Theme" path="res://addons/enetheru.test-runner/res/info_box_theme.tres" id="2_theme"]
+[ext_resource type="Theme" uid="uid://dpr10l4lfheok" path="res://addons/enetheru.test-runner/res/info_box_theme.tres" id="1_v3xf7"]
+[ext_resource type="Script" uid="uid://gli414sa5hot" path="res://addons/enetheru.test-runner/ui/results_card.gd" id="2_kiwpd"]
 
-[node name="TestInfo" type="PanelContainer" unique_id=1247760291]
+[node name="ResultsCard" type="PanelContainer" unique_id=1247760291]
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
@@ -11,55 +11,55 @@ grow_horizontal = 2
 grow_vertical = 2
 size_flags_horizontal = 3
 focus_mode = 1
-theme = ExtResource("2_theme")
+theme = ExtResource("1_v3xf7")
 theme_type_variation = &"ResultCard"
-script = ExtResource("1_hcdtn")
+script = ExtResource("2_kiwpd")
 
 [node name="Elements" type="VBoxContainer" parent="." unique_id=1882591603]
 layout_mode = 2
 theme_override_constants/separation = 6
 
 [node name="Label" type="RichTextLabel" parent="Elements" unique_id=1948266545]
-theme_type_variation = &"ResultTitle"
 layout_mode = 2
 size_flags_horizontal = 3
+size_flags_vertical = 0
+theme_type_variation = &"ResultTitle"
 bbcode_enabled = true
 text = "Title"
 scroll_active = false
-autowrap_mode = 3
 
 [node name="Path" type="RichTextLabel" parent="Elements" unique_id=2108841206]
 visible = false
-theme_type_variation = &"ResultLogText"
 layout_mode = 2
 size_flags_horizontal = 3
+size_flags_vertical = 0
+theme_type_variation = &"ResultLogText"
 bbcode_enabled = true
 scroll_active = false
-autowrap_mode = 3
 
 [node name="Description" type="RichTextLabel" parent="Elements" unique_id=2108841205]
 visible = false
-theme_type_variation = &"ResultLogText"
 layout_mode = 2
 size_flags_horizontal = 3
+size_flags_vertical = 0
+theme_type_variation = &"ResultLogText"
 bbcode_enabled = true
 scroll_active = false
-autowrap_mode = 3
 
 [node name="Log" type="PanelContainer" parent="Elements" unique_id=1904412201]
-theme_type_variation = &"ResultLog"
 layout_mode = 2
 size_flags_horizontal = 3
+theme_type_variation = &"ResultLog"
 
 [node name="RichTextLabel" type="RichTextLabel" parent="Elements/Log" unique_id=1366469820]
-theme_type_variation = &"ResultLogText"
 layout_mode = 2
 size_flags_horizontal = 3
+size_flags_vertical = 0
 focus_mode = 2
+theme_type_variation = &"ResultLogText"
 bbcode_enabled = true
-selection_enabled = true
 scroll_active = false
-autowrap_mode = 3
+selection_enabled = true
 
 [node name="Hooks" type="VBoxContainer" parent="Elements" unique_id=2108841207]
 visible = false

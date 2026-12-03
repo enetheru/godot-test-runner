@@ -301,7 +301,10 @@ func _begin_play(
 				response ) )
 		return
 	var panel:Node = runner.get( &"main_panel_instance" )
-	if panel == null or not panel.has_method( &"run_play_set" ):
+	var tree:Node = null
+	if panel != null:
+		tree = panel.get_node_or_null( "TestOutput/TreePanel" )
+	if tree == null or not tree.has_method( &"run_play_set" ):
 		on_done.call( _ConfirmScript.with_response(
 				"ERROR: Test Runner panel cannot run play",
 				response ) )
@@ -329,7 +332,7 @@ func _begin_play(
 
 	svc.is_running = true
 	# The panel owns the await. A bare call from this callback would stop at the first wait.
-	panel.call_deferred(
+	tree.call_deferred(
 			&"run_play_set",
 			paths,
 			kinds,
