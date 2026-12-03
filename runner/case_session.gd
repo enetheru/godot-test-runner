@@ -217,6 +217,9 @@ var _hooks_left:int = 0
 # A pre hook returned non-OK. The body does not start.
 var _hook_failed:bool = false
 
+# First non-OK hook code for this phase. OK when every hook passed.
+var _hooks_code:int = OK
+
 # >=================================< Timing >=================================<
 
 ## Milliseconds when the clock starts. The capture reads this for its pad.
@@ -303,15 +306,16 @@ func _on_loop_tick() -> void:
 
 
 # The body starts only after every pre has finished, and a failed pre must not start it.
-# The last signal is the first moment both are known.
+# The last signal is the first moment both are known. Finished waits for post, or for this abort.
 func _on_pre_done( code:Error, hook:TR_Hook ) -> void:
 	if code != OK:
 		_hook_failed = true
+		if _hooks_code == OK:
+			_hooks_code = code
 	else:
 		_live_hooks.append( hook )
 
 	_hooks_left -= 1
-
 	if _hooks_left > 0:
 		return
 
@@ -321,25 +325,27 @@ func _on_pre_done( code:Error, hook:TR_Hook ) -> void:
 		extra.hook_pre = true
 		_note( "hooks._pre() failed" )
 
-	_emit_finished()
-	_hooks_ended.emit(OK) # FIXME, this should be the aggregate of all hooks
+	_hooks_ended.emit( _hooks_code )
+
 
 
 # The session must not drop a hook that is still in post. A failed post fails a run that was passing.
 func _on_post_done( code:Error, _hook:TR_Hook ) -> void:
-	if code != OK and runcode == TEST_OK:
-		status = Status.FAIL
-		runcode = TEST_FAILED
-		extra.hook_post = true
-		_note( "hooks._post() failed" )
+	if code != OK:
+		if _hooks_code == OK:
+			_hooks_code = code
+		if runcode == TEST_OK:
+			status = Status.FAIL
+			runcode = TEST_FAILED
+			extra.hook_post = true
+			_note( "hooks._post() failed" )
 
 	_hooks_left -= 1
-
 	if _hooks_left > 0:
 		return
 
+	_hooks_ended.emit( _hooks_code )
 	_emit_finished()
-	_hooks_ended.emit(OK) # FIXME, this should be the aggregate of all hooks
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -1303,26 +1309,51 @@ func _process_phases() -> void:
 	_phase_msec.fill(0.0)
 	_phase_err.fill(OK)
 
-	var last_ms:int = Time.get_ticks_msec()
-	# We need to let all phases run, they need to be able to detect and clean
-	# on their own terms.
+	# Each phase times itself. One budget covers setup, the body, and cleanup.
 	for phase:int in Phase.values():
+		if _left:
+			return
+
 		_phase_started[phase] = true
 		rec("Phase: %s" % Phase.find_key(phase))
 
-		#FIXME Separate Budgets for each phase?
-		if is_instance_valid(_budget_timer):
-			_budget_timer.paused = false
-		else:
-			_loop_deadline_msec = int(budget_s * 1000) + harness_mark_msec
+		# Pre stays outside the budget. The clock starts with setup.
+		if phase == Phase.SETUP:
+			harness_mark_msec = Time.get_ticks_msec()
+			if is_instance_valid(_budget_timer):
+				_budget_timer.paused = false
+			else:
+				_loop_deadline_msec = int(budget_s * 1000.0) + harness_mark_msec
 
+		# The default runcode is a failure. A check during the body can set it back.
+		if phase == Phase.RUN and status == Status.UNKNOWN:
+			runcode = TEST_OK
+
+		var phase_ms:int = Time.get_ticks_msec()
 		_begin_phase.call_deferred(phase)
 		_phase_err[phase] = await _phase_ended
+		_phase_msec[phase] = ( Time.get_ticks_msec() - phase_ms ) / 1000.0
 		rec( ''.join([
 			Phase.find_key(phase),
 			": ",
 			Status.find_key(_phase_err[phase])]) )
-		_phase_msec[phase] = ( Time.get_ticks_msec() - last_ms ) / 1000.0
+
+		match phase:
+			Phase.SETUP:
+				setup_s = _phase_msec[phase]
+			Phase.RUN:
+				run_s = _phase_msec[phase]
+				if status == Status.UNKNOWN:
+					if runcode == TEST_OK:
+						runcode = _phase_err[phase]
+					status = Status.PASS if runcode == TEST_OK else Status.FAIL
+			Phase.CLEANUP:
+				cleanup_s = _phase_msec[phase]
+
+		# A failed pre is an abort. Setup must not start.
+		if phase == Phase.PRE and _hook_failed:
+			_emit_finished()
+			return
 
 
 func _begin_phase( which:int ) -> int:
@@ -1411,15 +1442,17 @@ func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> int:
 	var on_done:Callable
 	match phase:
 		Phase.PRE:
-			if hooks.is_empty():
-				return OK
 			_live_hooks = []
 			_hook_failed = false
+			_hooks_code = OK
+			if hooks.is_empty():
+				return OK
 			on_done = _on_pre_done
 		Phase.SETUP: pass
 		Phase.RUN: pass
 		Phase.CLEANUP: pass
 		Phase.POST:
+			_hooks_code = OK
 			if _leaving:
 				return OK
 			_leaving = true
@@ -1451,7 +1484,11 @@ func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> int:
 			Phase.POST:
 				hook.post.call_deferred()
 
-	return await _hooks_ended
+	# A connect miss on the last hook emits before this wait is armed.
+	if _hooks_left > 0:
+		return await _hooks_ended
+
+	return _hooks_code
 
 
 # A hook may hold this session. Sections and the card are taken first, then both sides of that link are dropped.
@@ -1506,31 +1543,37 @@ func                        __Record_________________              ()->void:pass
 func rec_crt( msg:String ) -> void:
 	rec( msg, Log.Level.CRITICAL )
 
+
 func rec_err( msg:String ) -> void:
-	rec( msg, Log.Level.DEBUG )
+	rec( msg, Log.Level.ERROR )
+
 
 func rec_wrn( msg:String ) -> void:
 	rec( msg, Log.Level.WARNING )
 
+
 ## Write [param text] when [param level] is inside the options ceiling.
-## The line is collected on [member output].
+## That line is collected on [member output]. A quieter line is dropped.
 func rec( text:String, level:int = Log.Level.NOTICE ) -> void:
 	var opts:TR_Opts = TR_Opts.shared() # FIXME, cache this value
 	var mask:int = opts.lvl if opts != null else Log.Level.NOTICE
-	if Log.allows( mask, level ):
-		Log.lvl( level, text, self )
+	if not Log.allows( mask, level ):
+		return
+
+	Log.lvl( level, text, self )
 	output.append( text )
+
 
 func rec_inf( msg:String ) -> void:
 	rec( msg, Log.Level.INFO )
 
+
 func rec_dbg( msg:String ) -> void:
 	rec( msg, Log.Level.DEBUG )
 
+
 func rec_trc( msg:String ) -> void:
 	rec( msg, Log.Level.TRACE )
-
-#NOTICE = 0x0F, ## Through notice.
 
 
 # A stored line has to reach the report and the hooks. A capture hook may be tracing it.

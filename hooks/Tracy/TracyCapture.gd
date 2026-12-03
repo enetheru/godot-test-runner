@@ -555,7 +555,6 @@ func _await_server_quiet() -> bool:
 	if not Profiler.is_server_connected():
 		return true
 
-	print("Waiting for previous server to disconnect")
 	var wait_s:float = _connect_wait_s()
 	if wait_s <= 0.0:
 		return false
@@ -919,14 +918,18 @@ func _stop_capture() -> void:
 	_restore_profiler()
 
 
-## Block until [signal Profiler.server_disconnected], or return if it already left.
+## Block until [signal Profiler.server_disconnected], or until [method _connect_wait_s] elapses.
+## A server that stays does not hold the case. [method _close_recording] still runs.
 func _await_server_left() -> void:
 	if _profiler == null \
 	or not _profiler.call( &'is_server_connected' ):
 		_close_recording()
 		return
 
-	await Signal( _profiler, &'server_disconnected' )
+	var dropped:bool = await _await_server_quiet()
+	if not dropped:
+		session.rec_wrn( "Tracy server stayed connected" )
+
 	_close_recording()
 
 #endregion Signal
