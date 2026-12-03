@@ -590,10 +590,6 @@ func _walk_rows( rows:Array[TreeItem] ) -> bool:
 	_walks += 1
 	CaseMenu.begin_set()
 	_apply_run_button()
-	# One frame so Cancel paints before the first script, and a click can land.
-	var scene_tree:SceneTree = get_tree()
-	if scene_tree != null:
-		await scene_tree.process_frame # FIXME, this is a code smell.
 
 	var stopped := false
 	for file_item:TreeItem in rows:

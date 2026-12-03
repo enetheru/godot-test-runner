@@ -62,7 +62,7 @@ enum Flags {
 func                        ________PROPERTIES_______              ()->void:pass
 
 ## Record that built this case. Assigned before [method _configure].
-var session: CaseSession
+var session:CaseSession
 
 ## FIXME, needs docstring
 static var config:Dictionary = {}

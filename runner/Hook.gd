@@ -41,6 +41,22 @@ var retcode:Error = OK
 # Owner that is not a case session.
 var _host:Object
 
+#       █████  ██████  ███████ ████████ ██████   █████   ██████ ████████       #
+#      ██   ██ ██   ██ ██         ██    ██   ██ ██   ██ ██         ██          #
+#      ███████ ██████  ███████    ██    ██████  ███████ ██         ██          #
+#      ██   ██ ██   ██      ██    ██    ██   ██ ██   ██ ██         ██          #
+#      ██   ██ ██████  ███████    ██    ██   ██ ██   ██  ██████    ██          #
+func                        ________ABSTRACT_________              ()->void:pass
+
+## Before setup. Return the [enum Error]. [method pre] stores it.
+@abstract
+func _pre() -> Error
+
+
+## After the procedure, including a timeout. Return the [enum Error]. [method post] stores it.
+@abstract
+func _post() -> Error
+
 
 #            ██    ██ ██ ██████  ████████ ██    ██  █████  ██                  #
 #            ██    ██ ██ ██   ██    ██    ██    ██ ██   ██ ██                  #
@@ -52,16 +68,6 @@ func                        _________VIRTUAL_________              ()->void:pass
 ## False leaves this script out of the options list. [member CaseSession.hook_paths] still runs it.
 func _accept() -> bool:
 	return true
-
-
-## Before setup. Return the [enum Error]. [method pre] stores it.
-@abstract
-func _pre() -> Error
-
-
-## After the procedure, including a timeout. Return the [enum Error]. [method post] stores it.
-@abstract
-func _post() -> Error
 
 
 ## Timeline mark. The default does nothing.

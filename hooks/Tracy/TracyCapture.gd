@@ -96,7 +96,7 @@ signal _quiet_settled( dropped:bool )
 # Failure clock for the connect and quiet waits. A connect or a disconnect disarms it.
 # The node stays for the next case. Nothing frees it while a server is connected.
 var _deadline_timer:Timer
-var _deadline_msec:int = 0
+var _deadline_msec:float = 0
 var _deadline_fire:Callable
 
 # Host loop, read once before the first arm. The same for every case in the process.
@@ -182,7 +182,7 @@ func _pre() -> Error:
 
 	_profiler = Engine.get_singleton(&'Profiler')
 	if _profiler == null:
-		session.log( Log.Level.ERROR, "Profiler singleton is missing. This binary has no Tracy client.")
+		session.rec_err( "Profiler singleton is missing. This binary has no Tracy client.")
 		return ERR_UNAVAILABLE
 
 	_profiler_was_enabled = _profiler.call(&'is_enabled')
@@ -208,21 +208,21 @@ func _pre() -> Error:
 	if Profiler.is_server_connected():
 		var quiet:bool = await _await_server_quiet()
 		if not quiet:
-			session.log( Log.Level.WARNING, "Tracy server is already connected" )
+			session.rec_wrn( "Tracy server is already connected" )
 			_server_already_connected = true
 			_arm_recording()
 			return OK
 
 	var exe:String = _capture_exe()
 	if exe.is_empty():
-		session.log( Log.Level.ERROR, "tracy-capture was not found")
+		session.rec_err( "tracy-capture was not found")
 		_restore_profiler()
 		return ERR_FILE_NOT_FOUND
 
 	var script_path:String = _script_path()
 	var capture_file:String = _capture_res_path( script_path )
 	_trace_path = _absolute_trace( capture_file )
-	session.log( Log.Level.NOTICE, "script %s" % script_path)
+	session.rec( "script %s" % script_path)
 
 	var window_sec:int = _capture_window_sec()
 	_window_sec = window_sec
@@ -234,7 +234,7 @@ func _pre() -> Error:
 		"-f",
 		"-s", str(window_sec),
 	])
-	session.log( Log.Level.DEBUG, "tracy-capture " + " ".join( _capture_cmd ) )
+	session.rec_dbg( "tracy-capture " + " ".join( _capture_cmd ) )
 	_capture_launched_msec = Time.get_ticks_msec()
 	var launched:Dictionary = OS.execute_with_pipe( exe, _capture_cmd, false )
 	if not launched.is_empty():
@@ -244,10 +244,10 @@ func _pre() -> Error:
 
 	if _capture_pid < 0:
 		_restore_profiler()
-		session.log( Log.Level.ERROR, "tracy-capture failed to start")
+		session.rec_err( "tracy-capture failed to start")
 		return ERR_CANT_CREATE
 
-	session.log( Log.Level.NOTICE, "capture %s pid=%d port=%d window=%ds" % [
+	session.rec( "capture %s pid=%d port=%d window=%ds" % [
 		capture_file, _capture_pid, Profiler.get_port(), window_sec,
 	])
 
@@ -281,7 +281,7 @@ func _post() -> Error:
 	if _capture_pid >= 0 \
 	and OS.is_process_running( _capture_pid ):
 		if _python_exe().is_empty():
-			session.log( Log.Level.WARNING, "python was not found. capture left until -s ends" )
+			session.rec_wrn( "python was not found. capture left until -s ends" )
 		else:
 			_signal_capture()
 
@@ -458,18 +458,15 @@ func _keep_capture( why:String ) -> void:
 		text += "\n" + _capture_output
 	session._note( text )
 
-
-
 #endregion Paths
 
-#region Server - This capture's Tracy server
-#MARK: Server
-func                        __Server_________________              ()->void:pass
-# │ ___
-# │/ __| ___ _ ___ _____ _ _
-# │\__ \/ -_) '_\ V / -_) '_|
-# │|___/\___|_|  \_/\___|_|
-# ╰───────────────────────────
+
+#               ███████ ███████ ██████  ██    ██ ███████ ██████                #
+#               ██      ██      ██   ██ ██    ██ ██      ██   ██               #
+#               ███████ █████   ██████  ██    ██ █████   ██████                #
+#                    ██ ██      ██   ██  ██  ██  ██      ██   ██               #
+#               ███████ ███████ ██   ██   ████   ███████ ██   ██               #
+func                        __________SERVER_________              ()->void:pass
 
 #region Listen - Connect and disconnect watches
 #MARK: Listen
@@ -558,6 +555,7 @@ func _await_server_quiet() -> bool:
 	if not Profiler.is_server_connected():
 		return true
 
+	print("Waiting for previous server to disconnect")
 	var wait_s:float = _connect_wait_s()
 	if wait_s <= 0.0:
 		return false
@@ -576,9 +574,8 @@ func _resolve_quiet( dropped:bool ) -> void:
 	_disarm_deadline()
 	_quiet_settled.emit( dropped )
 
-
-
 #endregion Quiet
+
 
 #region Deadline - One timer for the connect, quiet, and name-idle waits
 #MARK: Deadline
@@ -593,7 +590,7 @@ func                        __Deadline_______________              ()->void:pass
 func _arm_deadline( wait_s:float, fire:Callable ) -> void:
 	_disarm_deadline()
 	_deadline_fire = fire
-	_deadline_msec = Time.get_ticks_msec() + int( wait_s * 1000.0 )
+	_deadline_msec = Time.get_ticks_msec() + wait_s * 1000.0
 
 	var tree:SceneTree = _scene_tree()
 	if tree != null:
@@ -601,9 +598,11 @@ func _arm_deadline( wait_s:float, fire:Callable ) -> void:
 		# The name-idle leaves this shared node paused. start() does not clear that.
 		_deadline_timer.paused = false
 		_deadline_timer.start( maxf( wait_s, 0.001 ) )
-		return
+	elif _use_iterated:
+		_listen_iterated()
+	else:
+		fire.call()
 
-	_listen_iterated()
 
 func _ensure_deadline_timer( tree:SceneTree ) -> void:
 	if _deadline_timer != null:
@@ -630,6 +629,7 @@ func _ensure_deadline_timer( tree:SceneTree ) -> void:
 	tree.root.add_child( timer )
 	_deadline_timer = timer
 
+
 func _fire_deadline() -> void:
 	var fire:Callable = _deadline_fire
 	_deadline_fire = Callable()
@@ -638,6 +638,7 @@ func _fire_deadline() -> void:
 	_drop_iterated()
 	if fire.is_valid():
 		fire.call()
+
 
 func _on_deadline_tick() -> void:
 	if not _deadline_fire.is_valid() \
@@ -655,10 +656,8 @@ func _disarm_deadline() -> void:
 		_deadline_timer.paused = false
 	_drop_iterated()
 
-func _listen_iterated() -> void:
-	if not _use_iterated:
-		return
 
+func _listen_iterated() -> void:
 	var sig:Signal = Signal( _host_loop, &'iterated' )
 	if sig.is_connected( _on_deadline_tick ):
 		return
@@ -666,6 +665,7 @@ func _listen_iterated() -> void:
 	var err:int = sig.connect( _on_deadline_tick )
 	if err != OK:
 		push_error( "TracyCapture deadline tick failed (%s)" % error_string( err ) )
+
 
 func _drop_iterated() -> void:
 	if not _use_iterated:
@@ -675,9 +675,8 @@ func _drop_iterated() -> void:
 	if sig.is_connected( _on_deadline_tick ):
 		sig.disconnect( _on_deadline_tick )
 
-
-
 #endregion Deadline
+
 
 #region Idle - Let the client commit names before the stop signal
 #MARK: Idle
@@ -698,6 +697,7 @@ func _prepare_idle() -> void:
 	_deadline_timer.start()
 	_idle_ready = true
 
+
 ## One wake of the deadline. The client uses it to commit names before the stop signal.
 ## The timer was started and paused before recording. This only unpauses it.
 func _await_idle() -> void:
@@ -716,24 +716,20 @@ func _await_idle() -> void:
 	_arm_deadline( float( _NAME_IDLE_MSEC ) / 1000.0, _resolve_idle )
 	await _idle_settled
 
+
 func _resolve_idle() -> void:
 	_disarm_deadline()
 	_idle_settled.emit()
 
-
-
 #endregion Idle
 
-#endregion Server
 
-#region Record - Masks and the profiler enable bit
-#MARK: Record
-func                        __Record_________________              ()->void:pass
-# │ ___                   _
-# │| _ \___ __ ___ _ _ __| |
-# │|   / -_) _/ _ \ '_/ _` |
-# │|_|_\___\__\___/_| \__,_|
-# ╰──────────────────────────
+#               ██████  ███████  ██████  ██████  ██████  ██████                #
+#               ██   ██ ██      ██      ██    ██ ██   ██ ██   ██               #
+#               ██████  █████   ██      ██    ██ ██████  ██   ██               #
+#               ██   ██ ██      ██      ██    ██ ██   ██ ██   ██               #
+#               ██   ██ ███████  ██████  ██████  ██   ██ ██████                #
+func                        __________RECORD_________              ()->void:pass
 
 #region Masks - Snapshot, write, and restore the category and feature bits
 #MARK: Masks
@@ -806,9 +802,8 @@ func _restore_masks() -> void:
 	_write_mask( TracyOpts.FEATURE_BITS, _saved_feature_mask )
 	_masks_saved = false
 
-
-
 #endregion Masks
+
 
 #region Enable - Queue the enable, and put the profiler back
 #MARK: Enable
@@ -860,20 +855,15 @@ func _close_recording() -> void:
 	_profiler.call( &'set_enabled', _profiler_was_enabled )
 	_idle_settled.emit()
 
-
-
 #endregion Enable
 
-#endregion Record
 
-#region Stop - End tracy-capture and keep what it printed
-#MARK: Stop
-func                        __Stop___________________              ()->void:pass
-# │ ___ _
-# │/ __| |_ ___ _ __
-# │\__ \  _/ _ \ '_ \
-# │|___/\__\___/ .__/
-# ╰────────────|_|────
+#                      ███████ ████████  ██████  ██████                        #
+#                      ██         ██    ██    ██ ██   ██                       #
+#                      ███████    ██    ██    ██ ██████                        #
+#                           ██    ██    ██    ██ ██                            #
+#                      ███████    ██     ██████  ██                            #
+func                        __________STOP___________              ()->void:pass
 
 #region Signal - Ctrl+C, then wait until that server is gone
 #MARK: Signal
@@ -906,10 +896,10 @@ func _signal_capture() -> void:
 
 	detail = detail.strip_edges()
 	if detail.is_empty():
-		session.log( Log.Level.WARNING, "tracy-capture stop signal failed (%d)" % exit_code )
+		session.rec_wrn( "tracy-capture stop signal failed (%d)" % exit_code )
 		return
 
-	session.log( Log.Level.WARNING, "tracy-capture stop signal failed (%d) %s" % [exit_code, detail] )
+	session.rec_wrn( "tracy-capture stop signal failed (%d) %s" % [exit_code, detail] )
 
 
 ## End a capture that will not save. Returns once that server is gone.
@@ -921,7 +911,7 @@ func _stop_capture() -> void:
 	and OS.is_process_running( pid ):
 		var killed:Error = OS.kill( pid )
 		if killed != OK:
-			session.log( Log.Level.ERROR, "tracy-capture did not die" )
+			session.rec_err( "tracy-capture did not die" )
 
 	await _await_server_left()
 	_report_capture_output()
@@ -939,9 +929,8 @@ func _await_server_left() -> void:
 	await Signal( _profiler, &'server_disconnected' )
 	_close_recording()
 
-
-
 #endregion Signal
+
 
 #region Output - Text the capture process already wrote
 #MARK: Output
@@ -959,6 +948,7 @@ func _pull_capture_output() -> void:
 	var closed:bool = _capture_pid < 0 or not OS.is_process_running( _capture_pid )
 	_pull_pipe( _capture_out, closed )
 	_pull_pipe( _capture_err, closed )
+
 
 func _pull_pipe( pipe:FileAccess, closed:bool ) -> void:
 	if pipe == null \
@@ -997,10 +987,12 @@ func _report_capture_output() -> void:
 	_capture_out = null
 	_capture_err = null
 
+
 func _close_capture_pipe( pipe:FileAccess ) -> void:
 	if pipe != null \
 	and pipe.is_open():
 		pipe.close()
+
 
 func _plain_capture( text:String ) -> String:
 	var flat:String = text.replace( "\r\n", "\n" ).replace( "\r", "\n" )
@@ -1011,16 +1003,6 @@ func _plain_capture( text:String ) -> String:
 
 #endregion Output
 
-#endregion Stop
-
-#region Gap - The capture window measured against the procedure
-#MARK: Gap
-func                        __Gap____________________              ()->void:pass
-# │  ___
-# │ / __|__ _ _ __
-# │| (_ / _` | '_ \
-# │ \___\__,_| .__/
-# ╰──────────|_|────
 
 #region Report - Early, late, and a budget that would have fit
 #MARK: Report
@@ -1076,9 +1058,9 @@ func _report_early( where:String, early_ms:int ) -> void:
 	var early_s:float = early_ms / 1000.0
 	var suggestion:String = _early_suggestion()
 	if suggestion.is_empty():
-		session.log( Log.Level.WARNING, "Tracy server disconnected %.3fs before the test finished: %s" % [early_s, where])
+		session.rec_wrn( "Tracy server disconnected %.3fs before the test finished: %s" % [early_s, where])
 		return
-	session.log( Log.Level.WARNING, "Tracy server disconnected %.3fs before the test finished: %s. %s" % [early_s, where, suggestion])
+	session.rec_wrn( "Tracy server disconnected %.3fs before the test finished: %s. %s" % [early_s, where, suggestion])
 
 
 ## The capture stayed open after the procedure. Slack within [member TracyOpts.late_allowance_s] is allowed.
@@ -1099,13 +1081,12 @@ func _report_late( where:String, slack_ms:int ) -> void:
 		return
 	if suggested >= _budget_s() - 0.0005:
 		return
-	session.log( Log.Level.WARNING, "Tracy capture stayed open %.3fs after the test finished: %s. Lower %s from %.3f to %.3f." % [
+	session.rec_wrn( "Tracy capture stayed open %.3fs after the test finished: %s. Lower %s from %.3f to %.3f." % [
 		slack_s, where, _budget_label(), _budget_s(), suggested,
 	])
 
-
-
 #endregion Report
+
 
 #region Suggest - Window math for that budget
 #MARK: Suggest
@@ -1162,7 +1143,6 @@ func _budget_label() -> String:
 
 #endregion Suggest
 
-#endregion Gap
 
 #region Window - Declared capture window and the measured pad
 #MARK: Window
@@ -1177,17 +1157,20 @@ func                        __Window_________________              ()->void:pass
 func _capture_window_sec() -> int:
 	return maxi(1, ceili(_budget_s() + _pad_s()))
 
+
 static func _connect_wait_s() -> float:
 	var opts:TracyOpts = _opts()
 	if opts == null:
 		return 3.0
 	return maxf( opts.connect_wait_s, 0.0 )
 
+
 static func _capture_timeout_s() -> float:
 	var opts:TracyOpts = _opts()
 	if opts == null:
 		return 3.0
 	return maxf( opts.capture_timeout_s, 0.0 )
+
 
 static func _late_allowance_s() -> float:
 	var opts:TracyOpts = _opts()
@@ -1202,6 +1185,7 @@ static func _pad_s() -> float:
 	if opts == null:
 		return 0.0
 	return maxf( opts.pad_s, 0.0 )
+
 
 static func _pad_samples() -> int:
 	var opts:TracyOpts = _opts()
@@ -1226,6 +1210,7 @@ static func _store_pad(sample:float) -> void:
 	opts.pad_s = next
 	opts.pad_samples = next_n
 
+
 func _remember_pad() -> void:
 	if session == null \
 	or _capture_launched_msec <= 0 \
@@ -1237,8 +1222,8 @@ func _remember_pad() -> void:
 	if setup_s < 0.0 \
 	or run_s < 0.0 \
 	or cleanup_s < 0.0:
-		session.log( Log.Level.NOTICE, "capture ended with phases incomplete")
-		session.log( Log.Level.DEBUG, "capture start=%d end=%d" % [
+		session.rec( "capture ended with phases incomplete")
+		session.rec_dbg( "capture start=%d end=%d" % [
 			_capture_launched_msec, _capture_ended_msec,
 		] )
 	var wall:float = (_capture_ended_msec - _capture_launched_msec) / 1000.0
@@ -1249,12 +1234,13 @@ func _remember_pad() -> void:
 	var mark:int = session.harness_mark_msec
 	if mark > _capture_launched_msec:
 		sample = (mark - _capture_launched_msec) / 1000.0
-	session.log( Log.Level.NOTICE, "capture wall=%.3f harness=%.3f pad=%.3f start=%d end=%d" % [
+	session.rec( "capture wall=%.3f harness=%.3f pad=%.3f start=%d end=%d" % [
 		wall, harness, sample, _capture_launched_msec, _capture_ended_msec,
 	])
 	_store_pad(sample)
 
 #endregion Window
+
 
 #region Tools - Capture executable, Python, and the crop scripts
 #MARK: Tools
@@ -1325,6 +1311,7 @@ static func _saved_or_env( configured:String, env_name:String, directory:bool ) 
 
 	return ""
 
+
 static func _path_ok( path:String, directory:bool ) -> bool:
 	if path.is_empty():
 		return false
@@ -1334,6 +1321,7 @@ static func _path_ok( path:String, directory:bool ) -> bool:
 
 	return FileAccess.file_exists( path )
 
+
 ## Both crop scripts are in [param folder].
 static func _tracy_scripts_present(folder:String) -> bool:
 	# An env override that names the wrong folder must miss, same as a missing install.
@@ -1342,9 +1330,8 @@ static func _tracy_scripts_present(folder:String) -> bool:
 	return FileAccess.file_exists(folder.path_join("trim_tracy_tail.py")) \
 		and FileAccess.file_exists(folder.path_join("shift_tracy_start.py"))
 
-
-
 #endregion Tools
+
 
 #region Crop - Trim the tail and shift the start
 #MARK: Crop
@@ -1362,23 +1349,23 @@ func _crop_trace() -> Error:
 		_keep_capture( "tracy capture was not saved" )
 		return ERR_FILE_NOT_FOUND
 	if not _capture_crop():
-		session.log( Log.Level.NOTICE, "crop off. raw capture left at " + _trace_path )
+		session.rec( "crop off. raw capture left at " + _trace_path )
 		return OK
 	var python:String = _python_exe()
 	if python.is_empty():
 		# Trimming is optional. The raw capture is still a successful result.
-		session.log( Log.Level.WARNING, "python was not found. Raw capture left at " + _trace_path)
+		session.rec_wrn( "python was not found. Raw capture left at " + _trace_path)
 		return OK
 	var scripts:String = _tracy_script_dir()
 	if scripts.is_empty():
-		session.log( Log.Level.WARNING, "tracy python scripts were not found. Raw capture left at " + _trace_path )
+		session.rec_wrn( "tracy python scripts were not found. Raw capture left at " + _trace_path )
 		return OK
 
 	# Temps stay out of the project. A new file under res:// reloads the editor
 	# script that is still waiting on this run.
 	var work:String = _crop_dir()
 	if work.is_empty():
-		session.log( Log.Level.WARNING, "could not create the crop folder. Raw capture left at " + _trace_path )
+		session.rec_wrn( "could not create the crop folder. Raw capture left at " + _trace_path )
 		return OK
 	var trimmed:String = work.path_join( _trace_path.get_file() + ".tail" )
 	var tight:String = work.path_join( _trace_path.get_file() + ".tight" )
@@ -1388,7 +1375,7 @@ func _crop_trace() -> Error:
 	if trim_code != OK:
 		_drop_file(trimmed)
 		_drop_file(tight)
-		session.log( Log.Level.WARNING, "trim left the raw capture at " + _trace_path )
+		session.rec_wrn( "trim left the raw capture at " + _trace_path )
 		return OK
 
 	var shift_code:Error = _run_tracy_script(python, scripts.path_join("shift_tracy_start.py"), PackedStringArray([
@@ -1397,13 +1384,13 @@ func _crop_trace() -> Error:
 	_drop_file(trimmed)
 	if shift_code != OK:
 		_drop_file(tight)
-		session.log( Log.Level.WARNING, "shift left the raw capture at " + _trace_path )
+		session.rec_wrn( "shift left the raw capture at " + _trace_path )
 		return OK
 
 	var installed:Error = _install_cropped(tight)
 	if installed != OK:
 		_drop_file(tight)
-		session.log( Log.Level.WARNING, "cropped capture was not installed. Raw file left at " + _trace_path )
+		session.rec_wrn( "cropped capture was not installed. Raw file left at " + _trace_path )
 		return OK
 	return OK
 
@@ -1436,10 +1423,10 @@ func _run_tracy_script(python:String, script:String, args:PackedStringArray) -> 
 		var note:String = _crop_note( text )
 		if not note.is_empty():
 			detail += "\n" + note
-		session.log( Log.Level.WARNING, detail )
+		session.rec_wrn( detail )
 		return ERR_SCRIPT_FAILED
 	if not text.is_empty():
-		session.log( Log.Level.NOTICE, _crop_note(text))
+		session.rec( _crop_note(text))
 	return OK
 
 
@@ -1455,6 +1442,7 @@ func _crop_note(text:String) -> String:
 			note += "\n"
 		note += _wrote_file(line)
 	return note
+
 
 func _wrote_file(line:String) -> String:
 	var mark:String = "wrote "
@@ -1474,25 +1462,25 @@ func _install_cropped(tight:String) -> Error:
 	if FileAccess.file_exists(parked):
 		var cleared:Error = DirAccess.remove_absolute(parked)
 		if cleared != OK:
-			session.log( Log.Level.WARNING, "could not clear " + parked)
+			session.rec_wrn( "could not clear " + parked)
 			return cleared
 	var moved:Error = DirAccess.rename_absolute(_trace_path, parked)
 	if moved != OK:
-		session.log( Log.Level.WARNING, "could not park the raw capture")
+		session.rec_wrn( "could not park the raw capture")
 		return moved
 
 	var placed:Error = DirAccess.rename_absolute(tight, _trace_path)
 	if placed != OK:
 		var back:Error = DirAccess.rename_absolute(parked, _trace_path)
 		if back != OK:
-			session.log( Log.Level.WARNING, "cropped trace is at " + tight + " and the raw capture is at " + parked)
+			session.rec_wrn( "cropped trace is at " + tight + " and the raw capture is at " + parked)
 		else:
-			session.log( Log.Level.WARNING, "could not install the cropped capture")
+			session.rec_wrn( "could not install the cropped capture")
 		return placed
 
 	var dropped:Error = DirAccess.remove_absolute(parked)
 	if dropped != OK:
-		session.log( Log.Level.WARNING, "cropped capture is in place. raw copy remains at " + parked)
+		session.rec_wrn( "cropped capture is in place. raw copy remains at " + parked)
 	return OK
 
 
@@ -1503,6 +1491,6 @@ func _drop_file(path:String) -> void:
 		return
 	var removed:Error = DirAccess.remove_absolute(path)
 	if removed != OK:
-		session.log( Log.Level.WARNING, "could not remove " + path)
+		session.rec_wrn( "could not remove " + path)
 
 #endregion Crop

@@ -26,6 +26,7 @@ const Log = preload( "uid://br7jtx5cntuan" )
 
 ## A check miss. Stored on [member runcode].
 const TEST_FAILED:int = 0
+
 ## A check that passed. Stored on [member runcode].
 const TEST_OK:int = 1
 
@@ -63,8 +64,10 @@ const op_string:PackedStringArray = [
 
 ## Set by the editor menu before Play. The shell passes paths after `--` instead.
 const PATH_ENV:String = "CASE_PATHS"
+
 ## JSON lines from [method report]. The panel reads this path after the process exits.
 const REPORT_ENV:String = "CASE_REPORT"
+
 ## Absolute project root. A packed run has no [code]res://[/code] directory of its own.
 const PROJECT_ENV:String = "CASE_PROJECT"
 
@@ -90,18 +93,26 @@ enum Launch {
 ## Which hook call is in progress. Pre fills [member _live]. Post ends the case.
 enum Phase {
 	PRE,
+	SETUP,
+	RUN,
+	CLEANUP,
 	POST,
 }
 
 ## Short result word: pass, fail, timeout, or refused.
 enum Status {
+	OK,
 	FAIL,
 	PASS,
 	TIMEOUT,
+	CANCELLED,
 	REFUSED,
 	CLEANUP_FAILED,
 	SETUP_FAILED,
-	UNKNOWN
+	PENDING,
+	COMPLETED,
+	INPROGRESS,
+	UNKNOWN,
 }
 
 
@@ -132,9 +143,6 @@ var _loop_deadline_msec:int = 0
 # The case the dock can stop. One editor case runs at a time.
 static var _live_case:CaseSession
 
-# True once setup has started. Cancel before that leaves immediately.
-var _body_started:bool = false
-
 # True once post has started. A late body resume must not finish the case twice.
 var _leaving:bool = false
 
@@ -144,14 +152,25 @@ var _left:bool = false
 # Cancel asked this case to leave. The budget uses [constant Status.TIMEOUT].
 var _stopped:bool = false
 
-# True while setup, the body, or cleanup is the open wait.
-var _step_open:bool = false
-
-# Result of the wait that just returned. Unused when the budget wins.
-var _step_code:int = OK
-
 ## True when this run started the main scene and must stop it afterwards.
 var main_scene_started:bool = false
+
+# >=================================< Phase >==================================<
+
+# FIXME, add comment
+var _phase_started:Array[bool] = []
+
+# FIXME, add comment
+var _phase_msec:Array[float] = []
+
+# FIXME, add comment
+var _phase_err:Array[int] = []
+
+# True while setup, the body, or cleanup is the open wait.
+var _phase_open:bool = false
+
+# Result of the wait that just returned. Unused when the budget wins.
+var _phase_code:int = OK
 
 # >================================< Prepare >=================================<
 
@@ -169,16 +188,13 @@ var run_kind:String = ""
 
 # >=================================< Hooks >==================================<
 
-## Seconds covering setup, the body, and cleanup. [code]BUDGET_S[/code] fills
-## this before [method TR_Case._configure]. That step may replace it.
-var budget_s:float = 5.0
-
 ## Hooks for this run. Empty skips [method TR_Hook.pre] and [method TR_Hook.post].
 ## The options list and [member hook_paths] fill it. [method TR_Case._configure] may append.
 var hooks:Array[TR_Hook] = []
 
-## Result-card slot. [method _fill_card] lets each hook add controls. Null when this run has no card.
-var card:Control
+## Seconds covering setup, the body, and cleanup. [code]BUDGET_S[/code] fills
+## this before [method TR_Case._configure]. That step may replace it.
+var budget_s:float = 5.0
 
 ## Extra hook scripts for this run, beside the options list. Loaded before [method TR_Case._configure].
 var hook_paths:PackedStringArray = PackedStringArray()
@@ -190,7 +206,7 @@ var hook_skip:PackedStringArray = PackedStringArray()
 var load_listed_hooks:bool = true
 
 # Hooks whose pre returned [constant OK]. Post runs these together.
-var _live:Array[TR_Hook] = []
+var _live_hooks:Array[TR_Hook] = []
 
 # The case passed to [method run]. The body phase reads it.
 var _body:TR_Case
@@ -208,8 +224,10 @@ var harness_mark_msec:int = 0
 
 ## Seconds in [method TR_Case._setup]. Negative until that phase returns.
 var setup_s:float = -1.0
+
 ## Seconds in [method TR_Case._run_test]. Negative until that phase returns.
 var run_s:float = -1.0
+
 ## Seconds in [method TR_Case._cleanup]. Negative until that phase returns.
 var cleanup_s:float = -1.0
 
@@ -236,6 +254,8 @@ var sections:Array = []
 ## Hook failures. [code]hook_pre[/code] and [code]hook_post[/code].
 var extra:Dictionary = {}
 
+## Result-card slot. [method _fill_card] lets each hook add controls. Null when this run has no card.
+var card:Control
 
 #            ███████ ██  ██████  ███    ██  █████  ██      ███████             #
 #            ██      ██ ██       ████   ██ ██   ██ ██      ██                  #
@@ -247,8 +267,9 @@ func                        _________SIGNALS_________              ()->void:pass
 ## Emitted once [method run] has left, including an early return.
 signal finished
 
-# The open setup, body, or cleanup wait. The budget and Cancel emit this so that wait can return.
-signal _step_done
+signal _hooks_ended( code:int )
+
+signal _phase_ended( code:int )
 
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
@@ -267,7 +288,7 @@ func _on_clock() -> void:
 	status = Status.TIMEOUT
 	runcode = TEST_FAILED
 	_note( "timeout" )
-	_release_step()
+	_end_phase(Status.TIMEOUT)
 
 
 # The script host has no [Timer]. [signal iterated] is its budget clock.
@@ -287,13 +308,11 @@ func _on_pre_done( code:Error, hook:TR_Hook ) -> void:
 	if code != OK:
 		_hook_failed = true
 	else:
-		_live.append( hook )
-	_hooks_left -= 1
-	if _hooks_left > 0:
-		return
+		_live_hooks.append( hook )
 
-	if _leaving or _stopped:
-		_emit_finished()
+	_hooks_left -= 1
+
+	if _hooks_left > 0:
 		return
 
 	if _hook_failed:
@@ -301,10 +320,9 @@ func _on_pre_done( code:Error, hook:TR_Hook ) -> void:
 		runcode = TEST_FAILED
 		extra.hook_pre = true
 		_note( "hooks._pre() failed" )
-		_emit_finished()
-		return
 
-	_begin_body.call_deferred()
+	_emit_finished()
+	_hooks_ended.emit(OK) # FIXME, this should be the aggregate of all hooks
 
 
 # The session must not drop a hook that is still in post. A failed post fails a run that was passing.
@@ -314,11 +332,14 @@ func _on_post_done( code:Error, _hook:TR_Hook ) -> void:
 		runcode = TEST_FAILED
 		extra.hook_post = true
 		_note( "hooks._post() failed" )
+
 	_hooks_left -= 1
+
 	if _hooks_left > 0:
 		return
 
 	_emit_finished()
+	_hooks_ended.emit(OK) # FIXME, this should be the aggregate of all hooks
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -403,7 +424,7 @@ func check( ok:bool, label:String ) -> void:
 ## True when [param want_v] and [param got_v] match. A miss fails the run.
 ## Returns [constant TEST_OK] or [constant TEST_FAILED].
 func TEST_EQ_RET( want_v:Variant, got_v:Variant, desc:String = "" ) -> int:
-	_logd( "TEST_EQ_RET(want:'%s' == got:'%s'): %s", [want_v, got_v, desc] )
+	rec_dbg( "TEST_EQ_RET(want:'%s' == got:'%s'): %s" % [want_v, got_v, desc] )
 	if _test_eq( want_v, got_v, desc ):
 		return TEST_OK
 
@@ -413,7 +434,7 @@ func TEST_EQ_RET( want_v:Variant, got_v:Variant, desc:String = "" ) -> int:
 
 ## True when [param want_v] and [param got_v] match. A miss fails the run.
 func TEST_EQ( want_v:Variant, got_v:Variant, desc:String = "" ) -> void:
-	_logd( "TEST_EQ(want:'%s' == got:'%s'): %s", [want_v, got_v, desc] )
+	rec_dbg( "TEST_EQ(want:'%s' == got:'%s'): %s" % [want_v, got_v, desc] )
 	if _test_eq( want_v, got_v, desc ):
 		return
 
@@ -423,7 +444,7 @@ func TEST_EQ( want_v:Variant, got_v:Variant, desc:String = "" ) -> void:
 ## True when [param want_v] and [param got_v] are approximately equal.
 ## Returns [constant TEST_OK] or [constant TEST_FAILED].
 func TEST_APPROX_RET( want_v:float, got_v:float, desc:String = "" ) -> int:
-	_logd( "TEST_APPROX_RET(want:'%s' ~= got:'%s'): %s", [want_v, got_v, desc] )
+	rec_dbg( "TEST_APPROX_RET(want:'%s' ~= got:'%s'): %s" % [want_v, got_v, desc] )
 	if _test_approx( want_v, got_v, desc ):
 		return TEST_OK
 
@@ -433,7 +454,7 @@ func TEST_APPROX_RET( want_v:float, got_v:float, desc:String = "" ) -> int:
 
 ## True when [param want_v] and [param got_v] are approximately equal.
 func TEST_APPROX( want_v:float, got_v:float, desc:String = "" ) -> void:
-	_logd( "TEST_APPROX(want:'%s' ~= got:'%s'): %s", [want_v, got_v, desc] )
+	rec_dbg( "TEST_APPROX(want:'%s' ~= got:'%s'): %s" % [want_v, got_v, desc] )
 	if _test_approx( want_v, got_v, desc ):
 		return
 
@@ -443,7 +464,7 @@ func TEST_APPROX( want_v:float, got_v:float, desc:String = "" ) -> void:
 ## True when [param value] is truthy. A miss fails the run.
 ## Returns [constant TEST_OK] or [constant TEST_FAILED].
 func TEST_TRUE_RET( value:Variant, desc:String = "" ) -> int:
-	_logd( "TEST_TRUE_RET('%s'): %s", [value, desc] )
+	rec_dbg( "TEST_TRUE_RET('%s'): %s" % [value, desc] )
 	if _test_true( value, desc ):
 		return TEST_OK
 
@@ -453,7 +474,7 @@ func TEST_TRUE_RET( value:Variant, desc:String = "" ) -> int:
 
 ## True when [param value] is truthy. A miss fails the run.
 func TEST_TRUE( value:Variant, desc:String = "" ) -> void:
-	_logd( "TEST_TRUE('%s'): %s", [value, desc] )
+	rec_dbg( "TEST_TRUE('%s'): %s" % [value, desc] )
 	if _test_true( value, desc ):
 		return
 
@@ -463,7 +484,7 @@ func TEST_TRUE( value:Variant, desc:String = "" ) -> void:
 ## True when [param value] is falsy. A miss fails the run.
 ## Returns [constant TEST_OK] or [constant TEST_FAILED].
 func TEST_FALSE_RET( value:Variant, desc:String = "" ) -> int:
-	_logd( "TEST_FALSE_RET('%s'): %s", [value, desc] )
+	rec_dbg( "TEST_FALSE_RET('%s'): %s" % [value, desc] )
 	if _test_false( value, desc ):
 		return TEST_OK
 
@@ -473,7 +494,7 @@ func TEST_FALSE_RET( value:Variant, desc:String = "" ) -> int:
 
 ## True when [param value] is falsy. A miss fails the run.
 func TEST_FALSE( value:Variant, desc:String = "" ) -> void:
-	_logd( "TEST_FALSE('%s'): %s", [value, desc] )
+	rec_dbg( "TEST_FALSE('%s'): %s" % [value, desc] )
 	if _test_false( value, desc ):
 		return
 
@@ -483,7 +504,7 @@ func TEST_FALSE( value:Variant, desc:String = "" ) -> void:
 ## True when [param val1] [param op] [param val2] holds. [param op] is a [enum Variant.Operator].
 ## Returns [constant TEST_OK] or [constant TEST_FAILED].
 func TEST_OP_RET( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> int:
-	_logd( "TEST_OP_RET('%s', %s, '%s'): %s", [val1, op_string[op], val2, desc] )
+	rec_dbg( "TEST_OP_RET('%s', %s, '%s'): %s" % [val1, op_string[op], val2, desc] )
 	if _test_op( val1, op, val2, desc ):
 		return TEST_OK
 
@@ -493,7 +514,7 @@ func TEST_OP_RET( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> int:
 
 ## True when [param val1] [param op] [param val2] holds. [param op] is a [enum Variant.Operator].
 func TEST_OP( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> void:
-	_logd( "TEST_OP('%s', %s, '%s'): %s", [val1, op_string[op], val2, desc] )
+	rec_dbg( "TEST_OP('%s', %s, '%s'): %s" % [val1, op_string[op], val2, desc] )
 	if _test_op( val1, op, val2, desc ):
 		return
 
@@ -713,10 +734,7 @@ func _run_case( case:TR_Case ) -> void:
 	_bind_hooks()
 	_prepare_budget()
 	_arm_errors()
-	_begin_pre()
-
-
-
+	_process_phases()
 
 
 ## [param value] is a [enum Status], or a word such as [code]pass[/code] or [code]setup failed[/code].
@@ -1271,147 +1289,73 @@ func                        __Phases_________________              ()->void:pass
 # │|_| |_||_\__,_/__/\___/__/
 # ╰───────────────────────────
 
-# Hooks start together so none of them is the parent of the case. An empty list still reaches the body.
-func _begin_pre() -> void:
-	_live = []
-	_hook_failed = false
-	if hooks.is_empty():
-		_begin_body.call_deferred()
-		return
-
-	_process_hooks( hooks, Phase.PRE )
-
-
-signal setup_finished(code:int)
-
-func _begin_setup() -> void:
-	@warning_ignore("redundant_await")
-	var setup_err:int = await _body._setup()
-	setup_finished.emit(setup_err)
-
-
-# The case itself, started after the last pre so it is not under a hook. Posts are kicked at the end so they are not under this call.
-func _begin_body() -> void:
+func _process_phases() -> void:
 	if _leaving or _left:
 		return
 
-	_body_started = true
-	harness_mark_msec = Time.get_ticks_msec()
-	if is_instance_valid(_budget_timer):
-		_budget_timer.paused = false
-	else:
-		_loop_deadline_msec = int(budget_s * 1000) + harness_mark_msec
-
-	var setup_start:int = Time.get_ticks_msec()
-	@warning_ignore("missing_await")
-	_begin_setup.call_deferred()
-	var setup_err:int = await setup_finished
-	setup_s = ( Time.get_ticks_msec() - setup_start ) / 1000.0
-	if _leaving:
+	if _phase_started.resize(Phase.size()) \
+	or _phase_msec.resize(Phase.size()) \
+	or _phase_err.resize(Phase.size()):
+		# FIXME write some error message here.
 		return
 
-	if status == Status.TIMEOUT or _stopped:
-		_begin_post()
+	_phase_started.fill(false)
+	_phase_msec.fill(0.0)
+	_phase_err.fill(OK)
+
+	var last_ms:int = Time.get_ticks_msec()
+	# We need to let all phases run, they need to be able to detect and clean
+	# on their own terms.
+	for phase:int in Phase.values():
+		_phase_started[phase] = true
+		rec("Phase: %s" % Phase.find_key(phase))
+
+		#FIXME Separate Budgets for each phase?
+		if is_instance_valid(_budget_timer):
+			_budget_timer.paused = false
+		else:
+			_loop_deadline_msec = int(budget_s * 1000) + harness_mark_msec
+
+		_begin_phase.call_deferred(phase)
+		_phase_err[phase] = await _phase_ended
+		rec( ''.join([
+			Phase.find_key(phase),
+			": ",
+			Status.find_key(_phase_err[phase])]) )
+		_phase_msec[phase] = ( Time.get_ticks_msec() - last_ms ) / 1000.0
+
+
+func _begin_phase( which:int ) -> int:
+	_phase_code = OK
+	_phase_open = true
+
+	match which:
+		Phase.PRE:
+			_phase_code = await _process_hooks( hooks, Phase.PRE )
+		Phase.SETUP:
+			@warning_ignore("redundant_await")
+			_phase_code = await _body._setup()
+		Phase.RUN:
+			@warning_ignore("redundant_await")
+			_phase_code = await _body._run_test()
+		Phase.CLEANUP:
+			@warning_ignore("redundant_await")
+			_phase_code = await _body._cleanup()
+		Phase.POST:
+			_phase_code = await _process_hooks( _live_hooks, Phase.POST )
+
+	if _phase_open:
+		_end_phase( _phase_code )
+
+	return _phase_code
+
+
+func _end_phase( code:int ) -> void:
+	if not _phase_open:
 		return
-
-	if setup_err != OK:
-		status = Status.SETUP_FAILED
-		runcode = TEST_FAILED
-		_begin_post()
-		return
-
-	runcode = TEST_OK
-
-	var run_start:int = Time.get_ticks_msec()
-	var run_err:int = await _await_run()
-	run_s = ( Time.get_ticks_msec() - run_start ) / 1000.0
-	if _leaving:
-		return
-
-	if status == Status.TIMEOUT or _stopped:
-		_begin_post()
-		return
-
-	if runcode == TEST_OK:
-		runcode = run_err
-	status = Status.PASS if runcode == TEST_OK else Status.FAIL
-
-	var clean_start:int = Time.get_ticks_msec()
-	var clean_err:int = await _await_clean()
-	cleanup_s = ( Time.get_ticks_msec() - clean_start ) / 1000.0
-	if _leaving:
-		return
-
-	if status != Status.TIMEOUT and clean_err != OK and status == Status.PASS:
-		status = Status.CLEANUP_FAILED
-		runcode = TEST_FAILED
-	_begin_post.call_deferred()
-
-
-# The phase function is still on its own signal. Releasing this wait lets the case return.
-# A timer that phase started can still be running. That is the leftover.
-func _await_setup() -> int:
-	return await _take_step( 0 )
-
-
-func _await_run() -> int:
-	return await _take_step( 1 )
-
-
-func _await_clean() -> int:
-	return await _take_step( 2 )
-
-
-func _take_step( which:int ) -> int:
-	_step_code = OK
-	_step_open = true
-	@warning_ignore( "missing_await" )
-	_drive_step( which )
-	if _step_open:
-		await _step_done
-	return _step_code
-
-
-func _drive_step( which:int ) -> void:
-	var code:int = OK
-	if which == 0:
-		@warning_ignore("redundant_await")
-		code = await _body._setup()
-	elif which == 1:
-		@warning_ignore("redundant_await")
-		code = await _body._run_test()
-	else:
-		@warning_ignore("redundant_await")
-		code = await _body._cleanup()
-	_close_step( code )
-
-
-func _close_step( code:int ) -> void:
-	if not _step_open:
-		return
-
-	_step_open = false
-	_step_code = code
-	_step_done.emit()
-
-
-func _release_step() -> void:
-	_close_step( TEST_FAILED )
-
-
-# The clock stops before post, so teardown is outside the budget. No live hook means the case can end.
-func _begin_post() -> void:
-	if _leaving:
-		return
-
-	_leaving = true
-	_close()
-	# Timeout and Cancel return now. A phase that already started may still be in flight.
-	if _stopped or status == Status.TIMEOUT or _live.is_empty():
-		_emit_finished()
-		return
-
-	_process_hooks( _live, Phase.POST )
+	_phase_open = false
+	_phase_code = code
+	_phase_ended.emit( _phase_code )
 
 
 # Cancel, or the budget, while the body is still on a timer. [signal finished] fires once.
@@ -1430,16 +1374,11 @@ func _stop() -> void:
 		runcode = TEST_FAILED
 		_note( "cancelled" )
 
-	if _step_open:
-		_release_step()
-		return
-
-	if _body_started:
-		_begin_post()
+	if _phase_open:
+		_end_phase(Status.CANCELLED)
 		return
 
 	_emit_finished()
-
 
 
 func _emit_finished() -> void:
@@ -1468,8 +1407,31 @@ func                        __Hooks__________________              ()->void:pass
 
 # The hook is not awaited, so its work is not joined under the case.
 # [signal TR_Hook.done] is connected first so a hook that returns immediately is still counted.
-func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> void:
-	var on_done:Callable = _on_pre_done if phase == Phase.PRE else _on_post_done
+func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> int:
+	var on_done:Callable
+	match phase:
+		Phase.PRE:
+			if hooks.is_empty():
+				return OK
+			_live_hooks = []
+			_hook_failed = false
+			on_done = _on_pre_done
+		Phase.SETUP: pass
+		Phase.RUN: pass
+		Phase.CLEANUP: pass
+		Phase.POST:
+			if _leaving:
+				return OK
+			_leaving = true
+			_close()
+			# Timeout and Cancel return now. A phase that already started may still be in flight.
+			if _stopped \
+			or status == Status.TIMEOUT \
+			or _live_hooks.is_empty():
+				_emit_finished()
+				return OK
+			on_done = _on_post_done
+
 	_hooks_left = pending.size()
 	var started:Array[TR_Hook] = []
 	for hook:TR_Hook in pending:
@@ -1478,15 +1440,18 @@ func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> void:
 			push_error( "CaseSession: hook done connect failed (%s)" % error_string( err ) )
 			on_done.call( ERR_CANT_CONNECT, hook )
 			continue
+
 		started.append( hook )
 
+	# Hooks have no relation to each other so we can defer all calls simultaneously.
 	for hook:TR_Hook in started:
-		if phase == Phase.PRE:
-			@warning_ignore( "missing_await" )
-			hook.pre()
-		else:
-			@warning_ignore( "missing_await" )
-			hook.post()
+		match phase:
+			Phase.PRE:
+				hook.pre.call_deferred()
+			Phase.POST:
+				hook.post.call_deferred()
+
+	return await _hooks_ended
 
 
 # A hook may hold this session. Sections and the card are taken first, then both sides of that link are dropped.
@@ -1497,7 +1462,7 @@ func _release_hooks() -> void:
 	for hook:TR_Hook in hooks:
 		hook.release()
 	hooks = []
-	_live = []
+	_live_hooks = []
 	card = null
 
 
@@ -1538,22 +1503,34 @@ func                        __Record_________________              ()->void:pass
 # │|_|_\___\__\___/_| \__,_|
 # ╰──────────────────────────
 
+func rec_crt( msg:String ) -> void:
+	rec( msg, Log.Level.CRITICAL )
+
+func rec_err( msg:String ) -> void:
+	rec( msg, Log.Level.DEBUG )
+
+func rec_wrn( msg:String ) -> void:
+	rec( msg, Log.Level.WARNING )
+
 ## Write [param text] when [param level] is inside the options ceiling.
 ## The line is collected on [member output].
-func log( level:int, text:String ) -> void:
-	var opts:TR_Opts = TR_Opts.shared() as TR_Opts
+func rec( text:String, level:int = Log.Level.NOTICE ) -> void:
+	var opts:TR_Opts = TR_Opts.shared() # FIXME, cache this value
 	var mask:int = opts.lvl if opts != null else Log.Level.NOTICE
-	if not Log.allows( mask, level ):
-		return
-
-	Log.lvl( level, text, self )
+	if Log.allows( mask, level ):
+		Log.lvl( level, text, self )
 	output.append( text )
 
+func rec_inf( msg:String ) -> void:
+	rec( msg, Log.Level.INFO )
 
-# The checks share one debug line, so a passing comparison is visible without each check formatting it.
-func _logd( msg:String, args:Array = [] ) -> void:
-	var text:String = msg if args.is_empty() else msg % args
-	self.log( Log.Level.DEBUG, text )
+func rec_dbg( msg:String ) -> void:
+	rec( msg, Log.Level.DEBUG )
+
+func rec_trc( msg:String ) -> void:
+	rec( msg, Log.Level.TRACE )
+
+#NOTICE = 0x0F, ## Through notice.
 
 
 # A stored line has to reach the report and the hooks. A capture hook may be tracing it.
