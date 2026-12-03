@@ -34,6 +34,15 @@ var _column_lines:PackedStringArray = PackedStringArray()
 # Rows from the last discovery.
 var _test_list:Array[TestDef]
 
+# Same Run As menu as the FileSystem dock. Built on the first right-click.
+var _run_menu:CaseMenu
+
+# Popup from the last right-click. Replaced on the next one.
+var _case_popup:PopupMenu
+
+# File rows captured when Run As opened. EditorScript walks this list.
+var _pending_rows:Array[TreeItem] = []
+
 ## Selected row names. Empty means every row still on screen.
 signal selection_changed( names:PackedStringArray )
 
@@ -79,14 +88,76 @@ func _on_context_menu_requested( item:TreeItem, at:Vector2 ) -> void:
 	if files.is_empty():
 		return
 
-	_pending_rows = files
-	# EditorScript runs these rows. Play and Headless still use the case paths.
-	if not _show_run_menu( _tree.case_paths_of( files ), at, true ):
+	_on_run_menu_requested( _tree.case_paths_of( files ), at, files )
+
+
+# Right-click Run As. EditorScript walks these rows. Play and Headless use the case paths.
+func _on_run_menu_requested( paths:PackedStringArray, at:Vector2, files:Array ) -> void:
+	_pending_rows.clear()
+	for item_v:Variant in files:
+		if not item_v is TreeItem:
+			continue
+		var row:TreeItem = item_v
+		if is_instance_valid( row ):
+			_pending_rows.append( row )
+
+	_show_run_menu( paths, at, true )
+
+
+func _on_case_popup_hide() -> void:
+	if is_instance_valid( _case_popup ):
+		_case_popup.queue_free()
+	_case_popup = null
+
+
+func _show_run_menu( paths:PackedStringArray, at:Vector2, run_rows:bool = false ) -> bool:
+	if not Engine.is_editor_hint():
+		return false
+
+	if _run_menu == null:
+		_run_menu = CaseMenu.new()
+	_run_menu.editor_runner = _run_rows_as_editor if run_rows else Callable()
+	if paths.is_empty() and not run_rows:
+		return false
+
+	var popup:PopupMenu = _run_menu.make_run_menu( paths, "Run As" )
+	if popup == null:
+		return false
+
+	# A hide from the menu we are replacing must not free the one just opened.
+	var previous:PopupMenu = _case_popup
+	_case_popup = null
+	if is_instance_valid( previous ):
+		if previous.popup_hide.is_connected( _on_case_popup_hide ):
+			previous.popup_hide.disconnect( _on_case_popup_hide )
+		previous.queue_free()
+	_case_popup = popup
+	add_child( popup )
+	popup.popup( Rect2i( Vector2i( at ), Vector2i.ZERO ) )
+	var err:int = popup.popup_hide.connect( _on_case_popup_hide, CONNECT_ONE_SHOT as Object.ConnectFlags )
+	if err != OK:
+		push_error( "tree_panel._show_run_menu: hide connect failed (%s)" % error_string( err ) )
+	return true
+
+
+# The menu calls this for EditorScript. The rows are the ones from the click.
+func _run_rows_as_editor( _paths:PackedStringArray ) -> bool:
+	if _busy:
+		return true
+
+	_busy = true
+	var stopped:bool = await launch_kind( CaseSession.Launch.EDITORSCRIPT, _pending_rows, _menu_halt )
+	_busy = false
+	return stopped
+
+
+# The tree reports the collapsed rows. This panel keeps that list on the options resource.
+func _on_tree_folded( paths:PackedStringArray ) -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
 		return
 
-
-func _on_tree_folded( paths:PackedStringArray ) -> void:
-	_store_flag( &"tree_folded", paths )
+	opts.tree_folded = paths
 
 
 func _on_multi_selected( _item:TreeItem, _column:int, _selected:bool ) -> void:
@@ -124,7 +195,7 @@ func _on_filter_changed( pattern:String ) -> void:
 
 ## One file, one run kind. EditorScript walks the row. The other kinds launch.
 func _on_run_requested( item:TreeItem, kind_id:int ) -> void:
-	if _walks > 0 or CaseMenu.set_count > 0:
+	if _busy or CaseMenu.set_count > 0:
 		return
 
 	if not _tree.is_file_item( item ):
@@ -424,10 +495,12 @@ func _halted( should_halt:Callable ) -> bool:
 
 func regenerate_tree() -> void:
 	_test_list = collect_tests()
-	_pending_rows.clear()
 	_tree.rebuild( _test_list )
+	var opts:TR_Opts = TR_Opts.shared()
+	var folded:PackedStringArray = PackedStringArray()
 	if opts != null:
-		_tree.apply_folded( opts.tree_folded )
+		folded = opts.tree_folded
+	_tree.apply_folded( folded )
 	_apply_list_filter()
 	_emit_selection()
 

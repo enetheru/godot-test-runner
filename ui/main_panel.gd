@@ -77,19 +77,6 @@ var _test_lvl:int = Log.Level.DEFAULT
 # The plugin assigns this before the dock enters the tree.
 var _service:Service = null
 
-# Built on demand after the dock is ready.
-
-# Same Run TR_Case With menu as the FileSystem dock. Built on the first right-click.
-var _run_menu: CaseMenu
-
-# Popup from the last right-click. Replaced on the next one.
-var _case_popup: PopupMenu
-
-# A dock walk.
-
-# File rows captured when Run As opened. EditorScript walks this list.
-var _pending_rows:Array[TreeItem] = []
-
 # Walks inside process_selection. The menu counter can hit zero early.
 var _walks: int = 0
 
@@ -175,12 +162,6 @@ func _on_opts_changed() -> void:
 
 func _on_clear_results_pressed() -> void:
 	clear_results_ui()
-
-
-func _on_case_popup_hide() -> void:
-	if is_instance_valid( _case_popup ):
-		_case_popup.queue_free()
-	_case_popup = null
 
 
 func _on_run_kind_index_pressed( index:int ) -> void:
@@ -340,46 +321,6 @@ func clear_results_ui() -> void:
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
 
-## EditorScript starter for [method Service.launch]. The rows were stored on the panel.
-func _run_rows_as_editor( _paths:PackedStringArray ) -> bool:
-	var rows:Array[TreeItem] = []
-	rows.assign( _pending_rows )
-	return await _walk_rows( rows )
-
-
-## True when Cancel stopped this walk. Later checked runs stay unstarted.
-func _walk_rows( rows:Array[TreeItem] ) -> bool:
-	_walks += 1
-	CaseMenu.begin_set()
-	_apply_run_button()
-
-	var stopped := false
-	for file_item:TreeItem in rows:
-		if _halt_walk or CaseMenu.halt_set:
-			stopped = true
-			break
-
-		if not is_instance_valid( file_item ):
-			continue
-
-		# The menu counter can drop after one script. This walk is still open.
-		_apply_run_button()
-
-		if is_instance_valid( _service ):
-			await _service.process_test( _tree_panel.row_path( file_item ) )
-		if _tree_panel._break_on_fail and _tree_panel._column_missed( _tree_panel.row_path( file_item ) ):
-			stopped = true
-			break
-
-	_walks = maxi( _walks - 1, 0 )
-	if _walks == 0:
-		_halt_walk = false
-
-	CaseMenu.end_set()
-	_apply_run_button()
-	return stopped
-
-
 func _build_run_kinds() -> void:
 	if _run_kind == null:
 		return
@@ -504,36 +445,6 @@ func _ensure_selection_label() -> Label:
 
 	_selection_label = created
 	return created
-
-
-func _show_run_menu( paths:PackedStringArray, at:Vector2, run_rows:bool = false ) -> bool:
-	if not Engine.is_editor_hint():
-		return false
-
-	if _run_menu == null:
-		_run_menu = CaseMenu.new()
-	_run_menu.editor_runner = _run_rows_as_editor if run_rows else Callable()
-	if paths.is_empty() and not run_rows:
-		return false
-
-	var popup:PopupMenu = _run_menu.make_run_menu( paths, "Run As" )
-	if popup == null:
-		return false
-
-	# A hide from the menu we are replacing must not free the one just opened.
-	var previous:PopupMenu = _case_popup
-	_case_popup = null
-	if is_instance_valid( previous ):
-		if previous.popup_hide.is_connected( _on_case_popup_hide ):
-			previous.popup_hide.disconnect( _on_case_popup_hide )
-		previous.queue_free()
-	_case_popup = popup
-	add_child( popup )
-	popup.popup( Rect2i( Vector2i( at ), Vector2i.ZERO ) )
-	var err:int = popup.popup_hide.connect( _on_case_popup_hide, CONNECT_ONE_SHOT as Object.ConnectFlags )
-	if err != OK:
-		push_error( "main_panel._show_run_menu: hide connect failed (%s)" % error_string( err ) )
-	return true
 
 
 func _clear_stored_results( defs:Array ) -> void:
