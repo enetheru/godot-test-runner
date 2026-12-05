@@ -14,6 +14,13 @@ extends PanelContainer
 ## More detail…
 #[br][color=goldenrod]TODO[/color]:
 
+# ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
+# ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
+# ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
+# ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
+# ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
+func                        ________PROPERTIES_______              ()->void:pass
+
 # Card title. [method set_title] stores it.
 var _title:String
 
@@ -26,8 +33,48 @@ var _script_path:String = ""
 # True while the path and description are open under the header.
 var _description_open:bool = false
 
-const RunCard = preload( "res://addons/enetheru.test-runner/ui/run_card.gd" )
-const RUN_CARD = preload( "res://addons/enetheru.test-runner/ui/RunCard.tscn" )
+const CaseSession = preload( "uid://blrcpfnrs606p" )
+const Icons = preload( "res://addons/enetheru.test-runner/res/icons.tres" )
+const RunReport = preload( "res://addons/enetheru.test-runner/ui/run_report.gd" )
+const LaunchReport = preload( "res://addons/enetheru.test-runner/ui/launch_report.gd" )
+
+const ICON_SIZE:Vector2i = Vector2i( 24, 24 )
+
+# One execution of a launch type. The grid paints it. The log stays here for the inspector.
+class Run extends RefCounted:
+	var kind_id:int = -1
+	var status:String = ""
+	var log:String = ""
+	var running:bool = false
+	var hooks:VBoxContainer
+	var refresh:Callable = Callable()
+
+	func set_content( next_status:String, text:String ) -> void:
+		status = next_status
+		log = text
+		if refresh.is_valid():
+			refresh.call()
+
+	func set_running( on:bool ) -> void:
+		running = on
+		if refresh.is_valid():
+			refresh.call()
+
+	func status_word() -> String:
+		return status
+
+	func log_text() -> String:
+		return log
+
+	func hook_slot() -> Control:
+		return hooks
+
+	func cell_text() -> String:
+		if status != "":
+			return status
+		if running:
+			return "Running"
+		return "·"
 
 # Status line. Assigned when the card is ready.
 @onready var _label:RichTextLabel = $Elements/Label
@@ -38,16 +85,100 @@ const RUN_CARD = preload( "res://addons/enetheru.test-runner/ui/RunCard.tscn" )
 # Description under the path. Hidden until the header is opened.
 @onready var _description:RichTextLabel = $Elements/Description
 
-# One tab panel per launch type. The runs of that type are the tabs.
-@onready var _runs:VBoxContainer = $Elements/Runs
+const SHEET_GAP:float = 4.0
+
+# Launch names stay put. The run columns scroll beside them.
+@onready var _sheet:Control = $Elements/Sheet
+@onready var _launch:Control = $Elements/Sheet/Launch
+@onready var _run_view:Control = $Elements/Sheet/RunView
+@onready var _origin:Control = $Elements/Sheet/RunView/Origin
+@onready var _hbar:HScrollBar = $Elements/Sheet/HScroll
+
+# Placed from one set of row heights, so the two sides stay level.
+var _corner:Control
+var _headings:Array[Control] = []
+var _launch_rows:Array[Control] = []
+var _cell_rows:Array = []
+var _laying_out:bool = false
+
+# Launch ids in the order their first run arrived.
+var _kind_order:Array[int] = []
+
+# kind id -> runs of that type, oldest first.
+var _kind_runs:Dictionary = {}
 
 # The run most recently added. Hooks and the finish fill this one.
-var _last_run:RunCard = null
+var _last_run:Run = null
 
+
+#            ███████ ██  ██████  ███    ██  █████  ██      ███████             #
+#            ██      ██ ██       ████   ██ ██   ██ ██      ██                  #
+#            ███████ ██ ██   ███ ██ ██  ██ ███████ ██      ███████             #
+#                 ██ ██ ██    ██ ██  ██ ██ ██   ██ ██           ██             #
+#            ███████ ██  ██████  ██   ████ ██   ██ ███████ ███████             #
+func                        _________SIGNALS_________              ()->void:pass
 
 ## The header was clicked. Shift sets [param additive] so the tree adds this case.
 signal chosen( additive:bool )
 
+## The run button on a launch type. [param kind_id] is the launch to repeat for this case.
+signal kind_run( path:String, kind_id:int )
+
+
+#             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
+#             ██      ██    ██ ██      ████   ██    ██    ██                   #
+#             █████   ██    ██ █████   ██ ██  ██    ██    ███████              #
+#             ██       ██  ██  ██      ██  ██ ██    ██         ██              #
+#             ███████   ████   ███████ ██   ████    ██    ███████              #
+func                        __________EVENTS_________              ()->void:pass
+
+func _on_header_input( event:InputEvent ) -> void:
+	if not event is InputEventMouseButton:
+		return
+	var click:InputEventMouseButton = event
+	if not click.pressed or click.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var additive:bool = click.shift_pressed
+	chosen.emit( additive )
+	if additive or not _has_extra():
+		accept_event()
+		return
+	_description_open = not _description_open
+	_path_label.visible = _description_open and _script_path != ""
+	_description.visible = _description_open and _description_body != ""
+	_paint_header()
+	_queue_refit()
+	accept_event()
+
+
+
+
+
+## [param meta] is [code]res://path[/code] or [code]res://path:line[/code].
+func _on_path_meta( meta:Variant ) -> void:
+	var link := str( meta )
+	var path:String = link
+	var line:int = 1
+	var parts:PackedStringArray = link.rsplit( ":", true, 1 )
+	if parts.size() == 2 and parts[0].begins_with( "res://" ) and parts[1].is_valid_int():
+		path = parts[0]
+		line = parts[1].to_int()
+	elif not link.begins_with( "res://" ):
+		return
+	if not Engine.is_editor_hint():
+		return
+	var opened:Resource = load( path )
+	if opened is Script:
+		var scr:Script = opened
+		EditorInterface.edit_script( scr, line, 0, true )
+
+
+#      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
+#     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
+#     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
+#     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
+#      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
+func                        ________OVERRIDES________              ()->void:pass
 
 func _ready() -> void:
 	# fit_content with wrapping off reports the whole line as the minimum
@@ -64,30 +195,59 @@ func _ready() -> void:
 	if not _path_label.meta_clicked.is_connected( _on_path_meta ):
 		@warning_ignore( "return_value_discarded" )
 		_path_label.meta_clicked.connect( _on_path_meta )
+	if not _sheet.resized.is_connected( _layout_sheet ):
+		@warning_ignore( "return_value_discarded" )
+		_sheet.resized.connect( _layout_sheet )
+	if not _hbar.value_changed.is_connected( _on_sheet_scroll ):
+		@warning_ignore( "return_value_discarded" )
+		_hbar.value_changed.connect( _on_sheet_scroll )
+	if not _run_view.gui_input.is_connected( _on_run_wheel ):
+		@warning_ignore( "return_value_discarded" )
+		_run_view.gui_input.connect( _on_run_wheel )
+	# The 2D view has no run yet. A stand-in shows the path, the description, and a tab panel.
+	# A card the dock builds is not the scene being edited, so this stays off in real use.
+	if is_part_of_edited_scene():
+		_show_editor_sample()
 
+
+#         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
+#         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
+#         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
+#         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
+#         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
+func                        _________METHODS_________              ()->void:pass
 
 ## Box a hook fills from [method TR_Hook._card]. The latest run owns it.
 func hook_slot() -> Control:
-	var run:RunCard = _latest_run()
+	var run:Run = _latest_run()
 	if run == null:
 		return null
 	return run.hook_slot()
 
 
-## One execution of [param kind]. The type has its own tab panel, and this run is a tab on it.
-func add_run( kind:String ) -> RunCard:
-	var tabs:TabContainer = _tabs( kind )
-	var run:RunCard = RUN_CARD.instantiate() as RunCard
-	var number:int = tabs.get_child_count() + 1
-	run.name = str( number )
-	tabs.add_child( run )
-	run.show()
-	var err:int = run.status_changed.connect( _on_run_status.bind( run ) )
-	if err != OK:
-		push_error( "results_card: status connect failed (%s)" % error_string( err ) )
-	tabs.current_tab = run.get_index()
-	_runs.visible = true
+## One execution of [param kind_id]. A new column on that launch row.
+func add_run( kind_id:int ) -> Run:
+	var run:Run = Run.new()
+	run.kind_id = kind_id
+	run.hooks = VBoxContainer.new()
+	run.hooks.visible = false
+	add_child( run.hooks )
+	run.refresh = _rebuild
+	if not _kind_runs.has( kind_id ):
+		var fresh:Array[Run] = []
+		_kind_runs[ kind_id ] = fresh
+		_kind_order.append( kind_id )
+	var list:Array[Run] = []
+	var stored:Variant = _kind_runs[ kind_id ]
+	if stored is Array:
+		for item:Variant in stored:
+			if item is Run:
+				list.append( item )
+	list.append( run )
+	_kind_runs[ kind_id ] = list
 	_last_run = run
+	_sheet.visible = true
+	_rebuild()
 	return run
 
 
@@ -137,6 +297,13 @@ func set_script_path( path:String ) -> void:
 	_queue_refit()
 
 
+#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+func                        ________INTERNAL_________              ()->void:pass
+
 func _close_extra() -> void:
 	_description_open = false
 	_path_label.visible = false
@@ -159,23 +326,6 @@ func _paint_header() -> void:
 		_label.mouse_default_cursor_shape = Control.CURSOR_ARROW
 
 
-func _on_header_input( event:InputEvent ) -> void:
-	if not event is InputEventMouseButton:
-		return
-	var click:InputEventMouseButton = event
-	if not click.pressed or click.button_index != MOUSE_BUTTON_LEFT:
-		return
-	var additive:bool = click.shift_pressed
-	chosen.emit( additive )
-	if additive or not _has_extra():
-		accept_event()
-		return
-	_description_open = not _description_open
-	_path_label.visible = _description_open and _script_path != ""
-	_description.visible = _description_open and _description_body != ""
-	_paint_header()
-	_queue_refit()
-	accept_event()
 
 
 # Wrapping is on and fit_content is off, so a long line is not a minimum width.
@@ -232,64 +382,345 @@ func _fit_block( label:RichTextLabel ) -> void:
 	label.scroll_to_line( 0 )
 
 
+func _show_editor_sample() -> void:
+	if not _kind_order.is_empty():
+		return
+
+	set_title( "Case title" )
+	set_description( "What this case checks." )
+	set_script_path( "res://cases/example.gd" )
+	_description_open = true
+	_path_label.visible = true
+	_description.visible = true
+	_paint_header()
+	var first:Run = add_run( CaseSession.Launch.EDITORSCRIPT )
+	first.set_content( "OK", "Sample log line." )
+	var second:Run = add_run( CaseSession.Launch.EDITORSCRIPT )
+	second.set_content( "FAILED", "res://cases/example.gd:12 - Something failed." )
+	var play:Run = add_run( CaseSession.Launch.PLAY_EDITOR )
+	play.set_content( "OK", "" )
+
+
 func _bb_color( color:Color ) -> String:
 	return "#" + color.to_html( false )
 
 
-func _latest_run() -> RunCard:
+func _latest_run() -> Run:
 	return _last_run
 
 
-# The status word changed, so the run's tab title changes with it.
-func _on_run_status( status:String, run:RunCard ) -> void:
-	var tabs:TabContainer = run.get_parent() as TabContainer
-	if tabs == null:
+# One set of row heights places the launch names and the run cells.
+func _rebuild() -> void:
+	_clear( _launch )
+	_clear( _origin )
+	_corner = Control.new()
+	_headings = []
+	_launch_rows = []
+	_cell_rows = []
+	_launch.add_child( _corner )
+
+	var width:int = 0
+	for kind_id:int in _kind_order:
+		width = maxi( width, _runs_for( kind_id ).size() )
+	for index:int in width:
+		var heading:Label = Label.new()
+		heading.text = str( index + 1 )
+		heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_origin.add_child( heading )
+		_headings.append( heading )
+
+	var name_w:float = 0.0
+	for kind_id:int in _kind_order:
+		var launch_row:Control = _launch_cell( kind_id )
+		_launch.add_child( launch_row )
+		_launch_rows.append( launch_row )
+		var name_button:Button = launch_row.get_child( 1 ) as Button
+		if name_button != null:
+			name_w = maxf( name_w, name_button.get_combined_minimum_size().x )
+		var cells:Array[Control] = []
+		var runs:Array[Run] = _runs_for( kind_id )
+		for age:int in runs.size():
+			var run:Run = runs[ runs.size() - 1 - age ]
+			var cell:Control = _run_cell( kind_id, run )
+			_origin.add_child( cell )
+			cells.append( cell )
+		var pad:int = width - runs.size()
+		for _i:int in pad:
+			var blank:Control = Control.new()
+			_origin.add_child( blank )
+			cells.append( blank )
+		_cell_rows.append( cells )
+
+	for launch_row:Control in _launch_rows:
+		var name_button:Button = launch_row.get_child( 1 ) as Button
+		if name_button != null:
+			name_button.custom_minimum_size = Vector2( name_w, name_button.custom_minimum_size.y )
+
+	_layout_sheet()
+
+
+# The launch column and the run columns share these heights. The bar sits under the runs.
+func _layout_sheet() -> void:
+	if _laying_out or _corner == null:
 		return
+	_laying_out = true
 
-	var number:int = run.get_index() + 1
-	var title:String = str( number )
-	if status != "":
-		title = "%s %s" % [ number, status ]
-	tabs.set_tab_title( run.get_index(), title )
+	var launch_w:float = 0.0
+	launch_w = maxf( launch_w, _corner.get_combined_minimum_size().x )
+	for row:Control in _launch_rows:
+		launch_w = maxf( launch_w, row.get_combined_minimum_size().x )
+
+	var col_count:int = _headings.size()
+	var col_w:PackedFloat32Array = PackedFloat32Array()
+	col_w.resize( col_count )
+	for index:int in col_count:
+		var column_w:float = _headings[ index ].get_combined_minimum_size().x
+		for row_index:int in _cell_rows.size():
+			var cells:Array = _cell_rows[ row_index ]
+			if index < cells.size():
+				var cell:Control = cells[ index ]
+				column_w = maxf( column_w, cell.get_combined_minimum_size().x )
+		col_w[ index ] = column_w
+
+	var header_h:float = _corner.get_combined_minimum_size().y
+	for heading:Control in _headings:
+		header_h = maxf( header_h, heading.get_combined_minimum_size().y )
+
+	var row_h:PackedFloat32Array = PackedFloat32Array()
+	row_h.resize( _launch_rows.size() )
+	for row_index:int in _launch_rows.size():
+		var height:float = _launch_rows[ row_index ].get_combined_minimum_size().y
+		var cells:Array = _cell_rows[ row_index ]
+		for cell:Control in cells:
+			height = maxf( height, cell.get_combined_minimum_size().y )
+		row_h[ row_index ] = height
+
+	var runs_w:float = 0.0
+	for column_w:float in col_w:
+		runs_w += column_w
+	if col_count > 1:
+		runs_w += SHEET_GAP * float( col_count - 1 )
+
+	var body_h:float = header_h
+	for height:float in row_h:
+		body_h += height
+	if _launch_rows.size() > 0:
+		body_h += SHEET_GAP * float( _launch_rows.size() )
+
+	var sheet_w:float = _sheet.size.x
+	if sheet_w < launch_w:
+		sheet_w = launch_w
+	var view_w:float = maxf( sheet_w - launch_w - SHEET_GAP, 0.0 )
+	var overflow:bool = runs_w > view_w + 0.5
+	var bar_h:float = _hbar.get_combined_minimum_size().y if overflow else 0.0
+	_sheet.custom_minimum_size = Vector2( launch_w, body_h + bar_h )
+
+	var y:float = 0.0
+	_corner.position = Vector2( 0, y )
+	_corner.size = Vector2( launch_w, header_h )
+	y = header_h + SHEET_GAP
+	for row_index:int in _launch_rows.size():
+		var launch_row:Control = _launch_rows[ row_index ]
+		launch_row.position = Vector2( 0, y )
+		launch_row.size = Vector2( launch_w, row_h[ row_index ] )
+		y += row_h[ row_index ] + SHEET_GAP
+
+	_run_view.position = Vector2( launch_w + SHEET_GAP, 0 )
+	_run_view.size = Vector2( view_w, body_h )
+	_origin.position = Vector2( -_hbar.value, 0 )
+	_origin.size = Vector2( runs_w, body_h )
+
+	var x:float = 0.0
+	for index:int in col_count:
+		_headings[ index ].position = Vector2( x, 0 )
+		_headings[ index ].size = Vector2( col_w[ index ], header_h )
+		var cell_y:float = header_h + SHEET_GAP
+		for row_index:int in _cell_rows.size():
+			var cells:Array = _cell_rows[ row_index ]
+			if index < cells.size():
+				var cell:Control = cells[ index ]
+				cell.position = Vector2( x, cell_y )
+				cell.size = Vector2( col_w[ index ], row_h[ row_index ] )
+			cell_y += row_h[ row_index ] + SHEET_GAP
+		x += col_w[ index ] + SHEET_GAP
+
+	_hbar.visible = overflow
+	if overflow:
+		_hbar.position = Vector2( launch_w + SHEET_GAP, body_h )
+		_hbar.size = Vector2( view_w, bar_h )
+		_hbar.max_value = runs_w
+		_hbar.page = view_w
+		var limit:float = maxf( runs_w - view_w, 0.0 )
+		if _hbar.value > limit:
+			_hbar.set_value_no_signal( limit )
+			_origin.position.x = -limit
+	else:
+		_hbar.set_value_no_signal( 0.0 )
+		_origin.position.x = 0.0
+
+	_laying_out = false
 
 
-# The tab panel for this launch type. The first run of a type creates it.
-func _tabs( kind:String ) -> TabContainer:
-	var title:String = kind if kind != "" else "Run"
-	for child:Node in _runs.get_children():
-		if child is VBoxContainer and str( child.name ) == title:
-			return child.get_node( ^"Tabs" ) as TabContainer
-
-	var block:VBoxContainer = VBoxContainer.new()
-	block.name = title
-	block.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var caption:Label = Label.new()
-	caption.text = title
-	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var tabs:TabContainer = TabContainer.new()
-	tabs.name = "Tabs"
-	tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tabs.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	block.add_child( caption )
-	block.add_child( tabs )
-	_runs.add_child( block )
-	return tabs
+func _on_sheet_scroll( value:float ) -> void:
+	_origin.position.x = -value
 
 
-## [param meta] is [code]res://path[/code] or [code]res://path:line[/code].
-func _on_path_meta( meta:Variant ) -> void:
-	var link := str( meta )
-	var path:String = link
-	var line:int = 1
-	var parts:PackedStringArray = link.rsplit( ":", true, 1 )
-	if parts.size() == 2 and parts[0].begins_with( "res://" ) and parts[1].is_valid_int():
-		path = parts[0]
-		line = parts[1].to_int()
-	elif not link.begins_with( "res://" ):
+func _on_run_wheel( event:InputEvent ) -> void:
+	if not _hbar.visible or not event is InputEventMouseButton:
 		return
+	var click:InputEventMouseButton = event
+	if click.button_index == MOUSE_BUTTON_WHEEL_UP:
+		_hbar.value -= 48.0
+	elif click.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		_hbar.value += 48.0
+
+
+func _clear( box:Node ) -> void:
+	while box.get_child_count() > 0:
+		var child:Node = box.get_child( 0 )
+		box.remove_child( child )
+		child.free()
+
+
+func _launch_cell( kind_id:int ) -> HBoxContainer:
+	var row:HBoxContainer = HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override( &"separation", 4 )
+	var icon:TextureRect = TextureRect.new()
+	icon.custom_minimum_size = Vector2( ICON_SIZE )
+	icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.texture = Icons.at_size( Icons.get_tex( _kind_icon( kind_id ) ), ICON_SIZE )
+	icon.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var icon_err:int = icon.gui_input.connect( _on_launch_input.bind( kind_id ) )
+	if icon_err != OK:
+		push_error( "results_card: icon connect failed (%s)" % error_string( icon_err ) )
+	var name_button:Button = Button.new()
+	name_button.text = _kind_title( kind_id )
+	name_button.flat = true
+	name_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	name_button.focus_mode = Control.FOCUS_NONE
+	name_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var name_err:int = name_button.pressed.connect( _open_launch.bind( kind_id ) )
+	if name_err != OK:
+		push_error( "results_card: launch connect failed (%s)" % error_string( name_err ) )
+	var rerun:Button = Button.new()
+	rerun.custom_minimum_size = Vector2( ICON_SIZE )
+	rerun.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	rerun.focus_mode = Control.FOCUS_NONE
+	rerun.tooltip_text = "Run this type again."
+	rerun.icon = Icons.at_size( Icons.get_tex( &"DEBUG_RERUN" ), ICON_SIZE )
+	var rerun_err:int = rerun.pressed.connect( _on_kind_run.bind( kind_id ) )
+	if rerun_err != OK:
+		push_error( "results_card: rerun connect failed (%s)" % error_string( rerun_err ) )
+	row.add_child( icon )
+	row.add_child( name_button )
+	row.add_child( rerun )
+	return row
+
+
+func _run_cell( kind_id:int, run:Run ) -> Button:
+	var cell:Button = Button.new()
+	cell.text = run.cell_text()
+	cell.focus_mode = Control.FOCUS_NONE
+	cell.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var err:int = cell.pressed.connect( _on_run_chosen.bind( kind_id, run ) )
+	if err != OK:
+		push_error( "results_card: cell connect failed (%s)" % error_string( err ) )
+	return cell
+
+
+# The run button on a launch type asks for that launch again.
+func _on_kind_run( kind_id:int ) -> void:
+	kind_run.emit( _script_path, kind_id )
+
+
+func _on_launch_input( event:InputEvent, kind_id:int ) -> void:
+	if not event is InputEventMouseButton:
+		return
+	var click:InputEventMouseButton = event
+	if not click.pressed or click.button_index != MOUSE_BUTTON_LEFT:
+		return
+	_open_launch( kind_id )
+
+
+# A run cell opens that run in the inspector.
+func _on_run_chosen( kind_id:int, run:Run ) -> void:
 	if not Engine.is_editor_hint():
 		return
-	var opened:Resource = load( path )
-	if opened is Script:
-		var scr:Script = opened
-		EditorInterface.edit_script( scr, line, 0, true )
+
+	var report:RunReport = RunReport.new()
+	report.case_path = _script_path
+	report.launch = _kind_title( kind_id )
+	report.status = run.status_word()
+	report.log = run.log_text()
+	report.resource_name = report.launch
+	if report.status != "":
+		report.resource_name = "%s %s" % [ report.launch, report.status ]
+	EditorInterface.inspect_object( report, "", true )
+
+
+# The launch name opens a count of the runs already on that row.
+func _open_launch( kind_id:int ) -> void:
+	if not Engine.is_editor_hint():
+		return
+
+	var report:LaunchReport = LaunchReport.new()
+	report.case_path = _script_path
+	report.launch = _kind_title( kind_id )
+	var rows:Array[Run] = _runs_for( kind_id )
+	report.runs = rows.size()
+	for run:Run in rows:
+		match run.status_word():
+			"OK":
+				report.passed += 1
+			"FAILED":
+				report.failed += 1
+			_:
+				report.other += 1
+	report.resource_name = report.launch
+	EditorInterface.inspect_object( report, "", true )
+
+
+func _runs_for( kind_id:int ) -> Array[Run]:
+	var list:Array[Run] = []
+	var stored:Variant = _kind_runs.get( kind_id, [] )
+	if stored is Array:
+		for item:Variant in stored:
+			if item is Run:
+				list.append( item )
+	return list
+
+
+func _kind_title( kind_id:int ) -> String:
+	match kind_id:
+		CaseSession.Launch.EDITORSCRIPT:
+			return "EditorScript"
+		CaseSession.Launch.PLAY_EDITOR:
+			return "Play Editor"
+		CaseSession.Launch.PLAY_DEBUG:
+			return "Play template_debug"
+		CaseSession.Launch.PLAY_RELEASE:
+			return "Play template_release"
+		CaseSession.Launch.HEADLESS:
+			return "Headless -s"
+		_:
+			return "Run"
+
+
+func _kind_icon( kind_id:int ) -> StringName:
+	match kind_id:
+		CaseSession.Launch.EDITORSCRIPT:
+			return &"SCRIPT_TEXT_PLAY"
+		CaseSession.Launch.PLAY_EDITOR:
+			return &"PLAY_BOX_EDIT_OUTLINE"
+		CaseSession.Launch.PLAY_DEBUG:
+			return &"BUG_PLAY"
+		CaseSession.Launch.PLAY_RELEASE:
+			return &"MOVIE_PLAY"
+		CaseSession.Launch.HEADLESS:
+			return &"COG_PLAY"
+		_:
+			return &"SCRIPT_TEXT_PLAY"

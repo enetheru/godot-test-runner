@@ -19,7 +19,7 @@ const Log = preload( "uid://br7jtx5cntuan" )
 const Service = preload( "uid://dmaf85hvsuhon" )
 const InfoBox = preload( "uid://gli414sa5hot" )
 const INFO_BOX = preload( "uid://dt0eqt7nuorql" )
-const RunCard = preload( "res://addons/enetheru.test-runner/ui/run_card.gd" )
+
 
 ## Status values on a report row.
 const Status = CaseSession.Status
@@ -53,7 +53,7 @@ func                        ________PROPERTIES_______              ()->void:pass
 var _service:Service = null
 
 # Editor run that [signal Service.test_started] opened. The finish fills this run.
-var _live:RunCard = null
+var _live:InfoBox.Run = null
 
 # File paths the tree has marked. Empty paints no cards.
 var _marked:PackedStringArray = PackedStringArray()
@@ -62,7 +62,7 @@ var _marked:PackedStringArray = PackedStringArray()
 var _active:InfoBox = null
 
 # Run whose case is in progress. The progress colour stays on the run.
-var _running:RunCard = null
+var _running:InfoBox.Run = null
 
 # Newest run. Autoscroll follows this one.
 var _latest:Control = null
@@ -83,6 +83,9 @@ func                        _________SIGNALS_________              ()->void:pass
 
 ## A card click asks the tree to mark [param path]. Shift sets [param additive].
 signal case_picked( path:String, additive:bool )
+
+## The run button on a launch type. The tree runs [param path] as [param kind_id].
+signal case_run( path:String, kind_id:int )
 
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
@@ -121,7 +124,37 @@ func _on_help_pressed() -> void:
 	_help_text.call_deferred( "scroll_to_line", 0 )
 	_help_text.call_deferred( "grab_focus" )
 
+
+# Turning autoscroll on jumps to the newest card. Turning it off leaves the view.
+func _on_autoscroll_toggled( on:bool ) -> void:
+	if on and is_instance_valid( _latest ):
+		_reveal_card( _latest )
+
+
+# A scroll the user made turns autoscroll off. The programmatic scroll does not.
+func _on_user_scroll( _value:float ) -> void:
+	if _scroll_lock:
+		return
+
+	_pause_autoscroll()
+
+
+# The launch-type button asks the tree to run this case as that type.
+func _on_kind_run( path:String, kind_id:int ) -> void:
+	case_run.emit( path, kind_id )
+
+
+# The header click selects the case and makes this card active.
+func _on_card_chosen( additive:bool, card:InfoBox ) -> void:
+	_pause_autoscroll()
+	_set_active( card )
+	if _hold_marks or card.script_path() == "":
+		return
+
+	case_picked.emit( card.script_path(), additive )
+
 #endregion Tool events
+
 
 #region Service events - The service reports a row, a batch, or a cleared list.
 #MARK: Service events
@@ -135,10 +168,10 @@ func                        __Service_events_________              ()->void:pass
 # EditorScript has no batch. The card has to exist before the case writes into the slot.
 func _on_test_started( path:String, title:String, description:String, hooks:Dictionary ) -> void:
 	var card:InfoBox = await _ensure_case( path, _card_name( path, title ), description )
-	var run:RunCard = card.add_run( "EditorScript" )
+	var run:InfoBox.Run = card.add_run( CaseSession.Launch.EDITORSCRIPT )
 	run.set_content( "Running", "" )
 	_set_running( run )
-	_note_latest( run )
+	_note_latest( card )
 	_live = run
 	hooks[&"slot"] = run.hook_slot()
 
@@ -159,7 +192,7 @@ func _on_test_finished( _path:String, row:TR_Result, info_text:String ) -> void:
 
 	_live.set_content( label, info_text )
 	_set_running( null )
-	_note_latest( _live )
+	_note_latest( _latest )
 	_live = null
 
 
@@ -275,6 +308,43 @@ func                        __Cards__________________              ()->void:pass
 # │ \___\__,_|_| \__,_/__/
 # ╰────────────────────────
 
+## A card with a title, already in the list.
+func create_info( title:String ) -> InfoBox:
+	var info_box:InfoBox = INFO_BOX.instantiate()
+	list.add_child( info_box )
+	info_box.show()
+	if not info_box.is_node_ready():
+		await info_box.ready
+
+	info_box.set_title( title )
+	_adopt( info_box )
+	return info_box
+
+
+## One card for a play or headless case. A failure log is the reason. A pass log follows the service level.
+func card_for_case( kind_id:int, row:TR_Result ) -> void:
+	var path:String = row.path
+	var passed:bool = row.status == Status.PASS
+	var case_title:String = ""
+	var case_description:String = ""
+	var opened:Variant = _open_case( path )
+	if opened is TR_Case:
+		var body:TR_Case = opened
+		case_title = body._title().strip_edges()
+		case_description = body._description().strip_edges()
+
+	var card:InfoBox = await _ensure_case( path, _card_name( path, case_title ), case_description )
+	var run:InfoBox.Run = card.add_run( kind_id )
+	var word:String = "OK" if passed else "FAILED"
+	var info_text:String = ""
+	if not passed:
+		info_text = _failure_text( row )
+	elif Log.allows( _log_lvl(), Log.Level.INFO ):
+		info_text = "\n".join( PackedStringArray( row.output ) )
+	run.set_content( word, info_text )
+	_note_latest( card )
+
+
 ## The case card for [param path]. The first call builds it. A later run reuses it.
 func _ensure_case( path:String, title:String, description:String ) -> InfoBox:
 	var existing:InfoBox = _newest( path )
@@ -294,64 +364,6 @@ func _ensure_case( path:String, title:String, description:String ) -> InfoBox:
 	return card
 
 
-## A card with a title, already in the list.
-func create_info( title:String ) -> InfoBox:
-	var info_box:InfoBox = INFO_BOX.instantiate()
-	list.add_child( info_box )
-	info_box.show()
-	if not info_box.is_node_ready():
-		await info_box.ready
-
-	info_box.set_title( title )
-	_adopt( info_box )
-	return info_box
-
-
-## One card for a play or headless case. A failure log is the reason. A pass log follows the service level.
-func card_for_case( kind_id:int, row:TR_Result ) -> void:
-	var path:String = row.path
-	var passed:bool = row.status == Status.PASS
-	var kind_name:String = "Run"
-	match kind_id:
-		CaseSession.Launch.PLAY_EDITOR:
-			kind_name = "Play Editor"
-		CaseSession.Launch.PLAY_DEBUG:
-			kind_name = "Play template_debug"
-		CaseSession.Launch.PLAY_RELEASE:
-			kind_name = "Play template_release"
-		CaseSession.Launch.HEADLESS:
-			kind_name = "Headless -s"
-
-	var case_title:String = ""
-	var case_description:String = ""
-	var opened:Variant = _open_case( path )
-	if opened is TR_Case:
-		var body:TR_Case = opened
-		case_title = body._title().strip_edges()
-		case_description = body._description().strip_edges()
-
-	var card:InfoBox = await _ensure_case( path, _card_name( path, case_title ), case_description )
-	var run:RunCard = card.add_run( kind_name )
-	var word:String = "OK" if passed else "FAILED"
-	var info_text:String = ""
-	if not passed:
-		info_text = _failure_text( row )
-	elif Log.allows( _log_lvl(), Log.Level.INFO ):
-		info_text = "\n".join( PackedStringArray( row.output ) )
-	run.set_content( word, info_text )
-	_note_latest( run )
-
-
-# The header click selects the case and makes this card active.
-func _on_card_chosen( additive:bool, card:InfoBox ) -> void:
-	_pause_autoscroll()
-	_set_active( card )
-	if _hold_marks or card.script_path() == "":
-		return
-
-	case_picked.emit( card.script_path(), additive )
-
-
 # A new run is the latest result. Autoscroll is the only reason to follow it.
 func _note_latest( run:Control ) -> void:
 	_latest = run
@@ -368,26 +380,15 @@ func _set_active( card:InfoBox ) -> void:
 
 
 # The running paint tracks the run in progress. It does not take the active case.
-func _set_running( run:RunCard ) -> void:
-	if is_instance_valid( _running ) and _running != run:
+func _set_running( run:InfoBox.Run ) -> void:
+	if _running != null and _running != run:
 		_running.set_running( false )
 	_running = run
 	if run != null:
 		run.set_running( true )
 
 
-# Turning autoscroll on jumps to the newest card. Turning it off leaves the view.
-func _on_autoscroll_toggled( on:bool ) -> void:
-	if on and is_instance_valid( _latest ):
-		_reveal_card( _latest )
 
-
-# A scroll the user made turns autoscroll off. The programmatic scroll does not.
-func _on_user_scroll( _value:float ) -> void:
-	if _scroll_lock:
-		return
-
-	_pause_autoscroll()
 
 
 func _pause_autoscroll() -> void:
@@ -401,6 +402,7 @@ func _adopt( card:InfoBox ) -> void:
 
 	card.set_meta( &"adopted", true )
 	_connect( card.chosen, _on_card_chosen.bind( card ), "card click" )
+	_connect( card.kind_run, _on_kind_run, "kind run" )
 	_paint_cards()
 
 

@@ -512,6 +512,19 @@ func select_case( path:String, additive:bool ) -> void:
 	_emit_selection()
 
 
+## Run one case as [param kind_id]. Ignored while a walk is already going.
+func launch_case( path:String, kind_id:int ) -> void:
+	if _busy or CaseMenu.set_count > 0:
+		return
+
+	var item:TreeItem = _file_for_path( path )
+	if item == null:
+		return
+
+	var files:Array[TreeItem] = [item]
+	launch_kind.call_deferred( kind_id, files, _should_halt )
+
+
 #region Walk - Whether a selection is still running, and how Cancel stops it.
 #MARK: Walk
 func                        __Walk___________________              ()->void:pass

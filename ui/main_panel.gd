@@ -96,6 +96,7 @@ func _bind_panels() -> void:
 	_connect( _tree_panel.row_chosen, _results_panel.focus_path, "row" )
 	_connect( _tree_panel.marks_held, _results_panel.hold_marks, "hold" )
 	_connect( _results_panel.case_picked, _tree_panel.select_case, "pick" )
+	_connect( _results_panel.case_run, _tree_panel.launch_case, "case run" )
 
 
 # Connect once. A second ready must not stack the same callback.

@@ -20,16 +20,18 @@ layout_mode = 2
 theme_override_constants/separation = 6
 
 [node name="Label" type="RichTextLabel" parent="Elements" unique_id=1948266545]
+custom_minimum_size = Vector2(0, 23)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 0
+mouse_default_cursor_shape = 2
 theme_type_variation = &"ResultTitle"
 bbcode_enabled = true
 text = "Title"
 scroll_active = false
 
 [node name="Path" type="RichTextLabel" parent="Elements" unique_id=2108841206]
-visible = false
+custom_minimum_size = Vector2(0, 26)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 0
@@ -38,7 +40,7 @@ bbcode_enabled = true
 scroll_active = false
 
 [node name="Description" type="RichTextLabel" parent="Elements" unique_id=2108841205]
-visible = false
+custom_minimum_size = Vector2(0, 26)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 0
@@ -46,8 +48,24 @@ theme_type_variation = &"ResultLogText"
 bbcode_enabled = true
 scroll_active = false
 
-[node name="Runs" type="VBoxContainer" parent="Elements"]
+[node name="Sheet" type="Control" parent="Elements" unique_id=1472074745]
 visible = false
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 8
+
+[node name="Launch" type="Control" parent="Elements/Sheet"]
+layout_mode = 0
+mouse_filter = 2
+
+[node name="RunView" type="Control" parent="Elements/Sheet"]
+clip_contents = true
+layout_mode = 0
+mouse_filter = 2
+
+[node name="Origin" type="Control" parent="Elements/Sheet/RunView"]
+layout_mode = 0
+mouse_filter = 2
+
+[node name="HScroll" type="HScrollBar" parent="Elements/Sheet"]
+layout_mode = 0
+visible = false
