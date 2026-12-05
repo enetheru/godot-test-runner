@@ -144,9 +144,9 @@ static func _addon_dir() -> String:
 
 
 static func shared() -> Self:
-	var loaded:Resource = load_saved( _shared, _OPTS_PATH, Self )
-	if loaded is Self:
-		_shared = loaded
+	if is_instance_valid( _shared ):
+		return _shared
+	_shared = load_saved( null, _OPTS_PATH, Self )
 	return _shared
 
 

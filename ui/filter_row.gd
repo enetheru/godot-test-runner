@@ -1,3 +1,4 @@
+@tool
 extends HBoxContainer
 
 @onready var filter: LineEdit = $Filter

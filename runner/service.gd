@@ -117,10 +117,50 @@ func default_folder_filter( _folder_path:String ) -> bool:
 
 
 ## Inclusive ceiling for the next run. Notice is quiet.
+## The value is stored on [method TR_Opts.shared] so the inspector matches the service.
 func set_lvl( level:int ) -> void:
-	if lvl == level:
+	if lvl != level:
+		lvl = level
+		flags_changed.emit()
+
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts != null and opts.lvl != level:
+		opts.lvl = level
+
+
+func _enter_tree() -> void:
+	_listen_opts()
+	_take_lvl()
+
+
+func _exit_tree() -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts != null and opts.changed.is_connected( _on_opts_lvl ):
+		opts.changed.disconnect( _on_opts_lvl )
+
+
+func _listen_opts() -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
 		return
-	lvl = level
+	if opts.changed.is_connected( _on_opts_lvl ):
+		return
+
+	var err:int = opts.changed.connect( _on_opts_lvl )
+	if err != OK:
+		push_error( "service: opts connect failed (%s)" % error_string( err ) )
+
+
+func _on_opts_lvl() -> void:
+	_take_lvl()
+
+
+func _take_lvl() -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null or lvl == opts.lvl:
+		return
+
+	lvl = opts.lvl
 	flags_changed.emit()
 
 

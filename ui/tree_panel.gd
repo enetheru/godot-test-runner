@@ -1,4 +1,18 @@
+@tool
 extends VBoxContainer
+
+##[codeblock lang=text]
+##│ _____              ___               _
+##│|_   _| _ ___ ___  | _ \__ _ _ _  ___| |
+##│  | || '_/ -_) -_) |  _/ _` | ' \/ -_) |
+##│  |_||_| \___\___| |_| \__,_|_||_\___|_|
+##╰──────────────────────────────────────────
+##[/codeblock]Tree Panel
+##
+## Description.
+##[br][br]
+## More detail…
+#[br][color=goldenrod]TODO[/color]:
 
 const CaseInspector = preload("uid://co3xwim5wmd2w")
 const TestTree = preload("uid://dvvnrjmjouxec")
@@ -11,19 +25,41 @@ const Service = preload( "uid://dmaf85hvsuhon" )
 const TestDef = TestRows.TestDef
 const Status = CaseSession.Status
 
+# ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
+# ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
+# ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
+# ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
+# ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
+func                        ________PROPERTIES_______              ()->void:pass
 
 @onready var _filter:FilterRow = $FilterRow
 
 @onready var _tree:TestTree = $Tree
 
+@onready var _run_btn:Button = $Tools/Run
+
+@onready var _run_kind:MenuButton = $Tools/RunKind
+
+# Icon swapped off the Play button while a walk can be cancelled.
+var _play_icon:Texture2D
+
 # The dock assigns this in [method bind_service]. Empty falls back to the editor service.
 var _service:Service = null
+
+# Case folders last seen on the options resource. A change reloads the service.
+var _case_paths:PackedStringArray = PackedStringArray()
 
 # Halt check from the last [method launch].
 var _should_halt:Callable = Callable()
 
 # True while this panel is already launching.
 var _busy:bool = false
+
+# Walks inside process_selection. The menu counter can hit zero early.
+var _walks:int = 0
+
+# Cancel for this panel's walk. The case menu keeps its own halt flag.
+var _halt_walk:bool = false
 
 # TESTS_RUN play stops the next host after the first miss.
 var _break_on_fail:bool = false
@@ -43,14 +79,16 @@ var _case_popup:PopupMenu
 # File rows captured when Run As opened. EditorScript walks this list.
 var _pending_rows:Array[TreeItem] = []
 
+
+#            ███████ ██  ██████  ███    ██  █████  ██      ███████             #
+#            ██      ██ ██       ████   ██ ██   ██ ██      ██                  #
+#            ███████ ██ ██   ███ ██ ██  ██ ███████ ██      ███████             #
+#                 ██ ██ ██    ██ ██  ██ ██ ██   ██ ██           ██             #
+#            ███████ ██  ██████  ██   ████ ██   ██ ███████ ███████             #
+func                        _________SIGNALS_________              ()->void:pass
+
 ## Selected row names. Empty means every row still on screen.
 signal selection_changed( names:PackedStringArray )
-
-## A checked run is about to start. The dock uses this for the Run button.
-signal walk_started
-
-## That run finished. True when Cancel stopped it.
-signal walk_finished( stopped:bool )
 
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
@@ -74,7 +112,6 @@ func _on_file_picked( item:TreeItem ) -> void:
 			if viewer.can_show( loaded ):
 				# Keeps the script editor from taking the main screen.
 				EditorInterface.inspect_object( loaded, "", true )
-
 
 
 func _on_context_menu_requested( item:TreeItem, at:Vector2 ) -> void:
@@ -151,6 +188,28 @@ func _run_rows_as_editor( _paths:PackedStringArray ) -> bool:
 	return stopped
 
 
+# Case folders live on the options resource. A change reloads the service, which rebuilds this list.
+func _listen_case_folders() -> void:
+	_case_paths = TR_Opts.cases_roots()
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null or opts.changed.is_connected( _on_case_folders_changed ):
+		return
+
+	var err:int = opts.changed.connect( _on_case_folders_changed )
+	if err != OK:
+		push_error( "tree_panel: opts connect failed (%s)" % error_string( err ) )
+
+
+func _on_case_folders_changed() -> void:
+	var paths:PackedStringArray = TR_Opts.cases_roots()
+	if paths == _case_paths:
+		return
+
+	_case_paths = paths
+	if is_instance_valid( _service ):
+		_service.reload()
+
+
 # The tree reports the collapsed rows. This panel keeps that list on the options resource.
 func _on_tree_folded( paths:PackedStringArray ) -> void:
 	var opts:TR_Opts = TR_Opts.shared()
@@ -193,6 +252,192 @@ func _on_filter_changed( pattern:String ) -> void:
 	_tree.set_filter( TestTree.FILTER_TEXT, pattern )
 
 
+func _exit_tree() -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts != null and opts.changed.is_connected( _on_case_folders_changed ):
+		opts.changed.disconnect( _on_case_folders_changed )
+
+	if CaseMenu.set_changed == _on_set_changed:
+		CaseMenu.set_changed = Callable()
+
+	if is_instance_valid( _run_kind ) \
+	and _run_kind.get_popup().index_pressed.is_connected( _on_run_kind_index_pressed ):
+		_run_kind.get_popup().index_pressed.disconnect( _on_run_kind_index_pressed )
+
+
+func _bind_tools() -> void:
+	if not _run_btn.pressed.is_connected( _on_run_pressed ):
+		var run_err:int = _run_btn.pressed.connect( _on_run_pressed )
+		if run_err != OK:
+			push_error( "tree_panel: Run connect failed (%s)" % error_string( run_err ) )
+
+	var reload_btn:Button = $Tools/Reload
+	if not reload_btn.pressed.is_connected( _on_reload_pressed ):
+		var reload_err:int = reload_btn.pressed.connect( _on_reload_pressed )
+		if reload_err != OK:
+			push_error( "tree_panel: Reload connect failed (%s)" % error_string( reload_err ) )
+
+	var options_btn:Button = $Tools/Options
+	if not options_btn.pressed.is_connected( _on_options_pressed ):
+		var options_err:int = options_btn.pressed.connect( _on_options_pressed )
+		if options_err != OK:
+			push_error( "tree_panel: Options connect failed (%s)" % error_string( options_err ) )
+
+
+func _on_run_pressed() -> void:
+	var active:bool = walking()
+	if active or CaseMenu.set_count > 0:
+		var stopping:bool = cancelling() or CaseMenu.halt_set
+		if stopping:
+			return
+		if active:
+			request_halt()
+		if CaseMenu.set_count > 0:
+			CaseMenu.halt_set = true
+		# The open case may be waiting out its own timer. Leave that case now.
+		CaseSession.stop_live()
+		if is_instance_valid( _service ):
+			_service.halt()
+		# The command flag is cleared here. The walk may still be leaving.
+		_release_run()
+		_apply_run_button()
+		return
+
+	await launch( _checked_run_ids() )
+
+
+func _on_set_changed( _active:bool ) -> void:
+	_apply_run_button()
+
+
+func _on_reload_pressed() -> void:
+	if is_instance_valid( _service ):
+		_service.reload()
+
+
+func _on_options_pressed() -> void:
+	if not Engine.is_editor_hint():
+		return
+
+	EditorInterface.inspect_object( TR_Opts.shared() )
+
+
+func _on_run_kind_index_pressed( index:int ) -> void:
+	var popup:PopupMenu = _run_kind.get_popup()
+	popup.toggle_item_checked( index )
+	_refresh_run_kind_title()
+	set_run_kinds( _checked_run_ids() )
+	_apply_run_button()
+
+
+func _build_run_kinds() -> void:
+	if _run_kind == null:
+		return
+
+	if not Engine.is_editor_hint():
+		_run_kind.visible = false
+		return
+
+	var popup:PopupMenu = _run_kind.get_popup()
+	popup.clear()
+	# The menu draws the mark. It does not change it.
+	popup.hide_on_item_selection = false
+	popup.hide_on_checkable_item_selection = false
+	_add_run_kind( popup, "EditorScript", CaseSession.Launch.EDITORSCRIPT, true )
+	_add_run_kind( popup, "Play Editor", CaseSession.Launch.PLAY_EDITOR, false )
+	_add_run_kind( popup, "Play template_debug", CaseSession.Launch.PLAY_DEBUG, false )
+	_add_run_kind( popup, "Play template_release", CaseSession.Launch.PLAY_RELEASE, false )
+	_add_run_kind( popup, "Headless -s", CaseSession.Launch.HEADLESS, false )
+	if not popup.index_pressed.is_connected( _on_run_kind_index_pressed ):
+		var err:int = popup.index_pressed.connect( _on_run_kind_index_pressed )
+		if err != OK:
+			push_error( "tree_panel._build_run_kinds: connect failed (%s)" % error_string( err ) )
+
+	_refresh_run_kind_title()
+	set_run_kinds( _checked_run_ids() )
+	_apply_run_button()
+
+
+func _add_run_kind( popup:PopupMenu, label:String, id:int, on:bool ) -> void:
+	popup.add_item( label, id )
+	var index:int = popup.get_item_index( id )
+	popup.set_item_as_checkable( index, true )
+	popup.set_item_checked( index, on )
+
+
+func _refresh_run_kind_title() -> void:
+	if _run_kind == null:
+		return
+
+	var labels:Array[String] = []
+	var popup:PopupMenu = _run_kind.get_popup()
+	for index:int in popup.item_count:
+		if not popup.is_item_checked( index ):
+			continue
+
+		labels.append( popup.get_item_text( index ) )
+
+	if labels.is_empty():
+		_run_kind.text = "No run"
+		return
+
+	if labels.size() == 1:
+		_run_kind.text = labels[0]
+		return
+
+	_run_kind.text = "%d runs" % labels.size()
+
+
+func _checked_run_ids() -> Array[CaseSession.Launch]:
+	var ids:Array[CaseSession.Launch] = []
+	if _run_kind == null or not _run_kind.visible:
+		return ids
+
+	var popup:PopupMenu = _run_kind.get_popup()
+	for index:int in popup.item_count:
+		if popup.is_item_checked( index ):
+			ids.append( popup.get_item_id( index ) )
+
+	return ids
+
+
+# The command callback is not a coroutine. This is the hand-back.
+func _release_run() -> void:
+	if is_instance_valid( _service ):
+		_service.is_running = false
+
+
+func _apply_run_button() -> void:
+	if not is_node_ready():
+		return
+
+	var active:bool = walking() or CaseMenu.set_count > 0
+	var halting:bool = active and ( cancelling() or CaseMenu.halt_set )
+
+	if _run_kind != null:
+		_run_kind.disabled = active
+
+	if halting:
+		_run_btn.text = "Cancelling"
+		_run_btn.icon = null
+		_run_btn.disabled = true
+		_run_btn.tooltip_text = "The current script is still finishing."
+		return
+
+	if active:
+		_run_btn.text = "Cancel"
+		_run_btn.icon = null
+		_run_btn.disabled = false
+		_run_btn.tooltip_text = "After the current script finishes, leave the rest of the set unrun."
+		return
+
+	var picking:bool = Engine.is_editor_hint() and _checked_run_ids().is_empty()
+	_run_btn.text = "Play"
+	_run_btn.icon = _play_icon
+	_run_btn.disabled = picking
+	_run_btn.tooltip_text = "Check a run in the menu." if picking else "Start the checked runs for the rows on screen."
+
+
 ## One file, one run kind. EditorScript walks the row. The other kinds launch.
 func _on_run_requested( item:TreeItem, kind_id:int ) -> void:
 	if _busy or CaseMenu.set_count > 0:
@@ -213,6 +458,13 @@ func _on_run_requested( item:TreeItem, kind_id:int ) -> void:
 func                        ________OVERRIDES________              ()->void:pass
 
 func _ready() -> void:
+	_listen_case_folders()
+	_should_halt = _halt_requested
+	_play_icon = _run_btn.icon
+	_bind_tools()
+	_build_run_kinds()
+	CaseMenu.set_changed = _on_set_changed
+	_on_set_changed( CaseMenu.set_count > 0 )
 	if not _filter.filter_changed.is_connected( _on_filter_changed ):
 		var err:int = _filter.filter_changed.connect( _on_filter_changed )
 		if err != OK:
@@ -256,10 +508,24 @@ func bind_service( svc:Service ) -> void:
 	if is_instance_valid( _service ):
 		if _service.test_started.is_connected( _on_test_started ):
 			_service.test_started.disconnect( _on_test_started )
+
 		if _service.test_finished.is_connected( _on_test_finished ):
 			_service.test_finished.disconnect( _on_test_finished )
+
 		if _service.host_batch.is_connected( _on_host_batch ):
 			_service.host_batch.disconnect( _on_host_batch )
+
+		if _service.selection_started.is_connected( _on_selection_started ):
+			_service.selection_started.disconnect( _on_selection_started )
+
+		if _service.selection_finished.is_connected( _on_selection_finished ):
+			_service.selection_finished.disconnect( _on_selection_finished )
+
+		if _service.results_cleared.is_connected( clear_run_marks ):
+			_service.results_cleared.disconnect( clear_run_marks )
+
+		if _service.tests_reloaded.is_connected( regenerate_tree ):
+			_service.tests_reloaded.disconnect( regenerate_tree )
 
 	_service = svc
 	if not is_instance_valid( svc ):
@@ -274,6 +540,73 @@ func bind_service( svc:Service ) -> void:
 	var batched:int = svc.host_batch.connect( _on_host_batch )
 	if batched != OK:
 		push_error( "tree_panel: host_batch connect failed (%s)" % error_string( batched ) )
+	var started:int = svc.selection_started.connect( _on_selection_started )
+	if started != OK:
+		push_error( "tree_panel: selection_started connect failed (%s)" % error_string( started ) )
+	var ended:int = svc.selection_finished.connect( _on_selection_finished )
+	if ended != OK:
+		push_error( "tree_panel: selection_finished connect failed (%s)" % error_string( ended ) )
+	var cleared:int = svc.results_cleared.connect( clear_run_marks )
+	if cleared != OK:
+		push_error( "tree_panel: results_cleared connect failed (%s)" % error_string( cleared ) )
+	var reloaded:int = svc.tests_reloaded.connect( regenerate_tree )
+	if reloaded != OK:
+		push_error( "tree_panel: tests_reloaded connect failed (%s)" % error_string( reloaded ) )
+
+	if is_node_ready():
+		regenerate_tree()
+
+
+## True while a selection walk still has a script in progress.
+func walking() -> bool:
+	return _walks > 0
+
+
+## True after Cancel, while the current script is still finishing.
+func cancelling() -> bool:
+	return _walks > 0 and _halt_walk
+
+
+## Stop after the script that is already running.
+func request_halt() -> void:
+	if _walks <= 0:
+		return
+
+	_halt_walk = true
+	CaseMenu.halt_set = true
+
+
+func _on_selection_started() -> void:
+	_walks += 1
+	CaseMenu.begin_set()
+
+
+func _on_selection_finished( _stopped:bool ) -> void:
+	_walks = maxi( _walks - 1, 0 )
+	if _walks == 0:
+		_halt_walk = false
+	CaseMenu.end_set()
+
+
+# Play and headless stop on the menu flag. Run sets this panel's flag.
+func _halt_requested() -> bool:
+	return _halt_walk or CaseMenu.halt_set
+
+
+## Clear stored row results and the kind marks. Open folders stay.
+func clear_run_marks() -> void:
+	_clear_stored_results( _test_list )
+	_tree.clear_marks()
+
+
+func _clear_stored_results( defs:Array ) -> void:
+	for def_v:Variant in defs:
+		if not def_v is TestDef:
+			continue
+
+		var test_def:TestDef = def_v
+		test_def.results.clear()
+		_clear_stored_results( test_def.children )
 
 
 func _on_test_started( path:String, _title:String, _description:String, _hooks:Dictionary ) -> void:
@@ -415,10 +748,12 @@ func set_run_kinds( kind_ids:Array ) -> void:
 
 ## Launch the checked runs for the rows on screen.
 ## Outside the editor there is no run menu, so the selection runs as EditorScript.
-func launch( kinds:Array, should_halt:Callable ) -> void:
+func launch( kinds:Array, should_halt:Callable = Callable() ) -> void:
 	if _busy:
 		return
 	_busy = true
+	if not should_halt.is_valid():
+		should_halt = _halt_requested
 	_should_halt = should_halt
 	if not Engine.is_editor_hint():
 		if is_instance_valid( _service ):
@@ -447,22 +782,22 @@ func launch_kind( kind_id:int, files:Array, should_halt:Callable ) -> bool:
 		return false
 
 	if kind_id == CaseSession.Launch.EDITORSCRIPT:
-		walk_started.emit()
+		_on_selection_started()
 		var editor_stopped:bool = await _walk_editor( files, should_halt )
-		walk_finished.emit( editor_stopped )
+		_on_selection_finished( editor_stopped )
 		return editor_stopped
 
 	var paths:PackedStringArray = _tree.paths_for_kind( kind_id, files )
 	if paths.is_empty():
 		return false
 
-	walk_started.emit()
+	_on_selection_started()
 	for path:String in paths:
 		_tree.remember( path, kind_id, TestTree.Mark.RUN )
 		_tree.repaint_path( path )
 
 	var stopped:bool = await _service.launch( kind_id, paths, Callable(), Callable(), should_halt )
-	walk_finished.emit( stopped )
+	_on_selection_finished( stopped )
 	return stopped
 
 

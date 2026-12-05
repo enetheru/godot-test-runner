@@ -164,6 +164,7 @@ func _rebind_hooks() -> void:
 func _enter_tree() -> void:
 	_opts_inspector = OptsInspector.new()
 	add_inspector_plugin( _opts_inspector )
+
 	_case_inspector = CaseInspector.new()
 	add_inspector_plugin( _case_inspector )
 
@@ -181,9 +182,8 @@ func _enter_tree() -> void:
 	_service.reload()
 
 	main_panel_instance = MAIN_PANEL.instantiate()
-	main_panel_instance.opts =  _opts
-	# Bind before the dock enters the tree so _ready can read the scan.
-	main_panel_instance.bind_service( _service )
+	# Bind before the dock enters the tree so _ready can pass the finished scan.
+	main_panel_instance.service =  _service
 	EditorInterface.get_editor_main_screen().add_child( main_panel_instance )
 
 	_make_visible( false )

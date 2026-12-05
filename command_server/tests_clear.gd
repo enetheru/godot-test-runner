@@ -28,9 +28,5 @@ func _execute_line( _args:String, _context:Dictionary ) -> String:
 	var svc := Common.get_service()
 	if svc == null:
 		return Common.SERVICE_MISSING
-	var plugin := Common.find_test_runner_plugin()
-	if plugin != null and plugin.main_panel_instance != null:
-		plugin.main_panel_instance.clear_results_ui()
-		return "OK: results cleared"
 	svc.clear_results()
-	return "OK: results cleared (service only)"
+	return "OK: results cleared"

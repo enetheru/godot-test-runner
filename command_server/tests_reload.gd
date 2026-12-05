@@ -29,9 +29,6 @@ func _execute_line( _args:String, _context:Dictionary ) -> String:
 	if svc == null:
 		return Common.SERVICE_MISSING
 	svc.reload()
-	var plugin := Common.find_test_runner_plugin()
-	if plugin != null and plugin.main_panel_instance != null:
-		plugin.main_panel_instance.regenerate_tree()
 	var list:Array = svc.list_tests()
 	var n_groups:int = list.size()
 	var n_scripts:int = 0

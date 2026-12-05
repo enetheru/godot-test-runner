@@ -74,12 +74,4 @@ func execute( arguments:Dictionary, _context:Dictionary ) -> Dictionary:
 	if svc == null:
 		return result_from_text( Common.SERVICE_MISSING )
 	svc.set_lvl( level )
-	_mirror_panel( level )
 	return result_from_text( "OK: level=%s" % Log.level_name( level ) )
-
-
-func _mirror_panel( level:int ) -> void:
-	var plugin := Common.find_test_runner_plugin()
-	if plugin == null or plugin.main_panel_instance == null:
-		return
-	plugin.main_panel_instance.set_lvl( level )

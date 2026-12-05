@@ -2,8 +2,11 @@
 
 [ext_resource type="Script" uid="uid://dofeuh6tpv4h8" path="res://addons/enetheru.test-runner/ui/tree_panel.gd" id="1_6q0yi"]
 [ext_resource type="Theme" path="res://addons/enetheru.test-runner/res/main_panel_theme.tres" id="2_70jkb"]
+[ext_resource type="Texture2D" uid="uid://c3w4bod4en2gx" path="res://addons/enetheru.test-runner/res/run-all.svg" id="2_run"]
 [ext_resource type="PackedScene" uid="uid://blyj34h236gsm" path="res://addons/enetheru.test-runner/ui/FilterRow.tscn" id="2_uhqn0"]
+[ext_resource type="Texture2D" uid="uid://c5mjw61j4wra4" path="res://addons/enetheru.test-runner/res/folder-sync.svg" id="3_reload"]
 [ext_resource type="Script" uid="uid://dvvnrjmjouxec" path="res://addons/enetheru.test-runner/ui/test_tree.gd" id="3_uhqn0"]
+[ext_resource type="Texture2D" uid="uid://slb2bsjrbqwn" path="res://addons/enetheru.test-runner/res/menu-down.svg" id="4_down"]
 
 [node name="TreePanel" type="VBoxContainer" unique_id=34295805]
 anchors_preset = 15
@@ -15,6 +18,65 @@ size_flags_horizontal = 3
 size_flags_vertical = 3
 size_flags_stretch_ratio = 0.5
 script = ExtResource("1_6q0yi")
+
+[node name="Tools" type="HBoxContainer" parent="." unique_id=1373310744]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Run" type="Button" parent="Tools" unique_id=352482804]
+layout_mode = 2
+tooltip_text = "Start the checked runs for the rows on screen."
+theme_override_colors/icon_normal_color = Color(1, 1, 1, 1)
+theme_override_colors/icon_focus_color = Color(1, 1, 1, 1)
+theme_override_colors/icon_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/icon_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/icon_hover_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/icon_disabled_color = Color(1, 1, 1, 1)
+theme_override_constants/icon_max_width = 24
+text = "Play"
+icon = ExtResource("2_run")
+
+[node name="Reload" type="Button" parent="Tools" unique_id=630426735]
+layout_mode = 2
+theme_override_constants/icon_max_width = 24
+text = "Reload Tests"
+icon = ExtResource("3_reload")
+
+[node name="RunKind" type="MenuButton" parent="Tools" unique_id=1830907017]
+layout_mode = 2
+tooltip_text = "Checked runs start from Play. The list shows the rows those runs can start."
+theme_type_variation = &"Button"
+theme_override_constants/icon_max_width = 24
+text = "EditorScript"
+icon = ExtResource("4_down")
+flat = false
+icon_alignment = 2
+item_count = 5
+popup/item_0/text = "EditorScript"
+popup/item_0/checkable = 1
+popup/item_0/checked = true
+popup/item_0/id = 0
+popup/item_1/text = "Play Editor"
+popup/item_1/checkable = 1
+popup/item_1/id = 1
+popup/item_2/text = "Play template_debug"
+popup/item_2/checkable = 1
+popup/item_2/id = 2
+popup/item_3/text = "Play template_release"
+popup/item_3/checkable = 1
+popup/item_3/id = 3
+popup/item_4/text = "Headless -s"
+popup/item_4/checkable = 1
+popup/item_4/id = 4
+
+[node name="Spacer" type="Control" parent="Tools" unique_id=1167119311]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Options" type="Button" parent="Tools" unique_id=95863379]
+layout_mode = 2
+tooltip_text = "Open the options resource in the Inspector."
+text = "Options"
 
 [node name="FilterRow" parent="." unique_id=1183744007 instance=ExtResource("2_uhqn0")]
 layout_mode = 2

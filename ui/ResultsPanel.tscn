@@ -1,6 +1,8 @@
 [gd_scene format=3 uid="uid://cie4gcbsupo6h"]
 
 [ext_resource type="Script" uid="uid://5asj1u6v5r8k" path="res://addons/enetheru.test-runner/ui/results_panel.gd" id="1_l3avi"]
+[ext_resource type="Texture2D" uid="uid://clvd7lgq1sdn3" path="res://addons/enetheru.test-runner/res/trash-can.svg" id="2_clear"]
+[ext_resource type="Texture2D" uid="uid://dngr7cckmvug" path="res://addons/enetheru.test-runner/res/circle-question.svg" id="3_help"]
 
 [node name="ResultsPanel" type="VBoxContainer" unique_id=1964148008]
 anchors_preset = 15
@@ -10,6 +12,26 @@ grow_horizontal = 2
 grow_vertical = 2
 size_flags_horizontal = 3
 script = ExtResource("1_l3avi")
+
+[node name="Tools" type="HBoxContainer" parent="."]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="ClearResults" type="Button" parent="Tools"]
+layout_mode = 2
+theme_override_constants/icon_max_width = 24
+text = "Clear Results"
+icon = ExtResource("2_clear")
+
+[node name="Spacer" type="Control" parent="Tools"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Help" type="Button" parent="Tools"]
+layout_mode = 2
+theme_override_constants/icon_max_width = 24
+text = "Help"
+icon = ExtResource("3_help")
 
 [node name="ScrollContainer" type="ScrollContainer" parent="." unique_id=1523700994]
 layout_mode = 2
@@ -22,3 +44,23 @@ horizontal_scroll_mode = 0
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 8
+
+[node name="PopupPanel" type="PopupPanel" parent="."]
+initial_position = 1
+size = Vector2i(760, 640)
+wrap_controls = false
+
+[node name="HelpText" type="RichTextLabel" parent="PopupPanel"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 4.0
+offset_top = 4.0
+offset_right = 756.0
+offset_bottom = 636.0
+grow_horizontal = 2
+grow_vertical = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+focus_mode = 2
+bbcode_enabled = true
