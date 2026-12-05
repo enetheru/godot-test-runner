@@ -46,23 +46,8 @@ theme_type_variation = &"ResultLogText"
 bbcode_enabled = true
 scroll_active = false
 
-[node name="Log" type="PanelContainer" parent="Elements" unique_id=1904412201]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_type_variation = &"ResultLog"
-
-[node name="RichTextLabel" type="RichTextLabel" parent="Elements/Log" unique_id=1366469820]
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 0
-focus_mode = 2
-theme_type_variation = &"ResultLogText"
-bbcode_enabled = true
-scroll_active = false
-selection_enabled = true
-
-[node name="Hooks" type="VBoxContainer" parent="Elements" unique_id=2108841207]
+[node name="Runs" type="VBoxContainer" parent="Elements"]
 visible = false
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 4
+theme_override_constants/separation = 8

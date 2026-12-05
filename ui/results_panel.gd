@@ -19,6 +19,7 @@ const Log = preload( "uid://br7jtx5cntuan" )
 const Service = preload( "uid://dmaf85hvsuhon" )
 const InfoBox = preload( "uid://gli414sa5hot" )
 const INFO_BOX = preload( "uid://dt0eqt7nuorql" )
+const RunCard = preload( "res://addons/enetheru.test-runner/ui/run_card.gd" )
 
 ## Status values on a report row.
 const Status = CaseSession.Status
@@ -51,20 +52,20 @@ func                        ________PROPERTIES_______              ()->void:pass
 # The dock assigns this in [method bind_service].
 var _service:Service = null
 
-# Card for the editor run that [signal Service.test_started] opened.
-var _live:InfoBox = null
+# Editor run that [signal Service.test_started] opened. The finish fills this run.
+var _live:RunCard = null
 
 # File paths the tree has marked. Empty paints no cards.
 var _marked:PackedStringArray = PackedStringArray()
 
-# Last card the user clicked. Independent of the tree marks.
+# Last case card the user clicked. Independent of the tree marks.
 var _active:InfoBox = null
 
-# Card whose case is running. This is not the active card.
-var _running:InfoBox = null
+# Run whose case is in progress. The progress colour stays on the run.
+var _running:RunCard = null
 
-# Newest card. Autoscroll follows this one.
-var _latest:InfoBox = null
+# Newest run. Autoscroll follows this one.
+var _latest:Control = null
 
 # True while a run holds the tree marks. Card clicks do not change them.
 var _hold_marks:bool = false
@@ -133,17 +134,13 @@ func                        __Service_events_________              ()->void:pass
 
 # EditorScript has no batch. The card has to exist before the case writes into the slot.
 func _on_test_started( path:String, title:String, description:String, hooks:Dictionary ) -> void:
-	var card:InfoBox = INFO_BOX.instantiate()
-	list.add_child( card )
-	card.show()
-	card.set_title( _card_name( path, title ) )
-	card.set_script_path( path )
-	card.set_description( description )
-	_adopt( card )
-	_set_running( card )
-	_note_latest( card )
-	_live = card
-	hooks[&"slot"] = card.hook_slot()
+	var card:InfoBox = await _ensure_case( path, _card_name( path, title ), description )
+	var run:RunCard = card.add_run( "EditorScript" )
+	run.set_content( "Running", "" )
+	_set_running( run )
+	_note_latest( run )
+	_live = run
+	hooks[&"slot"] = run.hook_slot()
 
 
 # The live card is the one test_started opened. A finish with no card has nothing to fill.
@@ -278,6 +275,25 @@ func                        __Cards__________________              ()->void:pass
 # │ \___\__,_|_| \__,_/__/
 # ╰────────────────────────
 
+## The case card for [param path]. The first call builds it. A later run reuses it.
+func _ensure_case( path:String, title:String, description:String ) -> InfoBox:
+	var existing:InfoBox = _newest( path )
+	if existing != null:
+		return existing
+
+	var card:InfoBox = INFO_BOX.instantiate()
+	list.add_child( card )
+	card.show()
+	if not card.is_node_ready():
+		await card.ready
+
+	card.set_title( title )
+	card.set_script_path( path )
+	card.set_description( description )
+	_adopt( card )
+	return card
+
+
 ## A card with a title, already in the list.
 func create_info( title:String ) -> InfoBox:
 	var info_box:InfoBox = INFO_BOX.instantiate()
@@ -314,18 +330,16 @@ func card_for_case( kind_id:int, row:TR_Result ) -> void:
 		case_title = body._title().strip_edges()
 		case_description = body._description().strip_edges()
 
-	var header:String = "%s  %s" % [ kind_name, _card_name( path, case_title ) ]
-	var info_box:InfoBox = await create_info( header )
-	info_box.set_script_path( path )
-	info_box.set_description( case_description )
+	var card:InfoBox = await _ensure_case( path, _card_name( path, case_title ), case_description )
+	var run:RunCard = card.add_run( kind_name )
 	var word:String = "OK" if passed else "FAILED"
 	var info_text:String = ""
 	if not passed:
 		info_text = _failure_text( row )
 	elif Log.allows( _log_lvl(), Log.Level.INFO ):
 		info_text = "\n".join( PackedStringArray( row.output ) )
-	info_box.set_content( word, info_text )
-	_note_latest( info_box )
+	run.set_content( word, info_text )
+	_note_latest( run )
 
 
 # The header click selects the case and makes this card active.
@@ -338,12 +352,12 @@ func _on_card_chosen( additive:bool, card:InfoBox ) -> void:
 	case_picked.emit( card.script_path(), additive )
 
 
-# A new card is the latest result. Autoscroll is the only reason to follow it.
-func _note_latest( card:InfoBox ) -> void:
-	_latest = card
+# A new run is the latest result. Autoscroll is the only reason to follow it.
+func _note_latest( run:Control ) -> void:
+	_latest = run
 	_paint_cards()
 	if _autoscroll != null and _autoscroll.button_pressed:
-		_reveal_card( card )
+		_reveal_card( run )
 
 
 # The active card is the one the user clicked. The list scrolls to it.
@@ -353,10 +367,13 @@ func _set_active( card:InfoBox ) -> void:
 	_reveal_card( card )
 
 
-# The running paint tracks the editor case. It does not take the active card.
-func _set_running( card:InfoBox ) -> void:
-	_running = card
-	_paint_cards()
+# The running paint tracks the run in progress. It does not take the active case.
+func _set_running( run:RunCard ) -> void:
+	if is_instance_valid( _running ) and _running != run:
+		_running.set_running( false )
+	_running = run
+	if run != null:
+		run.set_running( true )
 
 
 # Turning autoscroll on jumps to the newest card. Turning it off leaves the view.
@@ -395,7 +412,7 @@ func _paint_cards() -> void:
 		var card:InfoBox = child
 		var path:String = card.script_path()
 		var selected:bool = path != "" and path in _marked
-		card.set_view( selected, card == _active, card == _running )
+		card.set_view( selected, card == _active )
 
 
 # The last card built for this path. Earlier runs of the same case stay in the list.

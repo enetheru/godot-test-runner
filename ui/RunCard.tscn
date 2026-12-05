@@ -1,12 +1,50 @@
-[gd_scene format=3 uid="uid://ctelffi6jlirs"]
+[gd_scene format=3 uid="uid://22nl842xmkhw"]
 
-[ext_resource type="Script" uid="uid://dcvv4mhkphpy2" path="res://addons/enetheru.test-runner/ui/run_card.gd" id="1_i1bpy"]
+[ext_resource type="Theme" uid="uid://dpr10l4lfheok" path="res://addons/enetheru.test-runner/res/info_box_theme.tres" id="1_theme"]
+[ext_resource type="Script" uid="uid://dcvv4mhkphpy2" path="res://addons/enetheru.test-runner/ui/run_card.gd" id="2_script"]
 
-[node name="RunCard" type="Control" unique_id=1921710226]
-layout_mode = 3
+[node name="RunCard" type="PanelContainer" unique_id=1337811957]
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-script = ExtResource("1_i1bpy")
+size_flags_horizontal = 3
+theme = ExtResource("1_theme")
+theme_type_variation = &"RunCard"
+script = ExtResource("2_script")
+
+[node name="Elements" type="VBoxContainer" parent="." unique_id=1207683566]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Label" type="RichTextLabel" parent="Elements" unique_id=306813389]
+custom_minimum_size = Vector2(0, 23)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 0
+theme_type_variation = &"ResultTitle"
+bbcode_enabled = true
+scroll_active = false
+
+[node name="Log" type="PanelContainer" parent="Elements" unique_id=902047046]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"ResultLog"
+
+[node name="RichTextLabel" type="RichTextLabel" parent="Elements/Log" unique_id=1989111167]
+custom_minimum_size = Vector2(0, 3)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 0
+focus_mode = 2
+theme_type_variation = &"ResultLogText"
+bbcode_enabled = true
+scroll_active = false
+selection_enabled = true
+
+[node name="Hooks" type="VBoxContainer" parent="Elements" unique_id=58038577]
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4

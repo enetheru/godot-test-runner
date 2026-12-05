@@ -1,11 +1,21 @@
 @tool
 extends PanelContainer
 
-# Card title. [method set_title] stores it and [method set_content] prints it.
-var _title:String
+##[codeblock lang=text]
+##│ ___             _ _         ___             _
+##│| _ \___ ____  _| | |_ ___  / __|__ _ _ _ __| |
+##│|   / -_|_-< || | |  _(_-< | (__/ _` | '_/ _` |
+##│|_|_\___/__/\_,_|_|\__/__/  \___\__,_|_| \__,_|
+##╰─────────────────────────────────────────────────
+##[/codeblock]Results Card
+##
+## Description.
+##[br][br]
+## More detail…
+#[br][color=goldenrod]TODO[/color]:
 
-# Status word from the latest [method set_content].
-var _status:String = ""
+# Card title. [method set_title] stores it.
+var _title:String
 
 # Text from TR_Case._description.
 var _description_body:String = ""
@@ -16,6 +26,9 @@ var _script_path:String = ""
 # True while the path and description are open under the header.
 var _description_open:bool = false
 
+const RunCard = preload( "res://addons/enetheru.test-runner/ui/run_card.gd" )
+const RUN_CARD = preload( "res://addons/enetheru.test-runner/ui/RunCard.tscn" )
+
 # Status line. Assigned when the card is ready.
 @onready var _label:RichTextLabel = $Elements/Label
 
@@ -25,11 +38,11 @@ var _description_open:bool = false
 # Description under the path. Hidden until the header is opened.
 @onready var _description:RichTextLabel = $Elements/Description
 
-# Hook controls, under the log. Hidden until a hook adds one.
-@onready var _hooks:VBoxContainer = $Elements/Hooks
+# One tab panel per launch type. The runs of that type are the tabs.
+@onready var _runs:VBoxContainer = $Elements/Runs
 
-# Log well under the status line.
-@onready var _rtl:RichTextLabel = $Elements/Log/RichTextLabel
+# The run most recently added. Hooks and the finish fill this one.
+var _last_run:RunCard = null
 
 
 ## The header was clicked. Shift sets [param additive] so the tree adds this case.
@@ -42,38 +55,45 @@ func _ready() -> void:
 	_allow_shrink( _label )
 	_allow_shrink( _path_label )
 	_allow_shrink( _description )
-	_allow_shrink( _rtl )
 	if not resized.is_connected( _refit_text ):
 		@warning_ignore("return_value_discarded")
 		resized.connect( _refit_text )
-	if not _rtl.meta_clicked.is_connected( _on_log_meta ):
-		@warning_ignore( "return_value_discarded" )
-		_rtl.meta_clicked.connect( _on_log_meta )
 	if not _label.gui_input.is_connected( _on_header_input ):
 		@warning_ignore( "return_value_discarded" )
 		_label.gui_input.connect( _on_header_input )
-	if not _path_label.meta_clicked.is_connected( _on_log_meta ):
+	if not _path_label.meta_clicked.is_connected( _on_path_meta ):
 		@warning_ignore( "return_value_discarded" )
-		_path_label.meta_clicked.connect( _on_log_meta )
+		_path_label.meta_clicked.connect( _on_path_meta )
 
 
-## Box a hook fills from [method TR_Hook._card].
+## Box a hook fills from [method TR_Hook._card]. The latest run owns it.
 func hook_slot() -> Control:
-	return _hooks
+	var run:RunCard = _latest_run()
+	if run == null:
+		return null
+	return run.hook_slot()
+
+
+## One execution of [param kind]. The type has its own tab panel, and this run is a tab on it.
+func add_run( kind:String ) -> RunCard:
+	var tabs:TabContainer = _tabs( kind )
+	var run:RunCard = RUN_CARD.instantiate() as RunCard
+	var number:int = tabs.get_child_count() + 1
+	run.name = str( number )
+	tabs.add_child( run )
+	run.show()
+	var err:int = run.status_changed.connect( _on_run_status.bind( run ) )
+	if err != OK:
+		push_error( "results_card: status connect failed (%s)" % error_string( err ) )
+	tabs.current_tab = run.get_index()
+	_runs.visible = true
+	_last_run = run
+	return run
 
 
 func set_title( new_title:String ) -> void:
 	_title = new_title
 	_paint_header()
-	_queue_refit()
-
-
-## Status word on the card, log in the well under it.
-func set_content( status:String, text:String ) -> void:
-	_status = status
-	set_meta( &"run_status", status )
-	_paint_header()
-	_write_log( text )
 	_queue_refit()
 
 
@@ -93,14 +113,10 @@ func script_path() -> String:
 	return _script_path
 
 
-## Blue, orange, and the running colour are three independent paints.
-func set_view( selected:bool, active:bool, running:bool ) -> void:
+## Blue for a marked case. Orange for the case that was clicked last.
+func set_view( selected:bool, active:bool ) -> void:
 	var kind:StringName = &"ResultCard"
-	if running and active:
-		kind = &"ResultCardRunningActive"
-	elif running:
-		kind = &"ResultCardRunning"
-	elif selected and active:
+	if selected and active:
 		kind = &"ResultCardSelectedActive"
 	elif active:
 		kind = &"ResultCardActive"
@@ -135,13 +151,7 @@ func _paint_header() -> void:
 	_label.clear()
 	if _has_extra():
 		_label.add_text( "▾ " if _description_open else "▸ " )
-	if _status != "":
-		_label.push_color( _status_color( _status ) )
-		_label.add_text( _status )
-		_label.pop()
 	if _title != "":
-		if _status != "":
-			_label.add_text( "  " )
 		_label.add_text( _title )
 	if _has_extra():
 		_label.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -192,7 +202,6 @@ func _refit_text() -> void:
 		_fit_block( _path_label )
 	if _description.visible:
 		_fit_block( _description )
-	_fit_block( _rtl )
 
 
 func _fit_block( label:RichTextLabel ) -> void:
@@ -223,63 +232,52 @@ func _fit_block( label:RichTextLabel ) -> void:
 	label.scroll_to_line( 0 )
 
 
-func _write_log( text:String ) -> void:
-	_rtl.clear()
-	if text.is_empty():
-		return
-	_rtl.append_text( _tint_level_labels( text ) )
-
-
-## Level labels from the log. A line that already has a color tag is left as written.
-func _tint_level_labels( text:String ) -> String:
-	var error_bb := _bb_color( _rtl.get_theme_color( &"error" ) )
-	var warning_bb := _bb_color( _rtl.get_theme_color( &"warning" ) )
-	var lines:PackedStringArray = text.split( "\n" )
-	var out:Array[String] = []
-	for line:String in lines:
-		out.append( _tint_level_line( line, error_bb, warning_bb ) )
-	return "\n".join( PackedStringArray( out ) )
-
-
-func _tint_level_line( line:String, error_bb:String, warning_bb:String ) -> String:
-	if line.contains( "[color" ) or line.contains( "[url" ):
-		return line
-	var body := line.lstrip( " \t" )
-	var pad := line.substr( 0, line.length() - body.length() )
-	var error_line:String = _as_error_line( body, error_bb )
-	if error_line != "":
-		return pad + error_line
-	if body.begins_with( "ERROR:" ):
-		return "%s[color=%s]%s[/color]" % [ pad, error_bb, body ]
-	if body.begins_with( "WARNING:" ):
-		return "%s[color=%s]WARNING[/color]%s" % [ pad, warning_bb, body.substr( 7 ) ]
-	return line
-
-
-## Godot's output line: [code]file:line - message[/code], in the error color, location clickable.
-func _as_error_line( body:String, error_bb:String ) -> String:
-	if not body.begins_with( "res://" ):
-		return ""
-
-	var dash:int = body.find( " - " )
-	if dash < 1:
-		return ""
-
-	var place:String = body.substr( 0, dash )
-	var colon:int = place.rfind( ":" )
-	if colon < 1 or not place.substr( colon + 1 ).is_valid_int():
-		return ""
-
-	var message:String = body.substr( dash + 3 )
-	return "[color=%s][url=\"%s\"]%s[/url] - %s[/color]" % [ error_bb, place, place, message ]
-
-
 func _bb_color( color:Color ) -> String:
 	return "#" + color.to_html( false )
 
 
+func _latest_run() -> RunCard:
+	return _last_run
+
+
+# The status word changed, so the run's tab title changes with it.
+func _on_run_status( status:String, run:RunCard ) -> void:
+	var tabs:TabContainer = run.get_parent() as TabContainer
+	if tabs == null:
+		return
+
+	var number:int = run.get_index() + 1
+	var title:String = str( number )
+	if status != "":
+		title = "%s %s" % [ number, status ]
+	tabs.set_tab_title( run.get_index(), title )
+
+
+# The tab panel for this launch type. The first run of a type creates it.
+func _tabs( kind:String ) -> TabContainer:
+	var title:String = kind if kind != "" else "Run"
+	for child:Node in _runs.get_children():
+		if child is VBoxContainer and str( child.name ) == title:
+			return child.get_node( ^"Tabs" ) as TabContainer
+
+	var block:VBoxContainer = VBoxContainer.new()
+	block.name = title
+	block.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var caption:Label = Label.new()
+	caption.text = title
+	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var tabs:TabContainer = TabContainer.new()
+	tabs.name = "Tabs"
+	tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tabs.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	block.add_child( caption )
+	block.add_child( tabs )
+	_runs.add_child( block )
+	return tabs
+
+
 ## [param meta] is [code]res://path[/code] or [code]res://path:line[/code].
-func _on_log_meta( meta:Variant ) -> void:
+func _on_path_meta( meta:Variant ) -> void:
 	var link := str( meta )
 	var path:String = link
 	var line:int = 1
@@ -295,15 +293,3 @@ func _on_log_meta( meta:Variant ) -> void:
 	if opened is Script:
 		var scr:Script = opened
 		EditorInterface.edit_script( scr, line, 0, true )
-
-
-func _status_color( status:String ) -> Color:
-	var item := &"default_color"
-	match status:
-		"OK":
-			item = &"ok"
-		"WARNING":
-			item = &"warning"
-		"FAILED":
-			item = &"failed"
-	return _label.get_theme_color( item )
