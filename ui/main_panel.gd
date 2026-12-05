@@ -72,6 +72,7 @@ func _ready() -> void:
 
 	_restore_split.call_deferred()
 
+	_bind_panels()
 	_tree_panel.bind_service( service )
 	_results_panel.bind_service( service )
 
@@ -88,6 +89,24 @@ func _exit_tree() -> void:
 #         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
 #         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
 func                        _________METHODS_________              ()->void:pass
+
+# The tree owns the marks. The results list paints them and asks the tree when a card is clicked.
+func _bind_panels() -> void:
+	_connect( _tree_panel.marks_changed, _results_panel.mirror_marks, "marks" )
+	_connect( _tree_panel.row_chosen, _results_panel.focus_path, "row" )
+	_connect( _tree_panel.marks_held, _results_panel.hold_marks, "hold" )
+	_connect( _results_panel.case_picked, _tree_panel.select_case, "pick" )
+
+
+# Connect once. A second ready must not stack the same callback.
+func _connect( sig:Signal, method:Callable, what:String ) -> void:
+	if sig.is_connected( method ):
+		return
+
+	var err:int = sig.connect( method )
+	if err != OK:
+		push_error( "main_panel: %s connect failed (%s)" % [ what, error_string( err ) ] )
+
 
 func _store_split() -> void:
 	var opts:TR_Opts = TR_Opts.shared()

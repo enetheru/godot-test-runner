@@ -32,6 +32,10 @@ var _description_open:bool = false
 @onready var _rtl:RichTextLabel = $Elements/Log/RichTextLabel
 
 
+## The header was clicked. Shift sets [param additive] so the tree adds this case.
+signal chosen( additive:bool )
+
+
 func _ready() -> void:
 	# fit_content with wrapping off reports the whole line as the minimum
 	# width. The split then cannot leave the test tree enough room.
@@ -84,6 +88,27 @@ func set_description( text:String ) -> void:
 	_queue_refit()
 
 
+## Case path stored for the tree mark. Empty until [method set_script_path].
+func script_path() -> String:
+	return _script_path
+
+
+## Blue, orange, and the running colour are three independent paints.
+func set_view( selected:bool, active:bool, running:bool ) -> void:
+	var kind:StringName = &"ResultCard"
+	if running and active:
+		kind = &"ResultCardRunningActive"
+	elif running:
+		kind = &"ResultCardRunning"
+	elif selected and active:
+		kind = &"ResultCardSelectedActive"
+	elif active:
+		kind = &"ResultCardActive"
+	elif selected:
+		kind = &"ResultCardSelected"
+	theme_type_variation = kind
+
+
 ## Store the case [param path] with the description. The header opens it.
 func set_script_path( path:String ) -> void:
 	_script_path = path.strip_edges()
@@ -125,12 +150,15 @@ func _paint_header() -> void:
 
 
 func _on_header_input( event:InputEvent ) -> void:
-	if not _has_extra():
-		return
 	if not event is InputEventMouseButton:
 		return
 	var click:InputEventMouseButton = event
 	if not click.pressed or click.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var additive:bool = click.shift_pressed
+	chosen.emit( additive )
+	if additive or not _has_extra():
+		accept_event()
 		return
 	_description_open = not _description_open
 	_path_label.visible = _description_open and _script_path != ""

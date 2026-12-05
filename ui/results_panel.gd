@@ -39,6 +39,9 @@ func                        ________PROPERTIES_______              ()->void:pass
 ## One card per result, in the order they finished.
 @onready var list: VBoxContainer = $ScrollContainer/List
 
+# Follow the newest card until the user scrolls or clicks a case.
+@onready var _autoscroll: CheckBox = $Tools/Autoscroll
+
 # The popup has to take the click. Passthrough was landing every press on the editor.
 @onready var _help_popup: PopupPanel = $PopupPanel
 
@@ -50,6 +53,35 @@ var _service:Service = null
 
 # Card for the editor run that [signal Service.test_started] opened.
 var _live:InfoBox = null
+
+# File paths the tree has marked. Empty paints no cards.
+var _marked:PackedStringArray = PackedStringArray()
+
+# Last card the user clicked. Independent of the tree marks.
+var _active:InfoBox = null
+
+# Card whose case is running. This is not the active card.
+var _running:InfoBox = null
+
+# Newest card. Autoscroll follows this one.
+var _latest:InfoBox = null
+
+# True while a run holds the tree marks. Card clicks do not change them.
+var _hold_marks:bool = false
+
+# True while this panel is moving the scroll bar.
+var _scroll_lock:bool = false
+
+
+#            ███████ ██  ██████  ███    ██  █████  ██      ███████             #
+#            ██      ██ ██       ████   ██ ██   ██ ██      ██                  #
+#            ███████ ██ ██   ███ ██ ██  ██ ███████ ██      ███████             #
+#                 ██ ██ ██    ██ ██  ██ ██ ██   ██ ██           ██             #
+#            ███████ ██  ██████  ██   ████ ██   ██ ███████ ███████             #
+func                        _________SIGNALS_________              ()->void:pass
+
+## A card click asks the tree to mark [param path]. Shift sets [param additive].
+signal case_picked( path:String, additive:bool )
 
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
@@ -107,7 +139,9 @@ func _on_test_started( path:String, title:String, description:String, hooks:Dict
 	card.set_title( _card_name( path, title ) )
 	card.set_script_path( path )
 	card.set_description( description )
-	_reveal_card( card )
+	_adopt( card )
+	_set_running( card )
+	_note_latest( card )
 	_live = card
 	hooks[&"slot"] = card.hook_slot()
 
@@ -127,7 +161,8 @@ func _on_test_finished( _path:String, row:TR_Result, info_text:String ) -> void:
 		label = TR_Result.word( row.status )
 
 	_live.set_content( label, info_text )
-	_reveal_card( _live )
+	_set_running( null )
+	_note_latest( _live )
 	_live = null
 
 
@@ -157,6 +192,9 @@ func _on_host_batch( kind_id:int, paths:PackedStringArray ) -> void:
 # The service already dropped the stored rows. These cards are still on screen.
 func _on_results_cleared() -> void:
 	_live = null
+	_active = null
+	_running = null
+	_latest = null
 	for child:Node in list.get_children():
 		list.remove_child( child )
 		child.queue_free()
@@ -173,16 +211,16 @@ func                        ________OVERRIDES________              ()->void:pass
 ## Connect Clear and Help before the first result arrives.
 func _ready() -> void:
 	var clear_btn:Button = $Tools/ClearResults
-	if not clear_btn.pressed.is_connected( _on_clear_pressed ):
-		var clear_err:int = clear_btn.pressed.connect( _on_clear_pressed )
-		if clear_err != OK:
-			push_error( "results_panel: Clear connect failed (%s)" % error_string( clear_err ) )
+	_connect( clear_btn.pressed, _on_clear_pressed, "Clear" )
 
 	var help_btn:Button = $Tools/Help
-	if not help_btn.pressed.is_connected( _on_help_pressed ):
-		var help_err:int = help_btn.pressed.connect( _on_help_pressed )
-		if help_err != OK:
-			push_error( "results_panel: Help connect failed (%s)" % error_string( help_err ) )
+	_connect( help_btn.pressed, _on_help_pressed, "Help" )
+
+	if _autoscroll != null:
+		_connect( _autoscroll.toggled, _on_autoscroll_toggled, "Autoscroll" )
+
+	var bar:VScrollBar = scroll_container.get_v_scroll_bar()
+	_connect( bar.value_changed, _on_user_scroll, "scroll" )
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -195,31 +233,40 @@ func                        _________METHODS_________              ()->void:pass
 ## The dock passes the shared service once this panel is ready.
 func bind_service( svc:Service ) -> void:
 	if is_instance_valid( _service ):
-		if _service.test_started.is_connected( _on_test_started ):
-			_service.test_started.disconnect( _on_test_started )
-		if _service.test_finished.is_connected( _on_test_finished ):
-			_service.test_finished.disconnect( _on_test_finished )
-		if _service.host_batch.is_connected( _on_host_batch ):
-			_service.host_batch.disconnect( _on_host_batch )
-		if _service.results_cleared.is_connected( _on_results_cleared ):
-			_service.results_cleared.disconnect( _on_results_cleared )
+		_disconnect( _service.test_started, _on_test_started )
+		_disconnect( _service.test_finished, _on_test_finished )
+		_disconnect( _service.host_batch, _on_host_batch )
+		_disconnect( _service.results_cleared, _on_results_cleared )
 
 	_service = svc
 	if not is_instance_valid( svc ):
 		return
 
-	var started:int = svc.test_started.connect( _on_test_started )
-	if started != OK:
-		push_error( "results_panel: test_started connect failed (%s)" % error_string( started ) )
-	var finished:int = svc.test_finished.connect( _on_test_finished )
-	if finished != OK:
-		push_error( "results_panel: test_finished connect failed (%s)" % error_string( finished ) )
-	var batched:int = svc.host_batch.connect( _on_host_batch )
-	if batched != OK:
-		push_error( "results_panel: host_batch connect failed (%s)" % error_string( batched ) )
-	var cleared:int = svc.results_cleared.connect( _on_results_cleared )
-	if cleared != OK:
-		push_error( "results_panel: results_cleared connect failed (%s)" % error_string( cleared ) )
+	_connect( svc.test_started, _on_test_started, "test_started" )
+	_connect( svc.test_finished, _on_test_finished, "test_finished" )
+	_connect( svc.host_batch, _on_host_batch, "host_batch" )
+	_connect( svc.results_cleared, _on_results_cleared, "results_cleared" )
+
+
+## Blue cards follow these file paths. An empty list leaves every card unselected.
+func mirror_marks( paths:PackedStringArray ) -> void:
+	_marked = paths
+	_paint_cards()
+
+
+## Make the newest card for [param path] active and turn autoscroll off.
+func focus_path( path:String ) -> void:
+	_pause_autoscroll()
+	var card:InfoBox = _newest( path )
+	if card == null:
+		return
+
+	_set_active( card )
+
+
+## While a run holds the marks, card clicks do not change the tree.
+func hold_marks( held:bool ) -> void:
+	_hold_marks = held
 
 
 #region Cards - Build a result card and bring it into view.
@@ -231,7 +278,7 @@ func                        __Cards__________________              ()->void:pass
 # │ \___\__,_|_| \__,_/__/
 # ╰────────────────────────
 
-## A card with a title, already in the list and scrolled into view.
+## A card with a title, already in the list.
 func create_info( title:String ) -> InfoBox:
 	var info_box:InfoBox = INFO_BOX.instantiate()
 	list.add_child( info_box )
@@ -240,7 +287,7 @@ func create_info( title:String ) -> InfoBox:
 		await info_box.ready
 
 	info_box.set_title( title )
-	_reveal_card( info_box )
+	_adopt( info_box )
 	return info_box
 
 
@@ -278,7 +325,91 @@ func card_for_case( kind_id:int, row:TR_Result ) -> void:
 	elif Log.allows( _log_lvl(), Log.Level.INFO ):
 		info_text = "\n".join( PackedStringArray( row.output ) )
 	info_box.set_content( word, info_text )
-	_reveal_card( info_box )
+	_note_latest( info_box )
+
+
+# The header click selects the case and makes this card active.
+func _on_card_chosen( additive:bool, card:InfoBox ) -> void:
+	_pause_autoscroll()
+	_set_active( card )
+	if _hold_marks or card.script_path() == "":
+		return
+
+	case_picked.emit( card.script_path(), additive )
+
+
+# A new card is the latest result. Autoscroll is the only reason to follow it.
+func _note_latest( card:InfoBox ) -> void:
+	_latest = card
+	_paint_cards()
+	if _autoscroll != null and _autoscroll.button_pressed:
+		_reveal_card( card )
+
+
+# The active card is the one the user clicked. The list scrolls to it.
+func _set_active( card:InfoBox ) -> void:
+	_active = card
+	_paint_cards()
+	_reveal_card( card )
+
+
+# The running paint tracks the editor case. It does not take the active card.
+func _set_running( card:InfoBox ) -> void:
+	_running = card
+	_paint_cards()
+
+
+# Turning autoscroll on jumps to the newest card. Turning it off leaves the view.
+func _on_autoscroll_toggled( on:bool ) -> void:
+	if on and is_instance_valid( _latest ):
+		_reveal_card( _latest )
+
+
+# A scroll the user made turns autoscroll off. The programmatic scroll does not.
+func _on_user_scroll( _value:float ) -> void:
+	if _scroll_lock:
+		return
+
+	_pause_autoscroll()
+
+
+func _pause_autoscroll() -> void:
+	if _autoscroll != null and _autoscroll.button_pressed:
+		_autoscroll.button_pressed = false
+
+
+func _adopt( card:InfoBox ) -> void:
+	if card.has_meta( &"adopted" ):
+		return
+
+	card.set_meta( &"adopted", true )
+	_connect( card.chosen, _on_card_chosen.bind( card ), "card click" )
+	_paint_cards()
+
+
+func _paint_cards() -> void:
+	for child:Node in list.get_children():
+		if not child is InfoBox:
+			continue
+
+		var card:InfoBox = child
+		var path:String = card.script_path()
+		var selected:bool = path != "" and path in _marked
+		card.set_view( selected, card == _active, card == _running )
+
+
+# The last card built for this path. Earlier runs of the same case stay in the list.
+func _newest( path:String ) -> InfoBox:
+	var found:InfoBox = null
+	for child:Node in list.get_children():
+		if not child is InfoBox:
+			continue
+
+		var card:InfoBox = child
+		if card.script_path() == path:
+			found = card
+
+	return found
 
 
 # Later cards sit below the fold. The scroll waits until the card has a height.
@@ -289,12 +420,7 @@ func _reveal_card( card:Control ) -> void:
 		return
 
 	var follow:Callable = _scroll_card.bind( card )
-	if tree.process_frame.is_connected( follow ):
-		return
-
-	var err:int = tree.process_frame.connect( follow, CONNECT_ONE_SHOT )
-	if err != OK:
-		push_error( "results_panel._reveal_card: process_frame failed (%s)" % error_string( err ) )
+	_connect( tree.process_frame, follow, "process_frame", CONNECT_ONE_SHOT )
 
 
 # process_frame is the first moment the card has a height.
@@ -302,7 +428,9 @@ func _scroll_card( box:Control ) -> void:
 	if not is_instance_valid( box ):
 		return
 
+	_scroll_lock = true
 	scroll_container.ensure_control_visible( box )
+	_scroll_lock = false
 
 
 # [method TR_Case._title] when it is set. Otherwise the script path without [code]res://[/code] or the extension.
@@ -360,6 +488,22 @@ func _log_lvl() -> int:
 #       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
+
+# Connect once. A second ready must not stack the same callback.
+func _connect( sig:Signal, method:Callable, what:String, flags:int = 0 ) -> void:
+	if sig.is_connected( method ):
+		return
+
+	var err:int = sig.connect( method, flags )
+	if err != OK:
+		push_error( "results_panel: %s connect failed (%s)" % [ what, error_string( err ) ] )
+
+
+# A missing callback must not be disconnected. Godot reports that as an error.
+func _disconnect( sig:Signal, method:Callable ) -> void:
+	if sig.is_connected( method ):
+		sig.disconnect( method )
+
 
 #region Help - The help file, with headings and code spans marked.
 #MARK: Help

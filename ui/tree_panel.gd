@@ -92,6 +92,18 @@ var _case_popup:PopupMenu
 # File rows captured when Run As opened. EditorScript walks this list.
 var _pending_rows:Array[TreeItem] = []
 
+# File paths marked when the run started. Clicks during the run restore these.
+var _locked_paths:PackedStringArray = PackedStringArray()
+
+# True while this panel is putting the locked marks back.
+var _restoring:bool = false
+
+# File chosen by the click that is still being settled.
+var _pending_choice:String = ""
+
+# True after the click signals have queued one settle.
+var _choice_queued:bool = false
+
 
 #            ███████ ██  ██████  ███    ██  █████  ██      ███████             #
 #            ██      ██ ██       ████   ██ ██   ██ ██      ██                  #
@@ -102,6 +114,15 @@ func                        _________SIGNALS_________              ()->void:pass
 
 ## Selected row names. Empty means every row still on screen.
 signal selection_changed( names:PackedStringArray )
+
+## File paths the results list paints. Empty means no card is selected.
+signal marks_changed( paths:PackedStringArray )
+
+## The user moved onto this file. The results list makes its newest card active.
+signal row_chosen( path:String )
+
+## True while a run is holding the marks. Card clicks must not change them.
+signal marks_held( held:bool )
 
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
@@ -152,18 +173,56 @@ func _on_tree_folded( paths:PackedStringArray ) -> void:
 
 
 # The tree signal does not carry the names the dock shows.
-func _on_multi_selected( _item:TreeItem, _column:int, _selected:bool ) -> void:
-	_emit_selection()
+func _on_multi_selected( item:TreeItem, _column:int, selected:bool ) -> void:
+	if selected:
+		_note_choice( item )
+	_queue_marks()
 
 
 # A single cell uses the same names as a multi-select.
 func _on_cell_selected() -> void:
-	_emit_selection()
+	_note_choice( _tree.get_selected() )
+	_queue_marks()
 
 
 # An empty pick means every row still on screen.
 func _on_nothing_selected() -> void:
+	_queue_marks()
+
+
+# Remember the file from this click. The settle runs once the tree has finished the gesture.
+func _note_choice( item:TreeItem ) -> void:
+	if item != null and _tree.is_file_item( item ):
+		_pending_choice = _tree.row_path( item )
+
+
+# One gesture emits several selection signals. Settle them together.
+func _queue_marks() -> void:
+	if _restoring or _choice_queued:
+		return
+
+	_choice_queued = true
+	_settle_marks.call_deferred()
+
+
+# Publish the marks, or put the run's marks back and still report the file that was clicked.
+func _settle_marks() -> void:
+	_choice_queued = false
+	if _restoring:
+		_pending_choice = ""
+		return
+
+	var path:String = _pending_choice
+	_pending_choice = ""
+	if _walks > 0:
+		_restore_locked()
+		if path != "":
+			row_chosen.emit( path )
+		return
+
 	_emit_selection()
+	if path != "":
+		row_chosen.emit( path )
 
 
 # One file, one run kind. EditorScript walks the row. The other kinds launch.
@@ -263,6 +322,9 @@ func _on_set_changed( _active:bool ) -> void:
 
 # Discovery lives on the service. The tree follows tests_reloaded.
 func _on_reload_pressed() -> void:
+	if _walks > 0:
+		return
+
 	if is_instance_valid( _service ):
 		_service.reload()
 
@@ -307,6 +369,9 @@ func _on_case_folders_changed() -> void:
 
 # This panel's walk count is separate from the menu counter, which can hit zero early.
 func _on_selection_started() -> void:
+	if _walks == 0:
+		_locked_paths = _marked_file_paths()
+		marks_held.emit( true )
 	_walks += 1
 	CaseMenu.begin_set()
 
@@ -316,6 +381,7 @@ func _on_selection_finished( _stopped:bool ) -> void:
 	_walks = maxi( _walks - 1, 0 )
 	if _walks == 0:
 		_halt_walk = false
+		marks_held.emit( false )
 	CaseMenu.end_set()
 
 
@@ -370,49 +436,27 @@ func _ready() -> void:
 	_build_run_kinds()
 	CaseMenu.set_changed = _on_set_changed
 	_on_set_changed( CaseMenu.set_count > 0 )
-	if not _filter.filter_changed.is_connected( _on_filter_changed ):
-		var err:int = _filter.filter_changed.connect( _on_filter_changed )
-		if err != OK:
-			push_error( "tree_panel: filter_changed connect failed (%s)" % error_string( err ) )
-
-	if not _tree.run_requested.is_connected( _on_run_requested ):
-		@warning_ignore( "return_value_discarded" )
-		_tree.run_requested.connect( _on_run_requested )
-	if not _tree.context_menu_requested.is_connected( _on_context_menu_requested ):
-		@warning_ignore( "return_value_discarded" )
-		_tree.context_menu_requested.connect( _on_context_menu_requested )
-	if not _tree.file_picked.is_connected( _on_file_picked ):
-		@warning_ignore( "return_value_discarded" )
-		_tree.file_picked.connect( _on_file_picked )
-	if not _tree.fold_changed.is_connected( _on_tree_folded ):
-		@warning_ignore( "return_value_discarded" )
-		_tree.fold_changed.connect( _on_tree_folded )
-	if not _tree.multi_selected.is_connected( _on_multi_selected ):
-		var multi_err:int = _tree.multi_selected.connect( _on_multi_selected )
-		if multi_err != OK:
-			push_error( "tree_panel: multi_selected connect failed (%s)" % error_string( multi_err ) )
-	if not _tree.cell_selected.is_connected( _on_cell_selected ):
-		var cell_err:int = _tree.cell_selected.connect( _on_cell_selected )
-		if cell_err != OK:
-			push_error( "tree_panel: cell_selected connect failed (%s)" % error_string( cell_err ) )
-	if not _tree.nothing_selected.is_connected( _on_nothing_selected ):
-		var none_err:int = _tree.nothing_selected.connect( _on_nothing_selected )
-		if none_err != OK:
-			push_error( "tree_panel: nothing_selected connect failed (%s)" % error_string( none_err ) )
+	_connect( _filter.filter_changed, _on_filter_changed, "filter_changed" )
+	_connect( _tree.run_requested, _on_run_requested, "run_requested" )
+	_connect( _tree.context_menu_requested, _on_context_menu_requested, "context_menu_requested" )
+	_connect( _tree.file_picked, _on_file_picked, "file_picked" )
+	_connect( _tree.fold_changed, _on_tree_folded, "fold_changed" )
+	_connect( _tree.multi_selected, _on_multi_selected, "multi_selected" )
+	_connect( _tree.cell_selected, _on_cell_selected, "cell_selected" )
+	_connect( _tree.nothing_selected, _on_nothing_selected, "nothing_selected" )
 
 
 ## The options resource and the menus still hold this panel's callbacks.
 func _exit_tree() -> void:
 	var opts:TR_Opts = TR_Opts.shared()
-	if opts != null and opts.changed.is_connected( _on_case_folders_changed ):
-		opts.changed.disconnect( _on_case_folders_changed )
+	if opts != null:
+		_disconnect( opts.changed, _on_case_folders_changed )
 
 	if CaseMenu.set_changed == _on_set_changed:
 		CaseMenu.set_changed = Callable()
 
-	if is_instance_valid( _run_kind ) \
-	and _run_kind.get_popup().index_pressed.is_connected( _on_run_kind_index_pressed ):
-		_run_kind.get_popup().index_pressed.disconnect( _on_run_kind_index_pressed )
+	if is_instance_valid( _run_kind ):
+		_disconnect( _run_kind.get_popup().index_pressed, _on_run_kind_index_pressed )
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -425,55 +469,47 @@ func                        _________METHODS_________              ()->void:pass
 ## The dock passes the shared service once this panel is ready.
 func bind_service( svc:Service ) -> void:
 	if is_instance_valid( _service ):
-		if _service.test_started.is_connected( _on_test_started ):
-			_service.test_started.disconnect( _on_test_started )
-
-		if _service.test_finished.is_connected( _on_test_finished ):
-			_service.test_finished.disconnect( _on_test_finished )
-
-		if _service.host_batch.is_connected( _on_host_batch ):
-			_service.host_batch.disconnect( _on_host_batch )
-
-		if _service.selection_started.is_connected( _on_selection_started ):
-			_service.selection_started.disconnect( _on_selection_started )
-
-		if _service.selection_finished.is_connected( _on_selection_finished ):
-			_service.selection_finished.disconnect( _on_selection_finished )
-
-		if _service.results_cleared.is_connected( clear_run_marks ):
-			_service.results_cleared.disconnect( clear_run_marks )
-
-		if _service.tests_reloaded.is_connected( regenerate_tree ):
-			_service.tests_reloaded.disconnect( regenerate_tree )
+		_disconnect( _service.test_started, _on_test_started )
+		_disconnect( _service.test_finished, _on_test_finished )
+		_disconnect( _service.host_batch, _on_host_batch )
+		_disconnect( _service.selection_started, _on_selection_started )
+		_disconnect( _service.selection_finished, _on_selection_finished )
+		_disconnect( _service.results_cleared, clear_run_marks )
+		_disconnect( _service.tests_reloaded, regenerate_tree )
 
 	_service = svc
 	if not is_instance_valid( svc ):
 		return
 
-	var err:int = svc.test_started.connect( _on_test_started )
-	if err != OK:
-		push_error( "tree_panel: test_started connect failed (%s)" % error_string( err ) )
-	var finished:int = svc.test_finished.connect( _on_test_finished )
-	if finished != OK:
-		push_error( "tree_panel: test_finished connect failed (%s)" % error_string( finished ) )
-	var batched:int = svc.host_batch.connect( _on_host_batch )
-	if batched != OK:
-		push_error( "tree_panel: host_batch connect failed (%s)" % error_string( batched ) )
-	var started:int = svc.selection_started.connect( _on_selection_started )
-	if started != OK:
-		push_error( "tree_panel: selection_started connect failed (%s)" % error_string( started ) )
-	var ended:int = svc.selection_finished.connect( _on_selection_finished )
-	if ended != OK:
-		push_error( "tree_panel: selection_finished connect failed (%s)" % error_string( ended ) )
-	var cleared:int = svc.results_cleared.connect( clear_run_marks )
-	if cleared != OK:
-		push_error( "tree_panel: results_cleared connect failed (%s)" % error_string( cleared ) )
-	var reloaded:int = svc.tests_reloaded.connect( regenerate_tree )
-	if reloaded != OK:
-		push_error( "tree_panel: tests_reloaded connect failed (%s)" % error_string( reloaded ) )
+	_connect( svc.test_started, _on_test_started, "test_started" )
+	_connect( svc.test_finished, _on_test_finished, "test_finished" )
+	_connect( svc.host_batch, _on_host_batch, "host_batch" )
+	_connect( svc.selection_started, _on_selection_started, "selection_started" )
+	_connect( svc.selection_finished, _on_selection_finished, "selection_finished" )
+	_connect( svc.results_cleared, clear_run_marks, "results_cleared" )
+	_connect( svc.tests_reloaded, regenerate_tree, "tests_reloaded" )
 
 	if is_node_ready():
 		regenerate_tree()
+
+
+## Mark this case in the tree. [param additive] keeps the rows already marked.
+func select_case( path:String, additive:bool ) -> void:
+	if _walks > 0:
+		return
+
+	var item:TreeItem = _file_for_path( path )
+	if item == null:
+		return
+
+	_restoring = true
+	if not additive:
+		var picked:Array[TreeItem] = _tree.marked_rows()
+		for marked:TreeItem in picked:
+			marked.deselect( 0 )
+	item.select( 0 )
+	_restoring = false
+	_emit_selection()
 
 
 #region Walk - Whether a selection is still running, and how Cancel stops it.
@@ -953,6 +989,22 @@ func _test_def_from_node( node:Dictionary ) -> TestDef:
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
 
+# Connect once. A second ready must not stack the same callback.
+func _connect( sig:Signal, method:Callable, what:String, flags:int = 0 ) -> void:
+	if sig.is_connected( method ):
+		return
+
+	var err:int = sig.connect( method, flags )
+	if err != OK:
+		push_error( "tree_panel: %s connect failed (%s)" % [ what, error_string( err ) ] )
+
+
+# A missing callback must not be disconnected. Godot reports that as an error.
+func _disconnect( sig:Signal, method:Callable ) -> void:
+	if sig.is_connected( method ):
+		sig.disconnect( method )
+
+
 #region Tools - The scene buttons and the host menu are connected here.
 #MARK: Tools
 func                        __Tools__________________              ()->void:pass
@@ -964,22 +1016,13 @@ func                        __Tools__________________              ()->void:pass
 
 # The scene does not connect these buttons. Connect them once.
 func _bind_tools() -> void:
-	if not _run_btn.pressed.is_connected( _on_run_pressed ):
-		var run_err:int = _run_btn.pressed.connect( _on_run_pressed )
-		if run_err != OK:
-			push_error( "tree_panel: Run connect failed (%s)" % error_string( run_err ) )
+	_connect( _run_btn.pressed, _on_run_pressed, "Run" )
 
 	var reload_btn:Button = $Tools/Reload
-	if not reload_btn.pressed.is_connected( _on_reload_pressed ):
-		var reload_err:int = reload_btn.pressed.connect( _on_reload_pressed )
-		if reload_err != OK:
-			push_error( "tree_panel: Reload connect failed (%s)" % error_string( reload_err ) )
+	_connect( reload_btn.pressed, _on_reload_pressed, "Reload" )
 
 	var options_btn:Button = $Tools/Options
-	if not options_btn.pressed.is_connected( _on_options_pressed ):
-		var options_err:int = options_btn.pressed.connect( _on_options_pressed )
-		if options_err != OK:
-			push_error( "tree_panel: Options connect failed (%s)" % error_string( options_err ) )
+	_connect( options_btn.pressed, _on_options_pressed, "Options" )
 
 
 # EditorScript starts checked. The other hosts stay off until they are checked.
@@ -1001,10 +1044,7 @@ func _build_run_kinds() -> void:
 	_add_run_kind( popup, "Play template_debug", CaseSession.Launch.PLAY_DEBUG, false )
 	_add_run_kind( popup, "Play template_release", CaseSession.Launch.PLAY_RELEASE, false )
 	_add_run_kind( popup, "Headless -s", CaseSession.Launch.HEADLESS, false )
-	if not popup.index_pressed.is_connected( _on_run_kind_index_pressed ):
-		var err:int = popup.index_pressed.connect( _on_run_kind_index_pressed )
-		if err != OK:
-			push_error( "tree_panel._build_run_kinds: connect failed (%s)" % error_string( err ) )
+	_connect( popup.index_pressed, _on_run_kind_index_pressed, "run_kind" )
 
 	_refresh_run_kind_title()
 	set_run_kinds( _checked_run_ids() )
@@ -1124,15 +1164,12 @@ func _show_run_menu( paths:PackedStringArray, at:Vector2, run_rows:bool = false 
 	var previous:PopupMenu = _case_popup
 	_case_popup = null
 	if is_instance_valid( previous ):
-		if previous.popup_hide.is_connected( _on_case_popup_hide ):
-			previous.popup_hide.disconnect( _on_case_popup_hide )
+		_disconnect( previous.popup_hide, _on_case_popup_hide )
 		previous.queue_free()
 	_case_popup = popup
 	add_child( popup )
 	popup.popup( Rect2i( Vector2i( at ), Vector2i.ZERO ) )
-	var err:int = popup.popup_hide.connect( _on_case_popup_hide, CONNECT_ONE_SHOT as Object.ConnectFlags )
-	if err != OK:
-		push_error( "tree_panel._show_run_menu: hide connect failed (%s)" % error_string( err ) )
+	_connect( popup.popup_hide, _on_case_popup_hide, "hide", CONNECT_ONE_SHOT )
 	return true
 
 
@@ -1157,9 +1194,40 @@ func                        __Selection______________              ()->void:pass
 # │|___/\___|_\___\__|\__|_\___/_||_|
 # ╰───────────────────────────────────
 
-# The dock shows these names beside the host menu.
+# The dock shows these names beside the host menu. The results list hears the file paths.
 func _emit_selection() -> void:
 	selection_changed.emit( _selection_names() )
+	marks_changed.emit( _marked_file_paths() )
+
+
+# File paths under the marked rows. An empty mark list stays empty, so Play-all does not paint every card.
+func _marked_file_paths() -> PackedStringArray:
+	var paths:PackedStringArray = PackedStringArray()
+	var root:TreeItem = _tree.get_root()
+	var picked:Array[TreeItem] = _tree.marked_rows()
+	if root == null or picked.is_empty() or root in picked:
+		return paths
+
+	for item:TreeItem in picked:
+		for file:TreeItem in _tree.files_under( item ):
+			var path:String = _tree.row_path( file )
+			if path != "" and path not in paths:
+				var _added:bool = paths.append( path )
+
+	return paths
+
+
+# A click during a run must not change the rows the walk already took.
+func _restore_locked() -> void:
+	_restoring = true
+	var picked:Array[TreeItem] = _tree.marked_rows()
+	for marked:TreeItem in picked:
+		marked.deselect( 0 )
+	for path:String in _locked_paths:
+		var item:TreeItem = _file_for_path( path )
+		if item != null:
+			item.select( 0 )
+	_restoring = false
 
 
 # Root or an empty pick is the whole list, so the dock gets no names.
@@ -1230,11 +1298,9 @@ func                        __Folders________________              ()->void:pass
 func _listen_case_folders() -> void:
 	_case_paths = TR_Opts.cases_roots()
 	var opts:TR_Opts = TR_Opts.shared()
-	if opts == null or opts.changed.is_connected( _on_case_folders_changed ):
+	if opts == null:
 		return
 
-	var err:int = opts.changed.connect( _on_case_folders_changed )
-	if err != OK:
-		push_error( "tree_panel: opts connect failed (%s)" % error_string( err ) )
+	_connect( opts.changed, _on_case_folders_changed, "opts" )
 
 #endregion Folders
