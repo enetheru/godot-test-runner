@@ -22,7 +22,8 @@ func                        ________PROPERTIES_______              ()->void:pass
 
 var host:CaseSession.Host = CaseSession.Host.EDITOR
 
-var tree:SceneTree
+## Scene tree for a tree host. Null on the script host.
+var scene_tree:SceneTree
 
 var status:Status = Status.UNKNOWN
 
@@ -110,11 +111,11 @@ static func row_files( folder:String ) -> Array[String]:
 
 static func run_editor(
 			script:GDScript,
-			scene_tree:SceneTree,
+			host_tree:SceneTree,
 			run_host:CaseSession.Host = CaseSession.Host.EDITOR,
 			path:String = "" ) -> TR_Result:
 	var where:String = path if path != "" else script.resource_path
-	return await run_recorded( where, run_host, scene_tree )
+	return await run_recorded( where, run_host, host_tree )
 
 
 ## One path on [param run_host]. A null tree uses the script host's loop.
@@ -122,10 +123,10 @@ static func run_editor(
 static func run_recorded(
 			path:String,
 			run_host:CaseSession.Host,
-			scene_tree:SceneTree = null ) -> TR_Result:
+			host_tree:SceneTree = null ) -> TR_Result:
 	var turn := Turn.new()
 	turn.host = run_host
-	turn.tree = scene_tree
+	turn.tree = host_tree
 	turn.add_path( path )
 	turn.arm()
 	await turn.idle
@@ -159,7 +160,7 @@ func _case_file( path:String ) -> bool:
 func _child_walk() -> StrategySession:
 	var sub := StrategySession.new()
 	sub.host = host
-	sub.tree = tree
+	sub.scene_tree = scene_tree
 	sub._seen = _seen
 	return sub
 
@@ -193,8 +194,8 @@ func _prepared( path:String ) -> CaseSession:
 	var session := CaseSession.new()
 	session.host = host
 	session.case_path = path
-	if tree != null:
-		session.attach_tree( tree )
+	if scene_tree != null:
+		session.attach_tree( scene_tree )
 	else:
 		session.attach_loop()
 
@@ -421,7 +422,7 @@ class Turn:
 	func _make_walk() -> StrategySession:
 		var walk := StrategySession.new()
 		walk.host = host
-		walk.tree = tree
+		walk.scene_tree = tree
 		return walk
 
 

@@ -348,7 +348,7 @@ func _owner() -> Object:
 func _scene_tree() -> SceneTree:
 	if session == null:
 		return null
-	return session.tree
+	return session.scene_tree
 
 
 ## Read the host loop once. A script host has [signal iterated]. An editor tree does not.

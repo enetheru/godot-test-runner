@@ -129,7 +129,7 @@ func                        ________PROPERTIES_______              ()->void:pass
 var host:Host = Host.EDITOR
 
 ## Scene tree for a tree host. Null on the script host.
-var tree:SceneTree
+var scene_tree:SceneTree
 
 # Budget timer. Null on the script host, which counts [signal iterated] instead.
 var _budget_timer:Timer
@@ -368,16 +368,16 @@ func                        __Host___________________              ()->void:pass
 # ╰──────────────────
 
 ## A play or editor host has a tree, so the budget is a [Timer] on that tree.
-func attach_tree( scene_tree:SceneTree ) -> void:
-	tree = scene_tree
+func attach_tree( host_tree:SceneTree ) -> void:
+	scene_tree = host_tree
 	_loop_host = false
-	_budget_timer = _bind_budget_timer( scene_tree )
+	_budget_timer = _bind_budget_timer( host_tree )
 	_note_main_scene()
 
 
 ## The script host has no tree. Its budget is the main loop's [signal iterated].
 func attach_loop() -> void:
-	tree = null
+	scene_tree = null
 	main_scene_started = false
 	_loop_host = true
 	_budget_timer = null
@@ -665,7 +665,7 @@ func refuse( why:String, script_path:String = "" ) -> void:
 ## One editor run. A missing tree is [constant Status.REFUSED].
 static func run_editor(
 			script:GDScript,
-			scene_tree:SceneTree,
+			host_tree:SceneTree,
 			run_host:CaseSession.Host = CaseSession.Host.EDITOR,
 			path:String = "",
 			slot:Control = null ) -> TR_Result:
@@ -673,7 +673,7 @@ static func run_editor(
 	session.host = run_host
 	session.card = slot
 	var where:String = path if path != "" else "case"
-	if scene_tree == null:
+	if host_tree == null:
 		var missing := TR_Result.new()
 		missing.status = CaseSession.Status.REFUSED
 		missing.runcode = TEST_FAILED
@@ -683,13 +683,13 @@ static func run_editor(
 		missing.output.append( missing.reason )
 		return missing
 
-	session.attach_tree( scene_tree )
+	session.attach_tree( host_tree )
 	var body:TR_Case = session.instantiate( script )
 	assert( body != null )
 
 	var turn := StrategySession.Turn.new()
 	turn.host = run_host
-	turn.tree = scene_tree
+	turn.tree = host_tree
 	turn.add_body( session, body )
 	turn.arm()
 	await turn.idle
@@ -1126,7 +1126,7 @@ func _open( case:TR_Case ) -> bool:
 		return _deny( "needs_main_scene" )
 
 	if script_flag( scr, "NEEDS_TREE" ) \
-	and tree == null:
+	and scene_tree == null:
 		return _deny( "needs_tree" )
 
 	budget_s = case.config.get(&"budget_s", 5.0)
@@ -1256,8 +1256,8 @@ func _bind_hooks() -> void:
 
 
 # One clock node outlives the case. The previous timeout must not fire into a freed session.
-func _bind_budget_timer( scene_tree:SceneTree ) -> Timer:
-	var prior:Node = scene_tree.root.get_node_or_null( "CaseClock" )
+func _bind_budget_timer( host_tree:SceneTree ) -> Timer:
+	var prior:Node = host_tree.root.get_node_or_null( "CaseClock" )
 	if prior is Timer:
 		var timer:Timer = prior
 		for conn:Dictionary in timer.timeout.get_connections():
@@ -1280,7 +1280,7 @@ func _bind_budget_timer( scene_tree:SceneTree ) -> Timer:
 	var err:int = made.timeout.connect( _on_clock )
 	if err != OK:
 		push_error( "CaseSession._bind_budget_timer: connect failed (%s)" % error_string( err ) )
-	scene_tree.root.add_child( made )
+	host_tree.root.add_child( made )
 	return made
 
 
@@ -1633,8 +1633,8 @@ func _close() -> void:
 # [code]NEEDS_MAIN_SCENE[/code] can only be judged once the tree's current scene is known.
 func _note_main_scene() -> void:
 	main_scene_started = false
-	if tree == null \
-	or tree.current_scene == null:
+	if scene_tree == null \
+	or scene_tree.current_scene == null:
 		return
 
 	var started:String = str( ProjectSettings.get_setting( "application/run/main_scene", "" ) )
@@ -1643,7 +1643,7 @@ func _note_main_scene() -> void:
 		if ResourceUID.has_id( id ):
 			started = ResourceUID.uid_to_path( started )
 
-	main_scene_started = tree.current_scene.scene_file_path == started
+	main_scene_started = scene_tree.current_scene.scene_file_path == started
 
 
 # The trace name has to tell a template play from an editor play. Feature tags are the only split.
