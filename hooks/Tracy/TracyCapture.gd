@@ -307,66 +307,15 @@ func _message( text:String ) -> void:
 	_profiler.call( &'message', text )
 
 
-## Capture text for the saved run. The info card shows the same body.
+## Capture text and the trace path for the result inspector. Empty when this hook did not capture.
 func _section() -> Dictionary:
-	if _capture_output == "":
+	if _trace_path.is_empty() and _capture_output == "":
 		return {}
 	return {
-		"name": "tracy-capture",
-		"text": _capture_output,
+		&"name": "tracy-capture",
+		&"text": _capture_output,
+		&"trace": _trace_path,
 	}
-
-
-## Button that opens the trace. A label when the file was not written.
-func _card( slot:Control ) -> void:
-	if _trace_path.is_empty() or not FileAccess.file_exists( _trace_path ):
-		var missing:Label = Label.new()
-		missing.text = "Trace missing"
-		_add_capture_segment( slot )
-		slot.add_child( missing )
-		return
-
-	var button:Button = Button.new()
-	button.text = "Open trace"
-	# The session drops this hook after [_card]. The button keeps it, or the click is unbound.
-	button.set_meta( &"hook", self )
-	var err:int = button.pressed.connect( _open_trace )
-	if err != OK:
-		push_error( "TracyCapture._card: connect failed (%s)" % error_string( err ) )
-	_add_capture_segment( slot )
-	slot.add_child( button )
-
-
-func _add_capture_segment( slot:Control ) -> void:
-	if _capture_output == "":
-		return
-
-	var title := Label.new()
-	title.text = "tracy-capture"
-	slot.add_child( title )
-
-	var well := PanelContainer.new()
-	well.theme_type_variation = &"ResultLog"
-	well.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var body := RichTextLabel.new()
-	body.theme_type_variation = &"ResultLogText"
-	body.bbcode_enabled = false
-	body.fit_content = true
-	body.scroll_active = false
-	body.selection_enabled = true
-	body.focus_mode = Control.FOCUS_CLICK
-	body.text = _capture_output
-	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	well.add_child( body )
-	slot.add_child( well )
-
-
-func _open_trace() -> void:
-	# Same path the filesystem dock hands to the OS. Forward slashes fail that call on Windows.
-	var path:String = _trace_path.replace( "/", "\\" ) if OS.get_name() == "Windows" else _trace_path
-	var opened:Error = OS.shell_open( path )
-	if opened != OK:
-		push_error( "TracyCapture: could not open the trace (%s)" % error_string( opened ) )
 
 
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #

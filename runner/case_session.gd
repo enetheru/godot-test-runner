@@ -1512,9 +1512,13 @@ func _collect_sections() -> void:
 		var row:Dictionary = got
 		var title:String = str( row.get( &"name", "" ) ).strip_edges()
 		var text:String = str( row.get( &"text", "" ) ).strip_edges()
-		if title == "" or text == "":
+		var trace:String = str( row.get( &"trace", "" ) ).strip_edges()
+		if title == "" or ( text == "" and trace == "" ):
 			continue
-		sections.append( { &"name": title, &"text": text } )
+		var block:Dictionary = { &"name": title, &"text": text }
+		if trace != "":
+			block[ &"trace" ] = trace
+		sections.append( block )
 
 
 # Each hook may add controls to [member card]. An empty slot stays hidden.

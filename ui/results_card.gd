@@ -46,6 +46,7 @@ class Run extends RefCounted:
 	var status:String = ""
 	var log:String = ""
 	var running:bool = false
+	var sections:Array = []
 	var hooks:VBoxContainer
 	var refresh:Callable = Callable()
 
@@ -54,6 +55,9 @@ class Run extends RefCounted:
 		log = text
 		if refresh.is_valid():
 			refresh.call()
+
+	func set_sections( rows:Array ) -> void:
+		sections = rows.duplicate( true )
 
 	func set_running( on:bool ) -> void:
 		running = on
@@ -656,6 +660,14 @@ func _on_run_chosen( kind_id:int, run:Run ) -> void:
 	report.launch = _kind_title( kind_id )
 	report.status = run.status_word()
 	report.log = run.log_text()
+	for block:Variant in run.sections:
+		if not block is Dictionary:
+			continue
+		var row:Dictionary = block
+		if str( row.get( &"name", "" ) ) != "tracy-capture":
+			continue
+		report.capture = str( row.get( &"text", "" ) )
+		report.trace_path = str( row.get( &"trace", "" ) )
 	report.resource_name = report.launch
 	if report.status != "":
 		report.resource_name = "%s %s" % [ report.launch, report.status ]

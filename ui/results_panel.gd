@@ -191,6 +191,7 @@ func _on_test_finished( _path:String, row:TR_Result, info_text:String ) -> void:
 		label = TR_Result.word( row.status )
 
 	_live.set_content( label, info_text )
+	_live.set_sections( row.sections )
 	_set_running( null )
 	_note_latest( _latest )
 	_live = null
@@ -342,6 +343,7 @@ func card_for_case( kind_id:int, row:TR_Result ) -> void:
 	elif Log.allows( _log_lvl(), Log.Level.INFO ):
 		info_text = "\n".join( PackedStringArray( row.output ) )
 	run.set_content( word, info_text )
+	run.set_sections( row.sections )
 	_note_latest( card )
 
 

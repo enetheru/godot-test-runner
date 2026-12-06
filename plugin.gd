@@ -16,6 +16,7 @@ const SettingsScript = preload( "uid://7tb57rb6jgsd" )
 const TR_Gate = preload( "uid://c8rungatehold1" )
 const OptsInspector = preload( "uid://dq1b7yvbgshko" )
 const CaseInspector = preload( "ui/case_inspector.gd" )
+const RunInspector = preload( "ui/run_inspector.gd" )
 
 
 ## ExportPlugin
@@ -58,6 +59,9 @@ var _opts_inspector:EditorInspectorPlugin
 
 # Custom inspector for a case or strategy script.
 var _case_inspector:EditorInspectorPlugin
+
+# Opens a trace from a run report. Added in [method _enter_tree].
+var _run_inspector:EditorInspectorPlugin
 
 # Skips this addon during export.
 var _export_plugin:EditorExportPlugin = null
@@ -168,6 +172,9 @@ func _enter_tree() -> void:
 	_case_inspector = CaseInspector.new()
 	add_inspector_plugin( _case_inspector )
 
+	_run_inspector = RunInspector.new()
+	add_inspector_plugin( _run_inspector )
+
 	_export_plugin = _ExportPlugin.new()
 	add_export_plugin( _export_plugin )
 
@@ -210,6 +217,9 @@ func _exit_tree() -> void:
 	if _case_inspector != null:
 		remove_inspector_plugin( _case_inspector )
 		_case_inspector = null
+	if _run_inspector != null:
+		remove_inspector_plugin( _run_inspector )
+		_run_inspector = null
 
 	_remove_case_menus()
 
