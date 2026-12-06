@@ -5,14 +5,16 @@ const RunReport = preload( "res://addons/enetheru.test-runner/ui/run_report.gd" 
 
 
 ## One row of the timeline. The name stays left. The duration stays right.
+## A phase name uses the disabled font. The total uses the normal font.
 class PhaseRow extends HBoxContainer:
-	func _init( phase_name:String, duration:float ) -> void:
+	func _init( phase_name:String, duration:float, dim:bool = true ) -> void:
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var theme:Theme = EditorInterface.get_editor_theme()
 		var name_label:Label = Label.new()
 		name_label.text = phase_name
 		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_label.add_theme_color_override( &"font_color", theme.get_color( &"font_disabled_color", &"Editor" ) )
+		if dim:
+			var editor_theme:Theme = EditorInterface.get_editor_theme()
+			name_label.add_theme_color_override( &"font_color", editor_theme.get_color( &"font_disabled_color", &"Editor" ) )
 		add_child( name_label )
 		var time_label:Label = Label.new()
 		time_label.text = "%.3f s" % duration
@@ -72,14 +74,29 @@ func _parse_begin( object:Object ) -> void:
 			names.append( path.get_file() )
 		add_custom_control( Block.new( "Hooks", ", ".join( names ) ) )
 
+	# The total follows the last phase. Logs and hook blocks come after that.
+	var after_phases:bool = false
 	for item:Variant in report.time_order():
 		if item is Dictionary:
 			var entry:Dictionary = item
+			var id:String = str( entry.get( &"id", "" ) )
+			if id != "phase" and after_phases:
+				_show_total( report )
+				after_phases = false
+			if id == "phase":
+				after_phases = true
 			_show( entry )
+	if after_phases:
+		_show_total( report )
 
 
 func _parse_property( _object:Object, _type:Variant.Type, _name:String, _hint_type:PropertyHint, _hint_string:String, _usage_flags:int, _wide:bool ) -> bool:
 	return true
+
+
+# The sum sits under the phase rows, in the same columns as each phase.
+func _show_total( report:RunReport ) -> void:
+	add_custom_control( PhaseRow.new( "Total", report.duration, false ) )
 
 
 func _show( entry:Dictionary ) -> void:

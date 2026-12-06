@@ -11,6 +11,9 @@ extends Resource
 ## Status word from the run.
 @export var status:String = ""
 
+## Sum of the phase durations, in seconds.
+@export var duration:float = 0.0
+
 ## Hook scripts that ran, in install order. Empty when no hook ran.
 @export var hooks:PackedStringArray = PackedStringArray()
 
@@ -53,6 +56,7 @@ static func from_run( script_path:String, launch_name:String, run:Object ) -> Ru
 				&"code": _whole( phase.get( &"code", OK ) ),
 			} )
 			clock += duration
+	report.duration = clock
 
 	var log_text:String = str( run.get( &"output_text" ) )
 	if log_text != "":
