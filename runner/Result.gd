@@ -52,8 +52,14 @@ var extra:Dictionary = {}
 ## Log lines. Decisions do not read these.
 var output:Array[String] = []
 
-## Hook blocks. Each entry is [code]name[/code] and [code]text[/code].
+## Hook blocks. Each entry is [code]name[/code] and [code]text[/code]. [code]trace[/code] is optional.
 var sections:Array = []
+
+## Phases that started, in [enum CaseSession.Phase] order. [code]name[/code], [code]duration[/code], [code]code[/code].
+var phases:Array = []
+
+## Hook scripts that ran, in install order.
+var hooks:PackedStringArray = PackedStringArray()
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -159,6 +165,8 @@ func to_dict() -> Dictionary:
 		&"extra": extra.duplicate( true ),
 		&"output": lines,
 		&"sections": sections.duplicate( true ),
+		&"phases": phases.duplicate( true ),
+		&"hooks": hooks,
 	}
 
 
@@ -194,5 +202,16 @@ static func from_dict( raw:Dictionary ) -> TR_Result:
 	var blocks:Variant = raw.get( &"sections", [] )
 	if blocks is Array:
 		row.sections = blocks
+
+	var phase_rows:Variant = raw.get( &"phases", [] )
+	if phase_rows is Array:
+		row.phases = phase_rows
+
+	var hook_rows:Variant = raw.get( &"hooks", [] )
+	if hook_rows is Array:
+		var names:PackedStringArray = PackedStringArray()
+		for item:Variant in hook_rows:
+			var _added:bool = names.append( str( item ) )
+		row.hooks = names
 
 	return row

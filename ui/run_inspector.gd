@@ -4,13 +4,46 @@ extends EditorInspectorPlugin
 const RunReport = preload( "res://addons/enetheru.test-runner/ui/run_report.gd" )
 
 
-## Opens the trace for the inspected run. Shown only when that run captured one.
+## One row of the timeline. The name stays left. The duration stays right.
+class PhaseRow extends HBoxContainer:
+	func _init( phase_name:String, duration:float ) -> void:
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var theme:Theme = EditorInterface.get_editor_theme()
+		var name_label:Label = Label.new()
+		name_label.text = phase_name
+		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_label.add_theme_color_override( &"font_color", theme.get_color( &"font_disabled_color", &"Editor" ) )
+		add_child( name_label )
+		var time_label:Label = Label.new()
+		time_label.text = "%.3f s" % duration
+		time_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		add_child( time_label )
+
+
+## Wrapped text under a short caption.
+class Block extends VBoxContainer:
+	func _init( caption:String, value:String ) -> void:
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var theme:Theme = EditorInterface.get_editor_theme()
+		var name_label:Label = Label.new()
+		name_label.text = caption
+		name_label.add_theme_color_override( &"font_color", theme.get_color( &"font_disabled_color", &"Editor" ) )
+		add_child( name_label )
+		var body:Label = Label.new()
+		body.text = value
+		body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		add_child( body )
+
+
+## Opens the trace named by a tracy-capture entry.
 class OpenTrace extends Button:
 	var _path:String = ""
 
 	func _init( path:String ) -> void:
 		_path = path
 		text = "Open trace"
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var err:int = pressed.connect( _open )
 		if err != OK:
 			push_error( "run_inspector: Open trace connect failed (%s)" % error_string( err ) )
@@ -23,24 +56,58 @@ class OpenTrace extends Button:
 
 
 func _can_handle( object:Object ) -> bool:
-	if object == null or object.get_script() != RunReport:
-		return false
-	return str( object.get( &"trace_path" ) ) != ""
+	return object != null and object.get_script() == RunReport
 
 
-func _parse_property(object: Object, _type: Variant.Type, name: String, _hint_type: PropertyHint, _hint_string: String, _usage_flags: int, _wide: bool) -> bool:
-	match name:
-		&"trace_path":
-			_add_open_trace_button( object as RunReport )
-			return true
-	return false
-
-
-func _add_open_trace_button( report:RunReport ) -> void:
-	if FileAccess.file_exists( report.trace_path ):
-		add_custom_control( OpenTrace.new( report.trace_path ) )
+func _parse_begin( object:Object ) -> void:
+	var report:RunReport = object as RunReport
+	if report == null:
 		return
 
-	var missing:Label = Label.new()
-	missing.text = "Trace missing"
-	add_custom_control( missing )
+	if report.case_path != "":
+		add_custom_control( Block.new( "Case", report.case_path ) )
+	if not report.hooks.is_empty():
+		var names:PackedStringArray = PackedStringArray()
+		for path:String in report.hooks:
+			names.append( path.get_file() )
+		add_custom_control( Block.new( "Hooks", ", ".join( names ) ) )
+
+	for item:Variant in report.time_order():
+		if item is Dictionary:
+			var entry:Dictionary = item
+			_show( entry )
+
+
+func _parse_property( _object:Object, _type:Variant.Type, _name:String, _hint_type:PropertyHint, _hint_string:String, _usage_flags:int, _wide:bool ) -> bool:
+	return true
+
+
+func _show( entry:Dictionary ) -> void:
+	var id:String = str( entry.get( &"id", "" ) )
+	var info:Dictionary = {}
+	var stored:Variant = entry.get( &"info", {} )
+	if stored is Dictionary:
+		info = stored
+	var duration:float = RunReport._number( entry.get( &"duration", 0.0 ) )
+
+	match id:
+		"phase":
+			add_custom_control( PhaseRow.new( str( info.get( &"name", "phase" ) ), duration ) )
+		"log":
+			add_custom_control( Block.new( "Log", str( info.get( &"text", "" ) ) ) )
+		"tracy-capture":
+			var text:String = str( info.get( &"text", "" ) )
+			if text != "":
+				add_custom_control( Block.new( "tracy-capture", text ) )
+			var trace:String = str( info.get( &"trace", "" ) )
+			if trace == "":
+				return
+			if FileAccess.file_exists( trace ):
+				add_custom_control( OpenTrace.new( trace ) )
+				return
+			add_custom_control( Block.new( "Trace", "Trace missing" ) )
+		_:
+			var text:String = str( info.get( &"text", "" ) )
+			if text == "":
+				text = str( info )
+			add_custom_control( Block.new( id, text ) )

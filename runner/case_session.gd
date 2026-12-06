@@ -254,6 +254,9 @@ var _errors:Logger
 ## Hook blocks from [method TR_Hook._section]. Each entry is [code]name[/code] and [code]text[/code].
 var sections:Array = []
 
+## Hook scripts that ran, in install order. Filled before the hooks are dropped.
+var used_hooks:PackedStringArray = PackedStringArray()
+
 ## Hook failures. [code]hook_pre[/code] and [code]hook_post[/code].
 var extra:Dictionary = {}
 
@@ -791,9 +794,34 @@ func _take_errors() -> void:
 ## Fields the hosts share.
 func record() -> TR_Result:
 	_take_errors()
-	return TR_Result.from_run(
+	var row:TR_Result = TR_Result.from_run(
 			status, runcode, host, flavour, hint, case_path,
 			output, sections, extra, reason )
+	row.phases = _phase_rows()
+	row.hooks = used_hooks.duplicate()
+	return row
+
+
+# One row per phase that started. Order is [enum Phase].
+func _phase_rows() -> Array:
+	var rows:Array = []
+	for phase:int in Phase.values():
+		if phase >= _phase_started.size() or not _phase_started[ phase ]:
+			continue
+		var key:Variant = Phase.find_key( phase )
+		var name:String = str( key ) if key != null else str( phase )
+		var duration:float = 0.0
+		if phase < _phase_msec.size():
+			duration = _phase_msec[ phase ]
+		var code:int = OK
+		if phase < _phase_err.size():
+			code = _phase_err[ phase ]
+		rows.append( {
+			&"name": name,
+			&"duration": duration,
+			&"code": code,
+		} )
+	return rows
 
 #endregion Run
 
@@ -1494,6 +1522,11 @@ func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> int:
 # A hook may hold this session. Sections and the card are taken first, then both sides of that link are dropped.
 func _release_hooks() -> void:
 	_collect_sections()
+	used_hooks = PackedStringArray()
+	for hook:TR_Hook in hooks:
+		var scr:Script = hook.get_script()
+		if scr != null and scr.resource_path != "":
+			var _added:bool = used_hooks.append( scr.resource_path )
 	_fill_card()
 	# A hook may hold this session. Dropping both sides breaks that cycle.
 	for hook:TR_Hook in hooks:

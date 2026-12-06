@@ -35,7 +35,6 @@ var _description_open:bool = false
 
 const CaseSession = preload( "uid://blrcpfnrs606p" )
 const Icons = preload( "res://addons/enetheru.test-runner/res/icons.tres" )
-const RunReport = preload( "res://addons/enetheru.test-runner/ui/run_report.gd" )
 const LaunchReport = preload( "res://addons/enetheru.test-runner/ui/launch_report.gd" )
 
 const ICON_SIZE:Vector2i = Vector2i( 24, 24 )
@@ -44,20 +43,27 @@ const ICON_SIZE:Vector2i = Vector2i( 24, 24 )
 class Run extends RefCounted:
 	var kind_id:int = -1
 	var status:String = ""
-	var log:String = ""
+	var output_text:String = ""
 	var running:bool = false
 	var sections:Array = []
+	var phases:Array = []
+	var hook_scripts:PackedStringArray = PackedStringArray()
 	var hooks:VBoxContainer
 	var refresh:Callable = Callable()
 
 	func set_content( next_status:String, text:String ) -> void:
 		status = next_status
-		log = text
+		output_text = text
 		if refresh.is_valid():
 			refresh.call()
 
 	func set_sections( rows:Array ) -> void:
 		sections = rows.duplicate( true )
+
+	func take( row:TR_Result ) -> void:
+		set_sections( row.sections )
+		phases = row.phases.duplicate( true )
+		hook_scripts = row.hooks.duplicate()
 
 	func set_running( on:bool ) -> void:
 		running = on
@@ -68,7 +74,7 @@ class Run extends RefCounted:
 		return status
 
 	func log_text() -> String:
-		return log
+		return output_text
 
 	func hook_slot() -> Control:
 		return hooks
@@ -477,7 +483,7 @@ func _layout_sheet() -> void:
 
 	var col_count:int = _headings.size()
 	var col_w:PackedFloat32Array = PackedFloat32Array()
-	col_w.resize( col_count )
+	var _col_resize:int = col_w.resize( col_count )
 	for index:int in col_count:
 		var column_w:float = _headings[ index ].get_combined_minimum_size().x
 		for row_index:int in _cell_rows.size():
@@ -492,7 +498,7 @@ func _layout_sheet() -> void:
 		header_h = maxf( header_h, heading.get_combined_minimum_size().y )
 
 	var row_h:PackedFloat32Array = PackedFloat32Array()
-	row_h.resize( _launch_rows.size() )
+	var _row_resize:int = row_h.resize( _launch_rows.size() )
 	for row_index:int in _launch_rows.size():
 		var height:float = _launch_rows[ row_index ].get_combined_minimum_size().y
 		var cells:Array = _cell_rows[ row_index ]
@@ -655,22 +661,8 @@ func _on_run_chosen( kind_id:int, run:Run ) -> void:
 	if not Engine.is_editor_hint():
 		return
 
-	var report:RunReport = RunReport.new()
-	report.case_path = _script_path
-	report.launch = _kind_title( kind_id )
-	report.status = run.status_word()
-	report.log = run.log_text()
-	for block:Variant in run.sections:
-		if not block is Dictionary:
-			continue
-		var row:Dictionary = block
-		if str( row.get( &"name", "" ) ) != "tracy-capture":
-			continue
-		report.capture = str( row.get( &"text", "" ) )
-		report.trace_path = str( row.get( &"trace", "" ) )
-	report.resource_name = report.launch
-	if report.status != "":
-		report.resource_name = "%s %s" % [ report.launch, report.status ]
+	var report:RunReport = RunReport.from_run(
+			_script_path, _kind_title( kind_id ), run )
 	EditorInterface.inspect_object( report, "", true )
 
 
