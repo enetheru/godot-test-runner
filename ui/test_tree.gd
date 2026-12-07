@@ -846,7 +846,7 @@ func _file_by_path_under( item:TreeItem, path:String ) -> TreeItem:
 	return null
 
 
-## Drop cached host marks so a saved NEEDS_TREE is read again.
+## Drop cached host marks so a saved [method TR_Case.features] mask is read again.
 func drop_kind_cache() -> void:
 	_row_kind.clear()
 
@@ -869,11 +869,12 @@ func _row_flags( path:String ) -> int:
 		flags |= RowKind.CASE
 		if loaded is Script:
 			var scr:Script = loaded
-			if CaseSession.script_flag( scr, "NEEDS_TREE" ):
+			var mask:int = CaseSession.script_features( scr )
+			if (mask & TR_Case.Flags.NEEDS_TREE) != 0:
 				flags |= RowKind.TREE
-			if CaseSession.script_flag( scr, "EDITOR_ONLY" ):
+			if (mask & TR_Case.Flags.EDITOR_ONLY) != 0:
 				flags |= RowKind.EDITOR
-			if CaseSession.script_flag( scr, "PLAY_ONLY" ):
+			if (mask & TR_Case.Flags.PLAY_ONLY) != 0:
 				flags |= RowKind.PLAY
 
 	_row_kind[path] = flags

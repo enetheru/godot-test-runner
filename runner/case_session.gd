@@ -887,7 +887,8 @@ static func script_const( scr:Script, key:String, fallback:Variant ) -> Variant:
 	return fallback
 
 
-## Case flags are bool constants. Anything else is not set.
+## A bool constant on the case script, such as [code]OWN_PROCESS[/code].
+## [method TR_Case.features] is not one of these. Anything other than a bool is not set.
 static func script_flag( scr:Script, key:String ) -> bool:
 	var found:Variant = script_const( scr, key, false )
 	if found is bool:
@@ -895,6 +896,20 @@ static func script_flag( scr:Script, key:String ) -> bool:
 		return flag
 
 	return false
+
+
+## [method TR_Case.features] on [param scr]. A missing script requires nothing.
+static func script_features( scr:Script ) -> int:
+	if scr == null:
+		return 0
+
+	var found:Variant = scr.call( &"features" )
+	assert( found is int )
+	if found is int:
+		var mask:int = found
+		return mask
+
+	return 0
 
 
 ## True when [param path] declares [code]OWN_PROCESS[/code].
@@ -971,8 +986,9 @@ static func launch_host( id:Launch ) -> Host:
 
 
 ## True when [param id] may run a row with these marks.
-## Editor runs any row. A strategy runs on every other host. [code]EDITOR_ONLY[/code]
-## stays on the editor. Headless also refuses [code]NEEDS_TREE[/code].
+## The editor runs any row. A strategy runs on every other host.
+## [constant TR_Case.Flags.EDITOR_ONLY] stays on the editor.
+## The script host also refuses [constant TR_Case.Flags.NEEDS_TREE].
 static func launch_allows( id:Launch, is_case:bool, is_strategy:bool, needs_tree:bool, editor_only:bool ) -> bool:
 	var which:CaseSession.Host = launch_host( id )
 	if which == Host.EDITOR:
@@ -1113,19 +1129,20 @@ func _open( case:TR_Case ) -> bool:
 	and _budget_timer == null:
 		return _deny( "no clock" )
 
-	if script_flag( scr, "EDITOR_ONLY" ) \
+	var mask:int = script_features( scr )
+	if (mask & TR_Case.Flags.EDITOR_ONLY) != 0 \
 	and host != Host.EDITOR:
 		return _deny( "editor_only" )
 
-	if script_flag( scr, "PLAY_ONLY" ) \
+	if (mask & TR_Case.Flags.PLAY_ONLY) != 0 \
 	and host != Host.PLAY:
 		return _deny( "play_only" )
 
-	if script_flag( scr, "NEEDS_MAIN_SCENE" ) \
+	if (mask & TR_Case.Flags.NEEDS_MAIN_SCENE) != 0 \
 	and not main_scene_started:
 		return _deny( "needs_main_scene" )
 
-	if script_flag( scr, "NEEDS_TREE" ) \
+	if (mask & TR_Case.Flags.NEEDS_TREE) != 0 \
 	and scene_tree == null:
 		return _deny( "needs_tree" )
 
@@ -1630,7 +1647,7 @@ func _close() -> void:
 	_loop_deadline_msec = 0
 
 
-# [code]NEEDS_MAIN_SCENE[/code] can only be judged once the tree's current scene is known.
+# Flags.NEEDS_MAIN_SCENE can only be judged once the tree's current scene is known.
 func _note_main_scene() -> void:
 	main_scene_started = false
 	if scene_tree == null \

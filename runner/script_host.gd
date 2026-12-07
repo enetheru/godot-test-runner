@@ -2,7 +2,8 @@ extends MainLoop
 
 ## Script host. Point `-s` here, and pass case paths after `--`.
 ##
-## This process has a loop and no scene tree. A case marked `NEEDS_TREE`
+## This process has a loop and no scene tree. A case whose
+## [method TR_Case.features] mask includes [code]NEEDS_TREE[/code]
 ## is refused before its body starts.
 ##
 ## [signal iterated] fires at the start of each later turn, after the

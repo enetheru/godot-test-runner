@@ -15,17 +15,13 @@ extends RefCounted
 ## `@tool` is only the editor's permission to call the body. Without it the
 ## editor builds a placeholder and the session refuses the case.
 ##[br][br]
-## A case that needs a different host declares that as a constant the
-## session can read:
-## NEEDS_TREE
-## EDITOR_ONLY
-## PLAY_ONLY
-## NEEDS_MAIN_SCENE
-## NATIVE
-## BUDGET_S. Absent means no, empty, or five seconds.
-## [code]OWN_PROCESS[/code] asks the launcher for a fresh executable.
-## Absent means this case shares the executable. The session and its
-## hooks still belong to this case alone. [method _title] is
+## A case that needs a different host overrides [method features] and
+## returns bits from [enum Flags]. No bits means every host can run it.
+## [code]NATIVE[/code] names a native class to instantiate instead of
+## this script. [code]config[/code] carries [code]budget_s[/code]. Absent
+## means five seconds. [code]OWN_PROCESS[/code] asks the launcher for a
+## fresh executable. Absent means this case shares the executable. The
+## session and its hooks still belong to this case alone. [method _title] is
 ## the name on the result card. Empty lets the card use the script path
 ## without its extension.
 ## [method _description] is the text the result card header opens. The
@@ -44,14 +40,24 @@ const CaseSession = preload("uid://blrcpfnrs606p")
 
 const Status = CaseSession.Status
 
-## FIXME, needs docstring
+## Host requirements. [method features] returns a combination of these bits.
+## An empty mask means every host can run the case.
 enum Flags {
-	NEEDS_TREE, ## FIXME, needs docstring
-	EDITOR_ONLY,## FIXME, needs docstring
-	PLAY_ONLY,## FIXME, needs docstring
-	NEEDS_MAIN_SCENE,## FIXME, needs docstring
-	NATIVE,## FIXME, needs docstring
-	BUDGET_S,## FIXME, needs docstring
+	## The body uses a node, [code]process_frame[/code], or another signal only a scene tree emits.
+	## The script host refuses the case. The editor and every play flavour can run it.
+	NEEDS_TREE = 1 << 0,
+
+	## The body calls [EditorInterface] or another editor singleton.
+	## Play and the script host refuse the case.
+	EDITOR_ONLY = 1 << 1,
+
+	## The body runs on a game scene tree.
+	## The editor and the script host refuse the case.
+	PLAY_ONLY = 1 << 2,
+
+	## The body assumes the project main scene is the current scene.
+	## Any other scene, and the script host, refuse the case.
+	NEEDS_MAIN_SCENE = 1 << 3,
 }
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -112,3 +118,16 @@ func _setup() -> int:
 ## FIXME, needs docstring
 func _cleanup() -> int:
 	return OK
+
+
+#                 ███████ ████████  █████  ████████ ██  ██████                 #
+#                 ██         ██    ██   ██    ██    ██ ██                      #
+#                 ███████    ██    ███████    ██    ██ ██                      #
+#                      ██    ██    ██   ██    ██    ██ ██                      #
+#                 ███████    ██    ██   ██    ██    ██  ██████                 #
+func                        __________STATIC_________              ()->void:pass
+
+## Bits from [enum Flags] this case requires.
+## A subclass replaces the whole mask. The base mask is empty.
+static func features() -> int:
+	return 0
