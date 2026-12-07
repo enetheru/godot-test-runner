@@ -58,8 +58,11 @@ var is_running:bool = false
 ## Last batch payload. Command Server reads this.
 var last_results:Dictionary = {}
 
-# [method halt] sets this. [method process_selection] reads it between scripts.
+# [method halt] sets this. Open runs read it between scripts.
 var _halt_selection:bool = false
+
+# Open runs. The first and the last emit the selection signals.
+var _selection_depth:int = 0
 
 ## Log written beside [member last_results]. Empty until a run finishes.
 var last_log_path:String = ""
@@ -97,11 +100,43 @@ signal test_finished( path:String, row:TR_Result, info_text:String )
 ## A play or headless batch wrote its report. The paths are the cases in that batch.
 signal host_batch( kind_id:int, paths:PackedStringArray )
 
-## [method process_selection] started.
+## A run opened. Panels show Cancel.
 signal selection_started
 
-## [method process_selection] finished. True when the walk stopped early.
+## Cancel was pressed. The current script is still finishing. Panels show Cancelling.
+signal selection_halted
+
+## The last run closed. True when it stopped early. Panels show Play.
 signal selection_finished( stopped:bool )
+
+
+#             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
+#             ██      ██    ██ ██      ████   ██    ██    ██                   #
+#             █████   ██    ██ █████   ██ ██  ██    ██    ███████              #
+#             ██       ██  ██  ██      ██  ██ ██    ██         ██              #
+#             ███████   ████   ███████ ██   ████    ██    ███████              #
+func                        __________EVENTS_________              ()->void:pass
+
+func _on_opts_lvl() -> void:
+	_take_lvl()
+
+
+#      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
+#     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
+#     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
+#     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
+#      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
+func                        ________OVERRIDES________              ()->void:pass
+
+func _enter_tree() -> void:
+	_listen_opts()
+	_take_lvl()
+
+
+func _exit_tree() -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts != null and opts.changed.is_connected( _on_opts_lvl ):
+		opts.changed.disconnect( _on_opts_lvl )
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -127,41 +162,6 @@ func set_lvl( level:int ) -> void:
 	if opts != null and opts.lvl != level:
 		opts.lvl = level
 
-
-func _enter_tree() -> void:
-	_listen_opts()
-	_take_lvl()
-
-
-func _exit_tree() -> void:
-	var opts:TR_Opts = TR_Opts.shared()
-	if opts != null and opts.changed.is_connected( _on_opts_lvl ):
-		opts.changed.disconnect( _on_opts_lvl )
-
-
-func _listen_opts() -> void:
-	var opts:TR_Opts = TR_Opts.shared()
-	if opts == null:
-		return
-	if opts.changed.is_connected( _on_opts_lvl ):
-		return
-
-	var err:int = opts.changed.connect( _on_opts_lvl )
-	if err != OK:
-		push_error( "service: opts connect failed (%s)" % error_string( err ) )
-
-
-func _on_opts_lvl() -> void:
-	_take_lvl()
-
-
-func _take_lvl() -> void:
-	var opts:TR_Opts = TR_Opts.shared()
-	if opts == null or lvl == opts.lvl:
-		return
-
-	lvl = opts.lvl
-	flags_changed.emit()
 
 
 ## Rescan case folders and hook folders, then refresh [member case_scan] and [member groups].
@@ -243,19 +243,58 @@ func launch(
 			after_batch:Callable = Callable(),
 			editor_rows:Callable = Callable(),
 			should_halt:Callable = Callable() ) -> bool:
+	begin_selection()
+	var stopped:bool = false
 	if id == CaseSession.Launch.EDITORSCRIPT:
 		CaseSession.clear_report()
 		OS.set_environment( CaseSession.REPORT_ENV, CaseSession.report_file() )
-		var stopped:bool = await _editor_rows( paths, editor_rows )
+		stopped = await _editor_rows( paths, editor_rows )
 		OS.unset_environment( CaseSession.REPORT_ENV )
-		return stopped
+	else:
+		stopped = await HostLaunch.walk( id, paths, _host_batch.bind( should_halt ), _finish_batch.bind( after_batch ), should_halt )
+	if _halt_selection:
+		stopped = true
+	end_selection( stopped )
+	return stopped
 
-	return await HostLaunch.walk( id, paths, _host_batch.bind( should_halt ), _finish_batch.bind( after_batch ), should_halt )
+
+## True while a run is open.
+func selection_active() -> bool:
+	return _selection_depth > 0
 
 
-## Stop [method process_selection] after the script already running.
+## True after Cancel, while that run is still finishing.
+func is_halting() -> bool:
+	return _selection_depth > 0 and _halt_selection
+
+
+## Open a run. The first one emits [signal selection_started].
+func begin_selection() -> void:
+	var opened:bool = _selection_depth == 0
+	_selection_depth += 1
+	if opened:
+		_halt_selection = false
+		selection_started.emit()
+
+
+## Close a run opened with [method begin_selection]. The last one emits [signal selection_finished].
+func end_selection( stopped:bool ) -> void:
+	if _selection_depth <= 0:
+		return
+	_selection_depth -= 1
+	if _selection_depth > 0:
+		return
+	var halted:bool = stopped or _halt_selection
+	_halt_selection = false
+	selection_finished.emit( halted )
+
+
+## Stop the open run after the script already running. Panels show Cancelling.
 func halt() -> void:
+	if _selection_depth <= 0 or _halt_selection:
+		return
 	_halt_selection = true
+	selection_halted.emit()
 
 
 ## Run one editor script. [signal test_started] and [signal test_finished] carry the UI.
@@ -274,8 +313,7 @@ func process_test( script_path:String ) -> void:
 
 ## Run each path. True when [method halt] stopped the walk early.
 func process_selection( paths:PackedStringArray ) -> bool:
-	_halt_selection = false
-	selection_started.emit()
+	begin_selection()
 	var stopped:bool = false
 	for script_path:String in paths:
 		if _halt_selection:
@@ -284,7 +322,9 @@ func process_selection( paths:PackedStringArray ) -> bool:
 
 		await process_test( script_path )
 
-	selection_finished.emit( stopped )
+	if _halt_selection:
+		stopped = true
+	end_selection( stopped )
 	return stopped
 
 
@@ -506,6 +546,27 @@ func format_results_reply( results:Dictionary, heading:String = "TESTS_RUN compl
 #       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
+
+func _listen_opts() -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
+		return
+	if opts.changed.is_connected( _on_opts_lvl ):
+		return
+
+	var err:int = opts.changed.connect( _on_opts_lvl )
+	if err != OK:
+		push_error( "service: opts connect failed (%s)" % error_string( err ) )
+
+
+func _take_lvl() -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null or lvl == opts.lvl:
+		return
+
+	lvl = opts.lvl
+	flags_changed.emit()
+
 
 func _runner() -> Node:
 	var found:Node = get_node_or_null( ^"Runner" )

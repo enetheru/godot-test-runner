@@ -35,17 +35,6 @@ var slot: EditorContextMenuPlugin.ContextMenuSlot = EditorContextMenuPlugin.CONT
 ## The argument is the picked case paths. Empty means [method _run_editor].
 var editor_runner: Callable
 
-## Called with true while at least one set is walking.
-static var set_changed: Callable
-
-# A walking set writes these.
-
-## True when the current set should stop after the script already running.
-static var halt_set: bool = false
-
-## How many case sets are walking. The panel reads this for the Run button.
-static var set_count: int = 0
-
 # The popup fills these.
 
 # Paths the popup was built for.
@@ -120,18 +109,6 @@ func _popup_menu( paths: PackedStringArray ) -> void:
 #         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
 func                        _________METHODS_________              ()->void:pass
 
-static func begin_set() -> void:
-	set_count += 1
-	_emit_set_changed()
-
-
-static func end_set() -> void:
-	set_count = maxi( set_count - 1, 0 )
-	if set_count == 0:
-		halt_set = false
-	_emit_set_changed()
-
-
 func make_run_menu( paths: PackedStringArray, title: String = "" ) -> PopupMenu:
 	var cases := _case_paths_in( paths )
 	if cases.is_empty():
@@ -180,7 +157,7 @@ func launch( id: int, paths: PackedStringArray, after_batch: Callable = Callable
 
 	var svc: ServiceScript = found
 	var rows: Callable = editor_runner if editor_runner.is_valid() else _run_editor
-	return await svc.launch( id, paths, after_batch, rows, _should_halt )
+	return await svc.launch( id, paths, after_batch, rows, svc.is_halting )
 
 
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
@@ -222,11 +199,10 @@ func _editor_item_menu( title: String ) -> PopupMenu:
 
 
 func _run_editor( paths: PackedStringArray ) -> bool:
-	begin_set()
 	var turn := StrategySession.Turn.new()
 	turn.host = CaseSession.Host.EDITOR
 	turn.tree = EditorInterface.get_base_control().get_tree()
-	turn.should_stop = _halted
+	turn.should_stop = _should_halt
 	for path: String in paths:
 		turn.add_path( path )
 
@@ -236,13 +212,7 @@ func _run_editor( paths: PackedStringArray ) -> bool:
 
 	turn.arm()
 	await turn.idle
-	var stopped: bool = halt_set
-	end_set()
-	return stopped
-
-
-func _halted() -> bool:
-	return halt_set
+	return _should_halt()
 
 
 func _on_editor_row( row: TR_Result ) -> void:
@@ -251,13 +221,12 @@ func _on_editor_row( row: TR_Result ) -> void:
 	row.show()
 
 
-static func _emit_set_changed() -> void:
-	if set_changed.is_valid():
-		set_changed.call( set_count > 0 )
-
-
 func _should_halt() -> bool:
-	return halt_set
+	var found: Node = ServiceScript.editor_service()
+	if not found is ServiceScript:
+		return false
+	var svc: ServiceScript = found
+	return svc.is_halting()
 
 
 func _case_paths_in( paths: PackedStringArray ) -> PackedStringArray:

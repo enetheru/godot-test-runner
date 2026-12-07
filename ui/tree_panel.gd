@@ -62,11 +62,8 @@ var _should_halt:Callable = Callable()
 # True while this panel is already launching.
 var _busy:bool = false
 
-# Walks inside process_selection. The menu counter can hit zero early.
-var _walks:int = 0
-
-# Cancel for this panel's walk. The case menu keeps its own halt flag.
-var _halt_walk:bool = false
+# True while this panel is holding its marks for an open run.
+var _marks_locked:bool = false
 
 # TESTS_RUN play stops the next host after the first miss.
 var _break_on_fail:bool = false
@@ -190,44 +187,9 @@ func _on_nothing_selected() -> void:
 	_queue_marks()
 
 
-# Remember the file from this click. The settle runs once the tree has finished the gesture.
-func _note_choice( item:TreeItem ) -> void:
-	if item != null and _tree.is_file_item( item ):
-		_pending_choice = _tree.row_path( item )
-
-
-# One gesture emits several selection signals. Settle them together.
-func _queue_marks() -> void:
-	if _restoring or _choice_queued:
-		return
-
-	_choice_queued = true
-	_settle_marks.call_deferred()
-
-
-# Publish the marks, or put the run's marks back and still report the file that was clicked.
-func _settle_marks() -> void:
-	_choice_queued = false
-	if _restoring:
-		_pending_choice = ""
-		return
-
-	var path:String = _pending_choice
-	_pending_choice = ""
-	if _walks > 0:
-		_restore_locked()
-		if path != "":
-			row_chosen.emit( path )
-		return
-
-	_emit_selection()
-	if path != "":
-		row_chosen.emit( path )
-
-
 # One file, one run kind. EditorScript walks the row. The other kinds launch.
 func _on_run_requested( item:TreeItem, kind_id:int ) -> void:
-	if _busy or CaseMenu.set_count > 0:
+	if _busy or _run_active():
 		return
 
 	if not _tree.is_file_item( item ):
@@ -294,35 +256,22 @@ func                        __Tool_events____________              ()->void:pass
 
 # Play starts the checked hosts. A second press cancels after the current script.
 func _on_run_pressed() -> void:
-	var active:bool = walking()
-	if active or CaseMenu.set_count > 0:
-		var stopping:bool = cancelling() or CaseMenu.halt_set
-		if stopping:
+	if _run_active():
+		if _run_halting():
 			return
-		if active:
-			request_halt()
-		if CaseMenu.set_count > 0:
-			CaseMenu.halt_set = true
+		_service.halt()
 		# The open case may be waiting out its own timer. Leave that case now.
 		CaseSession.stop_live()
-		if is_instance_valid( _service ):
-			_service.halt()
 		# The command flag is cleared here. The walk may still be leaving.
 		_release_run()
-		_apply_run_button()
 		return
 
 	await launch( _checked_run_ids() )
 
 
-# The case menu can be running a set while this panel is idle.
-func _on_set_changed( _active:bool ) -> void:
-	_apply_run_button()
-
-
 # Discovery lives on the service. The tree follows tests_reloaded.
 func _on_reload_pressed() -> void:
-	if _walks > 0:
+	if _run_active():
 		return
 
 	if is_instance_valid( _service ):
@@ -367,22 +316,19 @@ func _on_case_folders_changed() -> void:
 		_service.reload()
 
 
-# This panel's walk count is separate from the menu counter, which can hit zero early.
+# The service opened a run. Hold the marks and show Cancel.
 func _on_selection_started() -> void:
-	if _walks == 0:
-		_locked_paths = _marked_file_paths()
-		marks_held.emit( true )
-	_walks += 1
-	CaseMenu.begin_set()
+	_sync_run()
 
 
-# The last walk clears this panel's halt. The menu ends its own set.
+# Cancel was pressed. The button shows Cancelling until the run closes.
+func _on_selection_halted() -> void:
+	_sync_run()
+
+
+# The last run closed. Release the marks and show Play.
 func _on_selection_finished( _stopped:bool ) -> void:
-	_walks = maxi( _walks - 1, 0 )
-	if _walks == 0:
-		_halt_walk = false
-		marks_held.emit( false )
-	CaseMenu.end_set()
+	_sync_run()
 
 
 # EditorScript has no host batch. The row has to show running when the service starts it.
@@ -434,8 +380,8 @@ func _ready() -> void:
 	_play_icon = _run_btn.icon
 	_bind_tools()
 	_build_run_kinds()
-	CaseMenu.set_changed = _on_set_changed
-	_on_set_changed( CaseMenu.set_count > 0 )
+	if not is_instance_valid( _service ):
+		_bind_editor_service.call_deferred()
 	_connect( _filter.filter_changed, _on_filter_changed, "filter_changed" )
 	_connect( _tree.run_requested, _on_run_requested, "run_requested" )
 	_connect( _tree.context_menu_requested, _on_context_menu_requested, "context_menu_requested" )
@@ -452,9 +398,6 @@ func _exit_tree() -> void:
 	if opts != null:
 		_disconnect( opts.changed, _on_case_folders_changed )
 
-	if CaseMenu.set_changed == _on_set_changed:
-		CaseMenu.set_changed = Callable()
-
 	if is_instance_valid( _run_kind ):
 		_disconnect( _run_kind.get_popup().index_pressed, _on_run_kind_index_pressed )
 
@@ -468,11 +411,16 @@ func                        _________METHODS_________              ()->void:pass
 
 ## The dock passes the shared service once this panel is ready.
 func bind_service( svc:Service ) -> void:
+	if not is_instance_valid( svc ):
+		var found:Node = Service.editor_service()
+		if found is Service:
+			svc = found as Service
 	if is_instance_valid( _service ):
 		_disconnect( _service.test_started, _on_test_started )
 		_disconnect( _service.test_finished, _on_test_finished )
 		_disconnect( _service.host_batch, _on_host_batch )
 		_disconnect( _service.selection_started, _on_selection_started )
+		_disconnect( _service.selection_halted, _on_selection_halted )
 		_disconnect( _service.selection_finished, _on_selection_finished )
 		_disconnect( _service.results_cleared, clear_run_marks )
 		_disconnect( _service.tests_reloaded, regenerate_tree )
@@ -485,17 +433,28 @@ func bind_service( svc:Service ) -> void:
 	_connect( svc.test_finished, _on_test_finished, "test_finished" )
 	_connect( svc.host_batch, _on_host_batch, "host_batch" )
 	_connect( svc.selection_started, _on_selection_started, "selection_started" )
+	_connect( svc.selection_halted, _on_selection_halted, "selection_halted" )
 	_connect( svc.selection_finished, _on_selection_finished, "selection_finished" )
 	_connect( svc.results_cleared, clear_run_marks, "results_cleared" )
 	_connect( svc.tests_reloaded, regenerate_tree, "tests_reloaded" )
 
 	if is_node_ready():
 		regenerate_tree()
+	_sync_run()
+
+
+# The main scene has no plugin service. Use the editor service once it exists.
+func _bind_editor_service() -> void:
+	if is_instance_valid( _service ):
+		return
+	var found:Node = Service.editor_service()
+	if found is Service:
+		bind_service( found as Service )
 
 
 ## Mark this case in the tree. [param additive] keeps the rows already marked.
 func select_case( path:String, additive:bool ) -> void:
-	if _walks > 0:
+	if _run_active():
 		return
 
 	var item:TreeItem = _file_for_path( path )
@@ -514,7 +473,7 @@ func select_case( path:String, additive:bool ) -> void:
 
 ## Run one case as [param kind_id]. Ignored while a walk is already going.
 func launch_case( path:String, kind_id:int ) -> void:
-	if _busy or CaseMenu.set_count > 0:
+	if _busy or _run_active():
 		return
 
 	var item:TreeItem = _file_for_path( path )
@@ -534,28 +493,18 @@ func                        __Walk___________________              ()->void:pass
 # │  \_/\_/\__,_|_|_\_\
 # ╰─────────────────────
 
-## True while a selection walk still has a script in progress.
-func walking() -> bool:
-	return _walks > 0
+# The service owns the run. This panel reads it.
+func _run_active() -> bool:
+	return is_instance_valid( _service ) and _service.selection_active()
 
 
-## True after Cancel, while the current script is still finishing.
-func cancelling() -> bool:
-	return _walks > 0 and _halt_walk
+func _run_halting() -> bool:
+	return is_instance_valid( _service ) and _service.is_halting()
 
 
-## Stop after the script that is already running.
-func request_halt() -> void:
-	if _walks <= 0:
-		return
-
-	_halt_walk = true
-	CaseMenu.halt_set = true
-
-
-# Play and headless stop on the menu flag. Run sets this panel's flag.
+# Play and headless stop when Cancel has been pressed.
 func _halt_requested() -> bool:
-	return _halt_walk or CaseMenu.halt_set
+	return _run_halting()
 
 #endregion Walk
 
@@ -588,12 +537,19 @@ func launch( kinds:Array, should_halt:Callable = Callable() ) -> void:
 		_busy = false
 		return
 
+	var stopped:bool = false
+	if is_instance_valid( _service ):
+		_service.begin_selection()
 	for kind_v:Variant in kinds:
 		var kind_id:int = kind_v
 		if _halted( should_halt ):
+			stopped = true
 			break
 		if await launch_kind( kind_id, files, should_halt ):
+			stopped = true
 			break
+	if is_instance_valid( _service ):
+		_service.end_selection( stopped )
 	_busy = false
 
 
@@ -604,23 +560,20 @@ func launch_kind( kind_id:int, files:Array, should_halt:Callable ) -> bool:
 		return false
 
 	if kind_id == CaseSession.Launch.EDITORSCRIPT:
-		_on_selection_started()
+		_service.begin_selection()
 		var editor_stopped:bool = await _walk_editor( files, should_halt )
-		_on_selection_finished( editor_stopped )
+		_service.end_selection( editor_stopped )
 		return editor_stopped
 
 	var paths:PackedStringArray = _tree.paths_for_kind( kind_id, files )
 	if paths.is_empty():
 		return false
 
-	_on_selection_started()
 	for path:String in paths:
 		_tree.remember( path, kind_id, TestTree.Mark.RUN )
 		_tree.repaint_path( path )
 
-	var stopped:bool = await _service.launch( kind_id, paths, Callable(), Callable(), should_halt )
-	_on_selection_finished( stopped )
-	return stopped
+	return await _service.launch( kind_id, paths, Callable(), Callable(), should_halt )
 
 
 ## Paths in the selection that can run as EditorScript.
@@ -690,7 +643,7 @@ func                        __Play_column____________              ()->void:pass
 ## Stops when a result is not a pass. [param on_done] receives the text.
 func run_play_set( paths:PackedStringArray, kind_ids:Array, on_done:Callable ) -> void:
 	var lines:Array = []
-	if _busy or CaseMenu.set_count > 0:
+	if _busy or _run_active():
 		_finish_play( on_done, "ERROR: test runner is already running" )
 		return
 
@@ -706,6 +659,9 @@ func run_play_set( paths:PackedStringArray, kind_ids:Array, on_done:Callable ) -
 			return
 		items.append( item )
 
+	var hold:bool = is_instance_valid( _service )
+	if hold:
+		_service.begin_selection()
 	_break_on_fail = true
 	for kind_v:Variant in kind_ids:
 		var kind_id:int = kind_v
@@ -725,11 +681,15 @@ func run_play_set( paths:PackedStringArray, kind_ids:Array, on_done:Callable ) -
 		if not _column_fail.is_empty():
 			_break_on_fail = false
 			_busy = false
+			if hold:
+				_service.end_selection( true )
 			_finish_play( on_done, "ERROR: TESTS_RUN play stopped\n" + "\n".join( lines ) )
 			return
 		if stopped:
 			_break_on_fail = false
 			_busy = false
+			if hold:
+				_service.end_selection( true )
 			_finish_play( on_done, "ERROR: TESTS_RUN play cancelled" )
 			return
 
@@ -738,6 +698,8 @@ func run_play_set( paths:PackedStringArray, kind_ids:Array, on_done:Callable ) -
 	var done:String = "OK: TESTS_RUN play complete"
 	if lines.size() > 0:
 		done = "OK: TESTS_RUN play complete\n" + "\n".join( lines )
+	if hold:
+		_service.end_selection( false )
 	_finish_play( on_done, done )
 
 
@@ -749,9 +711,9 @@ func _finish_play( on_done:Callable, text:String ) -> void:
 		on_done.call( text )
 
 
-# TESTS_RUN play stops on the menu flag. This panel's own halt stays out of that command.
+# TESTS_RUN play stops when Cancel has been pressed.
 func _menu_halt() -> bool:
-	return CaseMenu.halt_set
+	return _run_halting()
 
 
 # TESTS_RUN named every path. A path missing from the report is a miss.
@@ -827,7 +789,8 @@ func _watch_column( kind_id:int, paths:PackedStringArray, rows:Array[TR_Result] 
 		if by_path.has( path ):
 			row = by_path[path]
 		if _column_record( kind_id, path, row ):
-			CaseMenu.halt_set = true
+			if is_instance_valid( _service ):
+				_service.halt()
 			return
 
 
@@ -1018,6 +981,54 @@ func _disconnect( sig:Signal, method:Callable ) -> void:
 		sig.disconnect( method )
 
 
+# Remember the file from this click. The settle runs once the tree has finished the gesture.
+func _note_choice( item:TreeItem ) -> void:
+	if item != null and _tree.is_file_item( item ):
+		_pending_choice = _tree.row_path( item )
+
+
+# One gesture emits several selection signals. Settle them together.
+func _queue_marks() -> void:
+	if _restoring or _choice_queued:
+		return
+
+	_choice_queued = true
+	_settle_marks.call_deferred()
+
+
+# Publish the marks, or put the run's marks back and still report the file that was clicked.
+func _settle_marks() -> void:
+	_choice_queued = false
+	if _restoring:
+		_pending_choice = ""
+		return
+
+	var path:String = _pending_choice
+	_pending_choice = ""
+	if _run_active():
+		_restore_locked()
+		if path != "":
+			row_chosen.emit( path )
+		return
+
+	_emit_selection()
+	if path != "":
+		row_chosen.emit( path )
+
+
+# Marks stay put while a run is open. The button follows the service.
+func _sync_run() -> void:
+	var active:bool = _run_active()
+	if active and not _marks_locked:
+		_locked_paths = _marked_file_paths()
+		_marks_locked = true
+		marks_held.emit( true )
+	elif not active and _marks_locked:
+		_marks_locked = false
+		marks_held.emit( false )
+	_apply_run_button()
+
+
 #region Tools - The scene buttons and the host menu are connected here.
 #MARK: Tools
 func                        __Tools__________________              ()->void:pass
@@ -1115,8 +1126,8 @@ func _apply_run_button() -> void:
 	if not is_node_ready():
 		return
 
-	var active:bool = walking() or CaseMenu.set_count > 0
-	var halting:bool = active and ( cancelling() or CaseMenu.halt_set )
+	var active:bool = _run_active()
+	var halting:bool = _run_halting()
 
 	if _run_kind != null:
 		_run_kind.disabled = active
