@@ -10,8 +10,8 @@ extends Resource
 ##╰──────────────────|_|────────────
 ##[/codeblock]Run flags for the TestRunner dock.
 ##
-## [method shared] is [code]res/opts.tres[/code]. The settings helper
-## mirrors that resource with ProjectSettings.
+## [method shared] is [code]user://addons/test-runner/opts.tres[/code].
+## The settings helper mirrors that resource with ProjectSettings.
 
 const Self = preload("Opts.gd")
 
@@ -24,8 +24,11 @@ const DEFAULT_CASES_DIR:String = "res://tests"
 # Nested hook folders stop here. The same cap as the case walk.
 const _MAX_HOOK_SCAN_DEPTH:int = 32
 
-# Path inside the addon. [method shared] joins it to the plugin folder.
-const _OPTS_PATH:String = "res/opts.tres"
+# Saved options live in user data, outside the addon tree.
+const _OPTS_DIR:String = "user://addons/test-runner"
+
+# File name under [_OPTS_DIR].
+const _OPTS_PATH:String = "opts.tres"
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -134,15 +137,6 @@ func                        __Saved__________________              ()->void:pass
 # │|___/\__,_|\_/\___\__,_|
 # ╰─────────────────────────
 
-## Addon folder. This script lives in [code]runner/[/code], one level down.
-static func _addon_dir() -> String:
-	var here:String = Self.resource_path
-	if here.is_empty():
-		return ""
-
-	return here.get_base_dir().get_base_dir()
-
-
 static func shared() -> Self:
 	if is_instance_valid( _shared ):
 		return _shared
@@ -150,16 +144,16 @@ static func shared() -> Self:
 	return _shared
 
 
-## Load [param rel_path] from the addon folder. [param owner] is the script the file must use.
+## Load [param file_name] from [code]user://addons/test-runner[/code].
+## [param owner] is the script the file must use.
 ## [param current] is the cached resource. A missing file becomes [method GDScript.new].
-static func load_saved( current:Resource, rel_path:String, owner:GDScript ) -> Resource:
+static func load_saved( current:Resource, file_name:String, owner:GDScript ) -> Resource:
 	if current != null \
 	and is_instance_valid( current ):
 		return current
 
-	var root:String = _addon_dir()
-	var path:String = root.path_join( rel_path ) if not root.is_empty() else ""
-	var loaded:Resource = load( path ) if not path.is_empty() else null
+	var path:String = _OPTS_DIR.path_join( file_name )
+	var loaded:Resource = load( path ) if FileAccess.file_exists( path ) else null
 	if loaded != null \
 	and loaded.get_script() == owner:
 		return loaded

@@ -10,15 +10,15 @@ extends TR_HookOpts
 ##╰───────────────────────────────────────────
 ##[/codeblock]Settings for the Tracy capture hook.
 ##
-## [method shared] is [code]res/tracy_opts.tres[/code]. The settings helper
-## mirrors that resource while the hook script is in the options list.
+## [method shared] is [code]user://addons/test-runner/tracy_opts.tres[/code].
+## The settings helper mirrors that resource while the hook script is in the options list.
 
 const Self = preload("tracy_opts.gd")
 
 const PREFIX:String = "plugin/test_runner/hooks/tracy"
 
-# Path inside the addon. [method shared] joins it to the plugin folder.
-const _OPTS_PATH:String = "res/tracy_opts.tres"
+# File name under user://addons/test-runner.
+const _OPTS_PATH:String = "tracy_opts.tres"
 
 ## Engine bits for [member categories], in flag order.
 ## [constant Profiler.CATEGORY_CORE] is bit 10. [constant Profiler.CATEGORY_OPCODE] is bit 24.
