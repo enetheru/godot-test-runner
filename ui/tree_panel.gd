@@ -769,7 +769,7 @@ func _batch_rows( paths:PackedStringArray ) -> Array[TR_Result]:
 		var missing:TR_Result = TR_Result.new()
 		missing.path = path
 		missing.status = Status.FAIL
-		missing.runcode = CaseSession.TEST_FAILED
+		missing.runcode = FAILED
 		missing.reason = "No result."
 		rows.append( missing )
 	return rows
@@ -836,7 +836,7 @@ func _column_record( kind_id:int, path:String, row:TR_Result ) -> bool:
 	var kind_name:String = _play_kind_name( kind_id )
 	var passed:bool = row != null \
 			and row.status == Status.PASS \
-			and row.runcode == CaseSession.TEST_OK
+			and row.runcode == OK
 	if not passed:
 		_column_fail = "FAIL %s %s" % [ kind_name, _play_failure( row ) ]
 		return true
@@ -1269,7 +1269,7 @@ func                        __Marks__________________              ()->void:pass
 
 # The tree remembers the mark even when the row has been filtered out.
 func _mark_result( path:String, kind_id:int, row:TR_Result, info_text:String ) -> void:
-	var passed:bool = row != null and row.runcode != CaseSession.TEST_FAILED
+	var passed:bool = row != null and row.runcode == OK
 	var mark:TestTree.Mark = TestTree.Mark.FAIL
 	var status:TestTree.Status = TestTree.Status.FAILED
 	if passed:

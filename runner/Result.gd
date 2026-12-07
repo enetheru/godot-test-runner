@@ -28,8 +28,8 @@ func                        ________PROPERTIES_______              ()->void:pass
 ## [enum CaseSession.Status] for this run.
 var status:Status = Status.UNKNOWN
 
-## [constant CaseSession.TEST_OK] or [constant CaseSession.TEST_FAILED].
-var runcode:int = CaseSession.TEST_FAILED
+## [constant OK] passes. Any other code fails.
+var runcode:int = FAILED
 
 ## Process that ran this record.
 var host:CaseSession.Host = CaseSession.Host.EDITOR
@@ -175,7 +175,7 @@ func to_dict() -> Dictionary:
 static func from_dict( raw:Dictionary ) -> TR_Result:
 	var row := TR_Result.new()
 	row.status = raw.get( &"status", Status.UNKNOWN )
-	var code_v:Variant = raw.get( &"runcode", CaseSession.TEST_FAILED )
+	var code_v:Variant = raw.get( &"runcode", FAILED )
 	if code_v is int:
 		var code_i:int = code_v
 		row.runcode = code_i

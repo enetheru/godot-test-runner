@@ -329,7 +329,7 @@ func store_editor_run( script_path:String, row:TR_Result ) -> void:
 	var stamp:String = Time.get_datetime_string_from_system( false, true )
 	stamp = stamp.replace( ":", "-" ).replace( " ", "_" )
 	var run_id:String = "run_%s" % stamp
-	var passed:bool = row.runcode == CaseSession.TEST_OK
+	var passed:bool = row.runcode == OK
 	var entry:Dictionary = {
 		&"path": script_path,
 		&"group": group_for_path( script_path ),
@@ -571,7 +571,7 @@ func _run_path( script_path:String, slot:Control ) -> TR_Result:
 
 	store_editor_run( script_path, ran )
 	CaseSession.report( ran )
-	if slot != null and ran.runcode != CaseSession.TEST_OK:
+	if slot != null and ran.runcode != OK:
 		ran.output = [ _failure_text( ran ) ]
 
 	return ran
@@ -581,14 +581,14 @@ func _refused( script_path:String, why:String ) -> TR_Result:
 	var ran:TR_Result = TR_Result.new()
 	ran.path = script_path
 	ran.status = CaseSession.Status.FAIL
-	ran.runcode = CaseSession.TEST_FAILED
+	ran.runcode = FAILED
 	ran.output = [ why ]
 	return ran
 
 
 # Log lines when the level includes Info, and always when the run failed.
 func _info_text( ran:TR_Result ) -> String:
-	if not Log.allows( lvl, Log.Level.INFO ) and ran.runcode != CaseSession.TEST_FAILED:
+	if not Log.allows( lvl, Log.Level.INFO ) and ran.runcode == OK:
 		return ""
 
 	if ran.output.is_empty():

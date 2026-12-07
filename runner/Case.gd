@@ -92,7 +92,7 @@ func _description() -> String
 
 
 @abstract
-## FIXME, needs docstring
+## [constant OK] passes. Any other [enum Error] fails the run.
 func _run_test() -> int
 
 

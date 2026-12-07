@@ -27,7 +27,7 @@ var scene_tree:SceneTree
 
 var status:Status = Status.UNKNOWN
 
-var runcode:int = CaseSession.TEST_FAILED
+var runcode:int = FAILED
 
 var output:Array[String] = []
 
@@ -141,7 +141,7 @@ func record() -> TR_Result:
 
 
 func _begin( path:String ) -> void:
-	runcode = CaseSession.TEST_OK
+	runcode = OK
 	status = Status.UNKNOWN
 	output = []
 	sections = []
@@ -222,13 +222,13 @@ func _take(
 		_keep( "\t" + row )
 
 	if got.status != wanted:
-		runcode = CaseSession.TEST_FAILED
+		runcode = FAILED
 
 	if hook_plant:
 		return
 
 	if got.extra.get( &"hook_pre", false ) or got.extra.get( &"hook_post", false ):
-		runcode = CaseSession.TEST_FAILED
+		runcode = FAILED
 
 
 func _enter( path:String ) -> bool:
@@ -238,7 +238,7 @@ func _enter( path:String ) -> bool:
 
 	if _seen.has( key ):
 		_keep( "repeat %s" % key )
-		runcode = CaseSession.TEST_FAILED
+		runcode = FAILED
 		return false
 
 	_seen[ key ] = true
@@ -258,7 +258,7 @@ func _child_dirs( folder:String ) -> Array[String]:
 
 
 func _seal() -> void:
-	status = Status.PASS if runcode == CaseSession.TEST_OK else Status.FAIL
+	status = Status.PASS if runcode == OK else Status.FAIL
 
 
 func _keep( text:String ) -> void:
@@ -338,7 +338,7 @@ class Turn:
 		if rows.is_empty():
 			var missing := TR_Result.new()
 			missing.status = CaseSession.Status.FAIL
-			missing.runcode = CaseSession.TEST_FAILED
+			missing.runcode = FAILED
 			missing.reason = "no result"
 			return missing
 
@@ -601,7 +601,7 @@ class _WalkFrame:
 
 			body = walk._load_strategy( path )
 			if body == null:
-				walk.runcode = CaseSession.TEST_FAILED
+				walk.runcode = FAILED
 				walk._keep( "not a strategy" )
 				phase = Phase.SEAL
 				return Op.CONT
@@ -615,7 +615,7 @@ class _WalkFrame:
 			phase = Phase.OPEN_CASE
 			return Op.CONT
 
-		walk.runcode = CaseSession.TEST_FAILED
+		walk.runcode = FAILED
 		walk._keep( "not a case or strategy" )
 		phase = Phase.SEAL
 		return Op.CONT
@@ -671,7 +671,7 @@ class _WalkFrame:
 			turn.push_walk( sub, child_path )
 			return Op.CONT
 
-		walk.runcode = CaseSession.TEST_FAILED
+		walk.runcode = FAILED
 		walk._keep( "child has no case" )
 		return Op.CONT
 
@@ -695,7 +695,7 @@ class _WalkFrame:
 		var hook_plant: bool = child.get( &"hook_plant", false )
 		walk._take( str( child.get( &"name", path ) ), expect, got, hook_plant )
 		if body != null and not body._accept( child, got.status ):
-			walk.runcode = CaseSession.TEST_FAILED
+			walk.runcode = FAILED
 
 		phase = Phase.CHILDREN
 

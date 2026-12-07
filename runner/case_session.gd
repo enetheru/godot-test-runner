@@ -9,8 +9,8 @@ extends RefCounted
 ##╰───────────────────────────────────────────────
 ##[/codeblock]The run record shared by every host.
 ##
-## Pass is 1 and fail is 0. A missing return
-## stays a failure. This record owns the hooks. It loads the scripts named
+## Pass is [constant OK] and fail is [constant FAILED]. A failed
+## check stays failed. This record owns the hooks. It loads the scripts named
 ## by the options list and by [member hook_paths], then calls
 ## [method TR_Hook.pre] and reads [member TR_Hook.retcode].
 ## [method TR_Case._configure] runs after that load and may append another
@@ -23,12 +23,6 @@ const StrategySession = preload("uid://yfn2jm4gvf36")
 
 ## Level names and the output gate. [method log] and the checks both use it.
 const Log = preload( "uid://br7jtx5cntuan" )
-
-## A check miss. Stored on [member runcode].
-const TEST_FAILED:int = 0
-
-## A check that passed. Stored on [member runcode].
-const TEST_OK:int = 1
 
 # Lines kept from one case. The dock and the batch share this cap.
 const MAX_OUTPUT_LINES:int = 200
@@ -236,8 +230,8 @@ var cleanup_s:float = -1.0
 
 # >=================================< Result >=================================<
 
-## Pass is [constant TEST_OK]. A missing return stays [constant TEST_FAILED].
-var runcode:int = TEST_FAILED
+## Pass is [constant OK]. Starts as [constant FAILED].
+var runcode:int = FAILED
 
 ## Short result word: pass, fail, timeout, or refused.
 var status:Status = Status.UNKNOWN
@@ -292,7 +286,7 @@ func _on_clock() -> void:
 		return
 
 	status = Status.TIMEOUT
-	runcode = TEST_FAILED
+	runcode = FAILED
 	_note( "timeout" )
 	_end_phase(Status.TIMEOUT)
 
@@ -324,7 +318,7 @@ func _on_pre_done( code:Error, hook:TR_Hook ) -> void:
 
 	if _hook_failed:
 		status = Status.FAIL
-		runcode = TEST_FAILED
+		runcode = FAILED
 		extra.hook_pre = true
 		_note( "hooks._pre() failed" )
 
@@ -337,9 +331,9 @@ func _on_post_done( code:Error, _hook:TR_Hook ) -> void:
 	if code != OK:
 		if _hooks_code == OK:
 			_hooks_code = code
-		if runcode == TEST_OK:
+		if runcode == OK:
 			status = Status.FAIL
-			runcode = TEST_FAILED
+			runcode = FAILED
 			extra.hook_post = true
 			_note( "hooks._post() failed" )
 
@@ -426,19 +420,19 @@ func check( ok:bool, label:String ) -> void:
 	if ok:
 		return
 
-	runcode = TEST_FAILED
+	runcode = FAILED
 	_note_fail( label )
 
 
 ## True when [param want_v] and [param got_v] match. A miss fails the run.
-## Returns [constant TEST_OK] or [constant TEST_FAILED].
+## Returns [constant OK] or [constant FAILED].
 func TEST_EQ_RET( want_v:Variant, got_v:Variant, desc:String = "" ) -> int:
 	rec_dbg( "TEST_EQ_RET(want:'%s' == got:'%s'): %s" % [want_v, got_v, desc] )
 	if _test_eq( want_v, got_v, desc ):
-		return TEST_OK
+		return OK
 
-	runcode = TEST_FAILED
-	return TEST_FAILED
+	runcode = FAILED
+	return FAILED
 
 
 ## True when [param want_v] and [param got_v] match. A miss fails the run.
@@ -447,18 +441,18 @@ func TEST_EQ( want_v:Variant, got_v:Variant, desc:String = "" ) -> void:
 	if _test_eq( want_v, got_v, desc ):
 		return
 
-	runcode = TEST_FAILED
+	runcode = FAILED
 
 
 ## True when [param want_v] and [param got_v] are approximately equal.
-## Returns [constant TEST_OK] or [constant TEST_FAILED].
+## Returns [constant OK] or [constant FAILED].
 func TEST_APPROX_RET( want_v:float, got_v:float, desc:String = "" ) -> int:
 	rec_dbg( "TEST_APPROX_RET(want:'%s' ~= got:'%s'): %s" % [want_v, got_v, desc] )
 	if _test_approx( want_v, got_v, desc ):
-		return TEST_OK
+		return OK
 
-	runcode = TEST_FAILED
-	return TEST_FAILED
+	runcode = FAILED
+	return FAILED
 
 
 ## True when [param want_v] and [param got_v] are approximately equal.
@@ -467,18 +461,18 @@ func TEST_APPROX( want_v:float, got_v:float, desc:String = "" ) -> void:
 	if _test_approx( want_v, got_v, desc ):
 		return
 
-	runcode = TEST_FAILED
+	runcode = FAILED
 
 
 ## True when [param value] is truthy. A miss fails the run.
-## Returns [constant TEST_OK] or [constant TEST_FAILED].
+## Returns [constant OK] or [constant FAILED].
 func TEST_TRUE_RET( value:Variant, desc:String = "" ) -> int:
 	rec_dbg( "TEST_TRUE_RET('%s'): %s" % [value, desc] )
 	if _test_true( value, desc ):
-		return TEST_OK
+		return OK
 
-	runcode = TEST_FAILED
-	return TEST_FAILED
+	runcode = FAILED
+	return FAILED
 
 
 ## True when [param value] is truthy. A miss fails the run.
@@ -487,18 +481,18 @@ func TEST_TRUE( value:Variant, desc:String = "" ) -> void:
 	if _test_true( value, desc ):
 		return
 
-	runcode = TEST_FAILED
+	runcode = FAILED
 
 
 ## True when [param value] is falsy. A miss fails the run.
-## Returns [constant TEST_OK] or [constant TEST_FAILED].
+## Returns [constant OK] or [constant FAILED].
 func TEST_FALSE_RET( value:Variant, desc:String = "" ) -> int:
 	rec_dbg( "TEST_FALSE_RET('%s'): %s" % [value, desc] )
 	if _test_false( value, desc ):
-		return TEST_OK
+		return OK
 
-	runcode = TEST_FAILED
-	return TEST_FAILED
+	runcode = FAILED
+	return FAILED
 
 
 ## True when [param value] is falsy. A miss fails the run.
@@ -507,18 +501,18 @@ func TEST_FALSE( value:Variant, desc:String = "" ) -> void:
 	if _test_false( value, desc ):
 		return
 
-	runcode = TEST_FAILED
+	runcode = FAILED
 
 
 ## True when [param val1] [param op] [param val2] holds. [param op] is a [enum Variant.Operator].
-## Returns [constant TEST_OK] or [constant TEST_FAILED].
+## Returns [constant OK] or [constant FAILED].
 func TEST_OP_RET( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> int:
 	rec_dbg( "TEST_OP_RET('%s', %s, '%s'): %s" % [val1, op_string[op], val2, desc] )
 	if _test_op( val1, op, val2, desc ):
-		return TEST_OK
+		return OK
 
-	runcode = TEST_FAILED
-	return TEST_FAILED
+	runcode = FAILED
+	return FAILED
 
 
 ## True when [param val1] [param op] [param val2] holds. [param op] is a [enum Variant.Operator].
@@ -527,7 +521,7 @@ func TEST_OP( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> void:
 	if _test_op( val1, op, val2, desc ):
 		return
 
-	runcode = TEST_FAILED
+	runcode = FAILED
 
 
 # Store [param msg] as a Godot error line and send that line to the editor output.
@@ -658,7 +652,7 @@ func refuse( why:String, script_path:String = "" ) -> void:
 
 	status = Status.REFUSED
 	reason = why
-	runcode = TEST_FAILED
+	runcode = FAILED
 	_close()
 
 
@@ -676,7 +670,7 @@ static func run_editor(
 	if host_tree == null:
 		var missing := TR_Result.new()
 		missing.status = CaseSession.Status.REFUSED
-		missing.runcode = TEST_FAILED
+		missing.runcode = FAILED
 		missing.host = run_host
 		missing.reason = "No SceneTree for %s" % where
 		missing.path = where
@@ -1189,7 +1183,7 @@ func _install_hooks() -> bool:
 		err = _load_hook_paths( seen, optional, false )
 	if not err.is_empty():
 		status = Status.FAIL
-		runcode = TEST_FAILED
+		runcode = FAILED
 		_note( "hook failed to load %s" % err )
 		_close()
 		_release_hooks()
@@ -1370,9 +1364,9 @@ func _process_phases() -> void:
 			else:
 				_loop_deadline_msec = int(budget_s * 1000.0) + harness_mark_msec
 
-		# The default runcode is a failure. A check during the body can set it back.
+		# The body starts as a pass. A check can fail it, and that fail outranks the return.
 		if phase == Phase.RUN and status == Status.UNKNOWN:
-			runcode = TEST_OK
+			runcode = OK
 
 		var phase_ms:int = Time.get_ticks_msec()
 		_begin_phase.call_deferred(phase)
@@ -1389,9 +1383,9 @@ func _process_phases() -> void:
 			Phase.RUN:
 				run_s = _phase_msec[phase]
 				if status == Status.UNKNOWN:
-					if runcode == TEST_OK:
+					if runcode == OK:
 						runcode = _phase_err[phase]
-					status = Status.PASS if runcode == TEST_OK else Status.FAIL
+					status = Status.PASS if runcode == OK else Status.FAIL
 			Phase.CLEANUP:
 				cleanup_s = _phase_msec[phase]
 
@@ -1447,7 +1441,7 @@ func _stop() -> void:
 	_stopped = true
 	if status == Status.UNKNOWN:
 		status = Status.FAIL
-		runcode = TEST_FAILED
+		runcode = FAILED
 		_note( "cancelled" )
 
 	if _phase_open:
@@ -1461,6 +1455,7 @@ func _emit_finished() -> void:
 	if _left:
 		return
 
+	_fail_for_assert()
 	_left = true
 	if _live_case == self:
 		_live_case = null
@@ -1468,6 +1463,22 @@ func _emit_finished() -> void:
 	_close()
 	_release_hooks()
 	finished.emit()
+
+
+# The captured assertion is the failure. A pass return from the aborted function is 0.
+func _fail_for_assert() -> void:
+	if _errors == null:
+		return
+
+	var capture:Object = _errors
+	var hit:Variant = capture.get( &"asserted" )
+	if not hit is bool or not hit:
+		return
+
+	if runcode == OK:
+		runcode = FAILED
+	if status == Status.PASS or status == Status.UNKNOWN:
+		status = Status.FAIL
 
 #endregion Phases
 

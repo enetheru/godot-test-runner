@@ -182,7 +182,7 @@ func _on_test_finished( _path:String, row:TR_Result, info_text:String ) -> void:
 		return
 
 	var label:String = "FAILED"
-	if row.runcode != CaseSession.TEST_FAILED:
+	if row.runcode == OK:
 		if "warn" in info_text.to_lower():
 			label = "WARNING"
 		else:
@@ -213,7 +213,7 @@ func _on_host_batch( kind_id:int, paths:PackedStringArray ) -> void:
 		var missing:TR_Result = TR_Result.new()
 		missing.path = path
 		missing.status = Status.FAIL
-		missing.runcode = CaseSession.TEST_FAILED
+		missing.runcode = FAILED
 		missing.reason = "No result."
 		missing.output.append( missing.reason )
 		missing.show()

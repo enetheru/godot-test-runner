@@ -82,7 +82,7 @@ func _run_sequential(
 		var tests_arr:Array = results.tests
 		tests_arr.append( entry )
 		results.ran = results.ran + 1
-		if entry.retcode == CaseSession.TEST_OK:
+		if entry.retcode == OK:
 			results.passed = results.passed + 1
 		else:
 			results.failed = results.failed + 1
@@ -144,7 +144,7 @@ func _run_slot(
 	var tests_arr:Array = results.tests
 	tests_arr[index] = entry
 
-	if entry.retcode == CaseSession.TEST_OK:
+	if entry.retcode == OK:
 		results.passed = results.passed + 1
 	else:
 		results.failed = results.failed + 1
@@ -174,7 +174,7 @@ func _run_one( script_path:String, _use_lvl:int ) -> Dictionary:
 	var entry:Dictionary = {
 		&"path": script_path,
 		&"group": group_name,
-		&"retcode": CaseSession.TEST_FAILED,
+		&"retcode": FAILED,
 		&"status": CaseSession.Status.FAIL,
 		&"output": [],
 	}

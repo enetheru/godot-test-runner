@@ -6,6 +6,9 @@ extends Logger
 
 var lines:Array[String] = []
 
+## A failed [code]assert[/code] aborts the function and returns [constant OK].
+var asserted:bool = false
+
 
 func _log_error(
 		_function:String,
@@ -30,4 +33,6 @@ func _log_error(
 		where += ":%d" % line
 
 	var msg:String = rationale if not rationale.is_empty() else code
+	if msg.begins_with( "Assertion failed" ):
+		asserted = true
 	lines.append( "%s: %s (%s)" % [ kind, msg, where ] )
