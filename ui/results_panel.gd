@@ -292,6 +292,15 @@ func hold_marks( held:bool ) -> void:
 	_hold_marks = held
 
 
+## Open the latest run of [param kind_id] on [param path].
+func open_run( path:String, kind_id:int ) -> void:
+	var card:InfoBox = _newest( path )
+	if card == null:
+		return
+
+	card.open_latest( kind_id )
+
+
 #region Cards - Build a result card and bring it into view.
 #MARK: Cards
 func                        __Cards__________________              ()->void:pass

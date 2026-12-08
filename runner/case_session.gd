@@ -301,7 +301,11 @@ func _on_clock() -> void:
 	status_phase = _open_phase
 	runcode = FAILED
 	_note( "timeout" )
-	_end_phase(Status.TIMEOUT)
+	if not _phase_open:
+		return
+	_phase_open = false
+	_phase_code = Status.TIMEOUT
+	_phase_ended.emit( _phase_code )
 
 
 # The script host has no [Timer]. [signal iterated] is its budget clock.
@@ -752,7 +756,7 @@ func _run_case( case:TR_Case ) -> void:
 	_bind_hooks()
 	_prepare_budget()
 	_arm_errors()
-	_process_phases()
+	_process_phases.call_deferred()
 
 
 ## [param value] is a [enum Status], or a word such as [code]pass[/code] or [code]fail[/code].
@@ -1389,7 +1393,7 @@ func _process_phases() -> void:
 	_phase_err.fill(OK)
 
 	# Each phase times itself. One budget covers setup, the body, and cleanup.
-	for phase:int in Phase.values():
+	for phase:Phase in Phase.values():
 		if _left:
 			return
 
@@ -1471,17 +1475,10 @@ func _begin_phase( which:int ) -> int:
 			_phase_code = await _process_hooks( _live_hooks, Phase.POST )
 
 	if _phase_open:
-		_end_phase( _phase_code )
+		_phase_open = false
+		_phase_ended.emit( _phase_code )
 
 	return _phase_code
-
-
-func _end_phase( code:int ) -> void:
-	if not _phase_open:
-		return
-	_phase_open = false
-	_phase_code = code
-	_phase_ended.emit( _phase_code )
 
 
 # Cancel, or the budget, while the body is still on a timer. [signal finished] fires once.
@@ -1502,7 +1499,9 @@ func _stop() -> void:
 		_note( "cancelled" )
 
 	if _phase_open:
-		_end_phase(Status.CANCELLED)
+		_phase_open = false
+		_phase_code = Status.CANCELLED
+		_phase_ended.emit( _phase_code )
 		return
 
 	_emit_finished()

@@ -49,23 +49,33 @@ bbcode_enabled = true
 scroll_active = false
 
 [node name="Sheet" type="Control" parent="Elements" unique_id=1472074745]
-visible = false
+custom_minimum_size = Vector2(163, 95)
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="Launch" type="Control" parent="Elements/Sheet"]
-layout_mode = 0
+[node name="Launch" type="Control" parent="Elements/Sheet" unique_id=1353589751]
+anchors_preset = 0
 mouse_filter = 2
 
-[node name="RunView" type="Control" parent="Elements/Sheet"]
+[node name="RunView" type="Control" parent="Elements/Sheet" unique_id=1255469436]
 clip_contents = true
-layout_mode = 0
+anchors_preset = 0
+offset_left = 167.0
+offset_right = 1136.0
+offset_bottom = 95.0
 mouse_filter = 2
 
-[node name="Origin" type="Control" parent="Elements/Sheet/RunView"]
-layout_mode = 0
+[node name="Origin" type="Control" parent="Elements/Sheet/RunView" unique_id=1972734678]
+anchors_preset = 0
+offset_right = 97.0
+offset_bottom = 95.0
 mouse_filter = 2
 
-[node name="HScroll" type="HScrollBar" parent="Elements/Sheet"]
-layout_mode = 0
+[node name="HScroll" type="HScrollBar" parent="Elements/Sheet" unique_id=1660845209]
 visible = false
+layout_mode = 0
+offset_left = 167.0
+offset_top = 95.0
+offset_right = 175.0
+offset_bottom = 103.0
+max_value = 97.0

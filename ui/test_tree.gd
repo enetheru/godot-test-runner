@@ -111,8 +111,14 @@ var _hold_fold:bool = false
 #            ███████ ██  ██████  ██   ████ ██   ██ ███████ ███████             #
 func                        _________SIGNALS_________              ()->void:pass
 
-## FIXME Missing docstring
+## A run cell that has not run. [param kind_id] is the launch to start.
 signal run_requested( item:TreeItem, kind_id:int )
+
+## The clicked run is still going. The panel cancels it.
+signal cancel_requested
+
+## A finished run cell. [param path] and [param kind_id] name that run.
+signal inspect_requested( path:String, kind_id:int )
 
 ## FIXME Missing docstring
 signal context_menu_requested( item:TreeItem, at:Vector2 )
@@ -150,16 +156,30 @@ func _on_gui_input( event:InputEvent ) -> void:
 			context_menu_requested.emit( item, click.global_position )
 			accept_event()
 
-		# Raise the right click menu
+		# A run cell runs, opens, or cancels. The name column selects the file.
 		MOUSE_BUTTON_LEFT when is_file_item( item ):
 			var column:int = get_column_at_position( click.position )
-			if column >= Column.size():
-				var kind:int = column - Column.size()
-				if kind_allows( _launch_of( kind ), item ):
-					run_requested.emit( item, _launch_of( kind ) )
-					accept_event()
-			else:
+			if column < Column.size():
 				file_picked.emit( item )
+			elif kind_allows( _launch_of( column - Column.size() ), item ):
+				_press_kind( item, column - Column.size() )
+				accept_event()
+
+
+# The stored status for this cell chooses run, cancel, or the inspector.
+func _press_kind( item:TreeItem, kind:int ) -> void:
+	var path:String = row_path( item )
+	var launch_id:int = _launch_of( kind )
+	var status:Status = _stored_status( path, kind )
+	if status == Status.INPROGRESS:
+		cancel_requested.emit()
+		return
+
+	if status == Status.PENDING:
+		run_requested.emit( item, launch_id )
+		return
+
+	inspect_requested.emit( path, launch_id )
 
 
 # FIXME Missing docstring
@@ -1255,6 +1275,8 @@ func _set_run_button( item:TreeItem, kind:int, status:Status ) -> void:
 	var tex:Texture2D = _icon( _kind_icon( kind ) )
 	var color:Color = Color( 1, 1, 1, 0.45 )
 	var shown:String = _stored_text( row_path( item ), kind, status )
+	var kind_name:String = tip
+	tip = "Open %s" % kind_name
 	match status:
 		Status.OK, Status.PASS:
 			tex = _icon( &"CHECK" )
@@ -1263,9 +1285,9 @@ func _set_run_button( item:TreeItem, kind:int, status:Status ) -> void:
 				color = get_theme_color( &"result_warning" )
 		Status.INPROGRESS:
 			color = _status_color( status )
-			tip = "Running %s" % tip
+			tip = "Cancel %s" % kind_name
 		Status.PENDING:
-			tip = "Run %s" % tip
+			tip = "Run %s" % kind_name
 		_:
 			tex = _icon( &"CLOSE" )
 			color = _status_color( status )

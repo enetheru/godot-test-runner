@@ -118,6 +118,9 @@ signal row_chosen( path:String )
 ## True while a run is holding the marks. Card clicks must not change them.
 signal marks_held( held:bool )
 
+## A finished run cell. The results list opens that run.
+signal run_inspect( path:String, kind_id:int )
+
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
@@ -246,16 +249,10 @@ func                        __Tool_events____________              ()->void:pass
 # │  |_|\___/\___/_| \___|\_/\___|_||_\__/__/
 # ╰───────────────────────────────────────────
 
-# Play starts the checked hosts. A second press cancels after the current script.
+# Play starts the checked hosts. A second press cancels the open walk.
 func _on_run_pressed() -> void:
 	if _run_active():
-		if _service.is_halting():
-			return
-		_service.halt()
-		# The open case may be waiting out its own timer. Leave that case now.
-		CaseSession.stop_live()
-		# The command flag is cleared here. The walk may still be leaving.
-		_service.is_running = false
+		_cancel_run()
 		return
 
 	await launch( _checked_run_ids() )
@@ -365,6 +362,8 @@ func _ready() -> void:
 		_bind_editor_service.call_deferred()
 	_connect( _filter.filter_changed, _on_filter_changed, "filter_changed" )
 	_connect( _tree.run_requested, _on_run_requested, "run_requested" )
+	_connect( _tree.cancel_requested, _cancel_run, "cancel_requested" )
+	_connect( _tree.inspect_requested, run_inspect.emit, "inspect_requested" )
 	_connect( _tree.context_menu_requested, _on_context_menu_requested, "context_menu_requested" )
 	_connect( _tree.file_picked, _on_file_picked, "file_picked" )
 	_connect( _tree.fold_changed, _on_tree_folded, "fold_changed" )
@@ -481,6 +480,19 @@ func _run_active() -> bool:
 
 func _run_halting() -> bool:
 	return is_instance_valid( _service ) and _service.is_halting()
+
+
+# The run cell and Play share this. The open case stops, and later scripts are dropped.
+func _cancel_run() -> void:
+	if not _run_active() \
+	or _service.is_halting():
+		return
+
+	_service.halt()
+	# The open case may be waiting out its own timer. Leave that case now.
+	CaseSession.stop_live()
+	# The command flag is cleared here. The walk may still be leaving.
+	_service.is_running = false
 
 #endregion Walk
 

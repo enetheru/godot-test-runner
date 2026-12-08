@@ -261,6 +261,21 @@ func add_run( kind_id:int ) -> Run:
 	return run
 
 
+## Open the newest run of [param kind_id] in the inspector.
+func open_latest( kind_id:int ) -> void:
+	if not Engine.is_editor_hint():
+		return
+
+	var runs:Array[Run] = _runs_for( kind_id )
+	if runs.is_empty():
+		return
+
+	var run:Run = runs[ runs.size() - 1 ]
+	var report:RunReport = RunReport.from_run(
+			_script_path, _kind_title( kind_id ), run )
+	EditorInterface.inspect_object( report, "", true )
+
+
 func set_title( new_title:String ) -> void:
 	_title = new_title
 	_paint_header()
