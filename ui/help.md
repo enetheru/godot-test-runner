@@ -4,7 +4,7 @@ This panel runs the case scripts under each cases folder. That list is cases_dir
 
 ## Play
 
-The button reads Play while the list is idle. It starts every run checked in the menu after Reload, one run after another. An empty selection uses every row still on screen. A selection uses those rows. The label after that menu names the selected rows, and it reads All when the selection is empty.
+The button reads Play while the list is idle. It starts every run checked in the menu after Reload, one run after another. An empty selection uses every row still on screen. A selection uses those rows.
 
 EditorScript runs those rows in this editor, one script at a time, and writes each result into the list. During that walk the button reads Cancel. The script already running finishes, and Cancel drops the later scripts. Once pressed, the button reads Cancelling and stays inactive until the walk ends, then it reads Play again.
 

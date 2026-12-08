@@ -232,7 +232,7 @@ func apply_filters() -> void:
 		return
 
 	_hold_fold = true
-	var _shown:bool = _filter_item( root, _list_glob( _filter_text() ) )
+	var _shown:bool = _filter_item( root, _list_glob( str( _filters.get( FILTER_TEXT, "" ) ) ) )
 	_hold_fold = false
 	_stripe_tree()
 
@@ -251,7 +251,7 @@ func rebuild( defs:Array ) -> void:
 	_row_kind.clear()
 	clear()
 
-	columns = _run_column( RunKind.size() )
+	columns = Column.size() + RunKind.size()
 	scroll_horizontal_enabled = true
 	set_column_title( Column.TEST, "Test" )
 	set_column_expand( Column.TEST, true )
@@ -259,7 +259,7 @@ func rebuild( defs:Array ) -> void:
 	set_column_expand( Column.STATUS, false )
 
 	for kind:int in RunKind.size():
-		var column:int = _run_column( kind )
+		var column:int = Column.size() + kind
 		set_column_title( column, "" )
 		set_column_title_tooltip_text( column, _tip( kind ) )
 		set_column_expand( column, false )
@@ -346,6 +346,7 @@ func selected_files() -> Array[TreeItem]:
 
 #endregion List
 
+
 #region Launch - Which files a run kind may start.
 #MARK: Launch
 func                        __Launch_________________              ()->void:pass
@@ -416,6 +417,7 @@ func case_paths_of( files:Array[TreeItem] ) -> PackedStringArray:
 	return PackedStringArray( paths )
 
 #endregion Launch
+
 
 #region Status - Store a status and paint the row.
 #MARK: Status
@@ -529,11 +531,6 @@ func _icon( icon_name:StringName ) -> Texture2D:
 
 
 # FIXME Missing docstring
-func _run_column( kind:int ) -> int:
-	return Column.size() + kind
-
-
-# FIXME Missing docstring
 func _launch_of( kind:int ) -> int:
 	var launch:Variant = RUN[kind][&"launch"]
 	if launch is int:
@@ -562,6 +559,7 @@ func _kind_for_host( host_id:int ) -> int:
 			return kind
 
 	return -1
+
 
 #region Headers - Kind icons and fold buttons on the title band.
 #MARK: Headers
@@ -598,7 +596,7 @@ func _layout_kind_headers() -> void:
 	if _kind_headers.size() != RunKind.size():
 		return
 
-	if get_column_width( _run_column( 0 ) ) <= 1:
+	if get_column_width( Column.size() ) <= 1:
 		if _header_layout_waits < 8:
 			_header_layout_waits += 1
 			_layout_kind_headers.call_deferred()
@@ -623,7 +621,7 @@ func _layout_kind_headers() -> void:
 		x += get_column_width( column )
 	for kind:int in RunKind.size():
 		var rect:TextureRect = _kind_headers[kind]
-		var width:int = get_column_width( _run_column( kind ) )
+		var width:int = get_column_width( Column.size() + kind )
 		var gap:float = get_theme_constant( &"h_separation" )
 		var pad_left:float = get_theme_constant( &"inner_item_margin_left" )
 		var pad_right:float = get_theme_constant( &"inner_item_margin_right" )
@@ -688,6 +686,7 @@ func _layout_fold_buttons( top:float, left:float, scroll:Vector2, band_h:float )
 		button.size = Vector2( RUN_ICON_SIZE )
 
 #endregion Headers
+
 
 #region Columns - Minimum widths for Test, Status, and the run columns.
 #MARK: Columns
@@ -755,7 +754,7 @@ func _fit_result_columns() -> void:
 			+ RUN_ICON_SIZE.x
 
 	for kind:int in RunKind.size():
-		set_column_custom_minimum_width( _run_column( kind ), run_width )
+		set_column_custom_minimum_width( Column.size() + kind, run_width )
 
 #endregion Columns
 
@@ -838,7 +837,7 @@ func _add_file_row( test_def:TestDef, filename:String, parent_item:TreeItem ) ->
 
 # FIXME Missing docstring
 func _lock_result_columns( item:TreeItem ) -> void:
-	var last:int = _run_column( RunKind.size() )
+	var last:int = Column.size() + RunKind.size()
 	for column:int in range( Column.STATUS, last ):
 		item.set_selectable( column, false )
 		item.set_text_alignment( column, HORIZONTAL_ALIGNMENT_CENTER )
@@ -910,11 +909,6 @@ func                        __Filter_________________              ()->void:pass
 # │| _|| | |  _/ -_) '_|
 # │|_| |_|_|\__\___|_|
 # ╰──────────────────────
-
-# The filter-row pattern. Empty shows every name.
-func _filter_text() -> String:
-	return str( _filters.get( FILTER_TEXT, "" ) )
-
 
 # Checked run ids. Empty hides runnable rows in the editor.
 func _filter_kinds() -> Array:
@@ -1092,6 +1086,7 @@ func _apply_folded_item( item:TreeItem, want:Dictionary ) -> void:
 
 #endregion Fold
 
+
 #region Stripe - Tint visible rows.
 #MARK: Stripe
 func                        __Stripe_________________              ()->void:pass
@@ -1245,7 +1240,7 @@ func _status_rank( status:Status ) -> int:
 
 # FIXME Missing docstring
 func _set_run_button( item:TreeItem, kind:int, status:Status ) -> void:
-	var column:int = _run_column( kind )
+	var column:int = Column.size() + kind
 	var tip:String = _tip( kind )
 	if not kind_allows( _launch_of( kind ), item ):
 		var minus:Texture2D = _icon( &"MINUS" )
@@ -1256,6 +1251,7 @@ func _set_run_button( item:TreeItem, kind:int, status:Status ) -> void:
 		var unavailable:String = "%s is not available for this test" % tip
 		_put_icon( item, column, minus, unavailable, Color( 1, 1, 1, 0.5 ) )
 		return
+
 	var tex:Texture2D = _icon( _kind_icon( kind ) )
 	var color:Color = Color( 1, 1, 1, 0.45 )
 	var shown:String = _stored_text( row_path( item ), kind, status )
@@ -1292,14 +1288,13 @@ func _put_icon( item:TreeItem, column:int, tex:Texture2D, tip:String, color:Colo
 
 # FIXME Missing docstring
 func _status_color( status:Status ) -> Color:
-	var item:StringName = &"result_failed"
 	match status:
 		Status.OK, Status.PASS:
-			item = &"result_ok"
+			return get_theme_color( &"result_ok" )
 		Status.INPROGRESS:
-			item = &"result_progress"
+			return get_theme_color( &"result_progress" )
 		Status.PENDING:
-			item = &"font_color"
-	return get_theme_color( item )
+			return get_theme_color( &"font_color" )
+	return get_theme_color( &"result_failed" )
 
 #endregion Results

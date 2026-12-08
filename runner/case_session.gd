@@ -83,6 +83,13 @@ enum Launch {
 	PLAY_RELEASE,
 	HEADLESS,
 }
+const LaunchName:PackedStringArray = [
+	"EditorScript",
+	"Play Editor",
+	"Play Debug",
+	"Play Release",
+	"Headless",
+]
 
 ## Which hook call is in progress. Pre fills [member _live]. Post ends the case.
 enum Phase {

@@ -109,9 +109,6 @@ var _choice_queued:bool = false
 #            ███████ ██  ██████  ██   ████ ██   ██ ███████ ███████             #
 func                        _________SIGNALS_________              ()->void:pass
 
-## Selected row names. Empty means every row still on screen.
-signal selection_changed( names:PackedStringArray )
-
 ## File paths the results list paints. Empty means no card is selected.
 signal marks_changed( paths:PackedStringArray )
 
@@ -179,11 +176,6 @@ func _on_multi_selected( item:TreeItem, _column:int, selected:bool ) -> void:
 # A single cell uses the same names as a multi-select.
 func _on_cell_selected() -> void:
 	_note_choice( _tree.get_selected() )
-	_queue_selection()
-
-
-# An empty pick means every row still on screen.
-func _on_nothing_selected() -> void:
 	_queue_selection()
 
 
@@ -257,13 +249,13 @@ func                        __Tool_events____________              ()->void:pass
 # Play starts the checked hosts. A second press cancels after the current script.
 func _on_run_pressed() -> void:
 	if _run_active():
-		if _run_halting():
+		if _service.is_halting():
 			return
 		_service.halt()
 		# The open case may be waiting out its own timer. Leave that case now.
 		CaseSession.stop_live()
 		# The command flag is cleared here. The walk may still be leaving.
-		_release_run()
+		_service.is_running = false
 		return
 
 	await launch( _checked_run_ids() )
@@ -282,7 +274,6 @@ func _on_reload_pressed() -> void:
 func _on_options_pressed() -> void:
 	if not Engine.is_editor_hint():
 		return
-
 	EditorInterface.inspect_object( TR_Opts.shared() )
 
 
@@ -291,7 +282,7 @@ func _on_run_kind_index_pressed( index:int ) -> void:
 	var popup:PopupMenu = _run_kind.get_popup()
 	popup.toggle_item_checked( index )
 	_refresh_run_kind_title()
-	set_run_kinds( _checked_run_ids() )
+	_tree.set_filter( TestTree.FILTER_KINDS, _checked_run_ids() )
 	_apply_run_button()
 
 #endregion Tool events
@@ -314,16 +305,6 @@ func _on_case_folders_changed() -> void:
 	_case_paths = paths
 	if is_instance_valid( _service ):
 		_service.reload()
-
-
-# The service opened a run. Hold the marks and show Cancel.
-func _on_selection_started() -> void:
-	_sync_run()
-
-
-# Cancel was pressed. The button shows Cancelling until the run closes.
-func _on_selection_halted() -> void:
-	_sync_run()
 
 
 # The last run closed. Release the marks and show Play.
@@ -376,7 +357,7 @@ func                        ________OVERRIDES________              ()->void:pass
 ## Connect the tree and the tools before the first scan arrives.
 func _ready() -> void:
 	_listen_case_folders()
-	_should_halt = _halt_requested
+	_should_halt = _run_halting
 	_play_icon = _run_btn.icon
 	_bind_tools()
 	_build_run_kinds()
@@ -389,7 +370,7 @@ func _ready() -> void:
 	_connect( _tree.fold_changed, _on_tree_folded, "fold_changed" )
 	_connect( _tree.multi_selected, _on_multi_selected, "multi_selected" )
 	_connect( _tree.cell_selected, _on_cell_selected, "cell_selected" )
-	_connect( _tree.nothing_selected, _on_nothing_selected, "nothing_selected" )
+	_connect( _tree.nothing_selected, _queue_selection, "nothing_selected" )
 
 
 ## The options resource and the menus still hold this panel's callbacks.
@@ -419,8 +400,8 @@ func bind_service( svc:Service ) -> void:
 		_disconnect( _service.test_started, _on_test_started )
 		_disconnect( _service.test_finished, _on_test_finished )
 		_disconnect( _service.host_batch, _on_host_batch )
-		_disconnect( _service.selection_started, _on_selection_started )
-		_disconnect( _service.selection_halted, _on_selection_halted )
+		_disconnect( _service.selection_started, _sync_run )
+		_disconnect( _service.selection_halted, _sync_run )
 		_disconnect( _service.selection_finished, _on_selection_finished )
 		_disconnect( _service.results_cleared, clear_run_status )
 		_disconnect( _service.tests_reloaded, regenerate_tree )
@@ -432,8 +413,8 @@ func bind_service( svc:Service ) -> void:
 	_connect( svc.test_started, _on_test_started, "test_started" )
 	_connect( svc.test_finished, _on_test_finished, "test_finished" )
 	_connect( svc.host_batch, _on_host_batch, "host_batch" )
-	_connect( svc.selection_started, _on_selection_started, "selection_started" )
-	_connect( svc.selection_halted, _on_selection_halted, "selection_halted" )
+	_connect( svc.selection_started, _sync_run, "selection_started" )
+	_connect( svc.selection_halted, _sync_run, "selection_halted" )
 	_connect( svc.selection_finished, _on_selection_finished, "selection_finished" )
 	_connect( svc.results_cleared, clear_run_status, "results_cleared" )
 	_connect( svc.tests_reloaded, regenerate_tree, "tests_reloaded" )
@@ -468,7 +449,7 @@ func select_case( path:String, additive:bool ) -> void:
 			marked.deselect( 0 )
 	item.select( 0 )
 	_restoring = false
-	_emit_selection()
+	marks_changed.emit( _marked_file_paths() )
 
 
 ## Run one case as [param kind_id]. Ignored while a walk is already going.
@@ -501,12 +482,8 @@ func _run_active() -> bool:
 func _run_halting() -> bool:
 	return is_instance_valid( _service ) and _service.is_halting()
 
-
-# Play and headless stop when Cancel has been pressed.
-func _halt_requested() -> bool:
-	return _run_halting()
-
 #endregion Walk
+
 
 #region Launch - Start the checked hosts for the rows on screen.
 #MARK: Launch
@@ -524,7 +501,7 @@ func launch( kinds:Array, should_halt:Callable = Callable() ) -> void:
 		return
 	_busy = true
 	if not should_halt.is_valid():
-		should_halt = _halt_requested
+		should_halt = _run_halting
 	_should_halt = should_halt
 	if not Engine.is_editor_hint():
 		if is_instance_valid( _service ):
@@ -532,7 +509,7 @@ func launch( kinds:Array, should_halt:Callable = Callable() ) -> void:
 		_busy = false
 		return
 
-	var files:Array[TreeItem] = _selection_files()
+	var files:Array[TreeItem] = _tree.selected_files()
 	if files.is_empty() or kinds.is_empty():
 		_busy = false
 		return
@@ -579,7 +556,7 @@ func launch_kind( kind_id:int, files:Array, should_halt:Callable ) -> bool:
 ## Paths in the selection that can run as EditorScript.
 func editor_paths() -> PackedStringArray:
 	var paths:PackedStringArray = PackedStringArray()
-	for item:TreeItem in _selection_files():
+	for item:TreeItem in _tree.selected_files():
 		if not _tree.is_file_item( item ):
 			continue
 		if not _tree.kind_allows( CaseSession.Launch.EDITORSCRIPT, item ):
@@ -587,11 +564,6 @@ func editor_paths() -> PackedStringArray:
 		var _added:bool = paths.append( _tree.row_path( item ) )
 
 	return paths
-
-
-## Script path for one tree row. Callers outside this panel ask here.
-func row_path( item:TreeItem ) -> String:
-	return _tree.row_path( item )
 
 
 # One row per turn. A frame lets the dock paint the running mark before the script starts.
@@ -609,7 +581,9 @@ func _walk_editor( files:Array, should_halt:Callable ) -> bool:
 		if not is_instance_valid( item ):
 			continue
 		await _service.process_test( _tree.row_path( item ) )
-		if _break_on_fail and _column_missed( _tree.row_path( item ) ):
+		var path:String = _tree.row_path( item )
+		if _break_on_fail \
+		and _column_record( _column_kind_id, path, _report_row( path ) ):
 			return true
 
 	return false
@@ -622,12 +596,8 @@ func _halted( should_halt:Callable ) -> bool:
 	var stopped:Variant = should_halt.call()
 	return stopped if stopped is bool else false
 
-
-# The rows Play walks. Folders are already gone.
-func _selection_files() -> Array[TreeItem]:
-	return _tree.selected_files()
-
 #endregion Launch
+
 
 #region Play column - TESTS_RUN runs one host to the end, then the next, and stops on a miss.
 #MARK: Play column
@@ -675,7 +645,7 @@ func run_play_set( paths:PackedStringArray, kind_ids:Array, on_done:Callable ) -
 		_column_kind_id = kind_id
 		_column_fail = ""
 		_column_lines = PackedStringArray()
-		var stopped:bool = await launch_kind( kind_id, files, _menu_halt )
+		var stopped:bool = await launch_kind( kind_id, files, _run_halting )
 		for line:String in _column_lines:
 			lines.append( line )
 		if not _column_fail.is_empty():
@@ -709,11 +679,6 @@ func _finish_play( on_done:Callable, text:String ) -> void:
 		_service.is_running = false
 	if on_done.is_valid():
 		on_done.call( text )
-
-
-# TESTS_RUN play stops when Cancel has been pressed.
-func _menu_halt() -> bool:
-	return _run_halting()
 
 
 # TESTS_RUN named every path. A path missing from the report is a miss.
@@ -756,28 +721,6 @@ func _play_failure( row:TR_Result ) -> String:
 	return text + "\n" + "\n".join( row.output )
 
 
-# The column uses the same host names as the run menu.
-func _play_kind_name( kind_id:int ) -> String:
-	match kind_id:
-		CaseSession.Launch.EDITORSCRIPT:
-			return "EditorScript"
-		CaseSession.Launch.PLAY_EDITOR:
-			return "Play Editor"
-		CaseSession.Launch.PLAY_DEBUG:
-			return "template_debug"
-		CaseSession.Launch.PLAY_RELEASE:
-			return "template_release"
-		CaseSession.Launch.HEADLESS:
-			return "headless"
-		_:
-			return str( kind_id )
-
-
-# Record passes up to the first miss. A miss stops the next batch.
-func _column_missed( path:String ) -> bool:
-	return _column_record( _column_kind_id, path, _report_row( path ) )
-
-
 # The walk may have finished and still missed a row. Stop the next host when it did.
 func _watch_column( kind_id:int, paths:PackedStringArray, rows:Array[TR_Result] ) -> void:
 	var by_path:Dictionary = {}
@@ -796,7 +739,7 @@ func _watch_column( kind_id:int, paths:PackedStringArray, rows:Array[TR_Result] 
 
 # A pass is status and runcode together. The first miss is the text TESTS_RUN returns.
 func _column_record( kind_id:int, path:String, row:TR_Result ) -> bool:
-	var kind_name:String = _play_kind_name( kind_id )
+	var kind_name:String = CaseSession.LaunchName[kind_id]
 	var passed:bool = row != null \
 			and row.status == Status.PASS \
 			and row.runcode == OK
@@ -826,8 +769,8 @@ func regenerate_tree() -> void:
 	if opts != null:
 		folded = opts.tree_folded
 	_tree.apply_folded( folded )
-	_apply_list_filter()
-	_emit_selection()
+	_tree.apply_filters()
+	marks_changed.emit( _marked_file_paths() )
 
 
 ## One branch for every discovered case. An empty scan leaves the tree empty.
@@ -839,20 +782,10 @@ func collect_tests() -> Array[TestDef]:
 	return tests
 
 
-## Hide rows the checked hosts cannot run.
-func set_run_kinds( kind_ids:Array ) -> void:
-	_tree.set_filter( TestTree.FILTER_KINDS, kind_ids )
-
-
 ## Clear stored row results and the kind status. Open folders stay.
 func clear_run_status() -> void:
 	_clear_stored_results( _test_list )
 	_tree.clear_status()
-
-
-# The filter and the host checks are already stored. Rebuild only applies them.
-func _apply_list_filter() -> void:
-	_tree.apply_filters()
 
 
 # The tree marks are a copy. The defs still hold the last results.
@@ -1011,7 +944,7 @@ func _settle_selection() -> void:
 			row_chosen.emit( path )
 		return
 
-	_emit_selection()
+	marks_changed.emit( _marked_file_paths() )
 	if path != "":
 		row_chosen.emit( path )
 
@@ -1071,7 +1004,7 @@ func _build_run_kinds() -> void:
 	_connect( popup.index_pressed, _on_run_kind_index_pressed, "run_kind" )
 
 	_refresh_run_kind_title()
-	set_run_kinds( _checked_run_ids() )
+	_tree.set_filter( TestTree.FILTER_KINDS, _checked_run_ids() )
 	_apply_run_button()
 
 
@@ -1152,13 +1085,8 @@ func _apply_run_button() -> void:
 	_run_btn.disabled = picking
 	_run_btn.tooltip_text = "Check a run in the menu." if picking else "Start the checked runs for the rows on screen."
 
-
-# The command callback is not a coroutine. This is the hand-back.
-func _release_run() -> void:
-	if is_instance_valid( _service ):
-		_service.is_running = false
-
 #endregion Tools
+
 
 #region Run menu - The popup is built for one click and freed when it hides.
 #MARK: Run menu
@@ -1201,15 +1129,16 @@ func _show_run_menu( paths:PackedStringArray, at:Vector2, run_rows:bool = false 
 func _run_rows_as_editor( _paths:PackedStringArray ) -> bool:
 	if _busy:
 		return true
-
 	_busy = true
-	var stopped:bool = await launch_kind( CaseSession.Launch.EDITORSCRIPT, _pending_rows, _menu_halt )
+
+	var stopped:bool = await launch_kind( CaseSession.Launch.EDITORSCRIPT, _pending_rows, _run_halting )
 	_busy = false
 	return stopped
 
 #endregion Run menu
 
-#region Selection - Names for the dock. Empty means every row still on screen.
+
+#region Selection - Marked file paths for the results list. A running walk keeps the rows it started with.
 #MARK: Selection
 func                        __Selection______________              ()->void:pass
 # │ ___      _        _   _
@@ -1217,12 +1146,6 @@ func                        __Selection______________              ()->void:pass
 # │\__ \/ -_) / -_) _|  _| / _ \ ' \
 # │|___/\___|_\___\__|\__|_\___/_||_|
 # ╰───────────────────────────────────
-
-# The dock shows these names beside the host menu. The results list hears the file paths.
-func _emit_selection() -> void:
-	selection_changed.emit( _selection_names() )
-	marks_changed.emit( _marked_file_paths() )
-
 
 # File paths under the marked rows. An empty mark list stays empty, so Play-all does not paint every card.
 func _marked_file_paths() -> PackedStringArray:
@@ -1253,21 +1176,8 @@ func _restore_locked() -> void:
 			item.select( 0 )
 	_restoring = false
 
-
-# Root or an empty pick is the whole list, so the dock gets no names.
-func _selection_names() -> PackedStringArray:
-	var root:TreeItem = _tree.get_root()
-	var picked:Array[TreeItem] = _tree.marked_rows()
-	if root == null or picked.is_empty() or root in picked:
-		return PackedStringArray()
-
-	var names:PackedStringArray = PackedStringArray()
-	for item:TreeItem in picked:
-		var _added:bool = names.append( item.get_text( 0 ) )
-
-	return names
-
 #endregion Selection
+
 
 #region Status - Paint a row from a result the service already stored.
 #MARK: Status
