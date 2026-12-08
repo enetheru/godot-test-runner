@@ -29,9 +29,15 @@ func _children() -> Array[Dictionary]
 
 
 ## True when [param got] is the status this child was built to produce.
-func _accept( child:Dictionary, got:Status ) -> bool:
-	var expect:Status = CaseSession.status_from( child.get( &"expect", Status.UNKNOWN ) )
+## [param got_phase] is checked when the expect names a phase, such as [code]setup failed[/code].
+func _accept( child:Dictionary, got:Status, got_phase:CaseSession.Phase = CaseSession.Phase.RUN ) -> bool:
+	var phrase:Dictionary = CaseSession.split_phrase( child.get( &"expect", "pass" ) )
+	var expect:Status = phrase[ &"status" ]
 	if expect == Status.UNKNOWN:
 		expect = Status.PASS
+	if got != expect:
+		return false
+	if phrase.has( &"phase" ) and got_phase != phrase[ &"phase" ]:
+		return false
 
-	return got == expect
+	return true

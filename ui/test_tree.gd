@@ -6,11 +6,11 @@ extends Tree
 
 const CaseSession = preload("uid://blrcpfnrs606p")
 const StrategySession = preload("uid://yfn2jm4gvf36")
-
-
 const TestRows = preload( "test_rows.gd" )
-const TestDef = TestRows.TestDef
 const Icons = preload( "../res/icons.tres" )
+
+const TestDef = TestRows.TestDef
+const Status = CaseSession.Status
 
 const RUN_ICON_SIZE:Vector2i = Vector2i( 24, 24 )
 
@@ -25,12 +25,6 @@ enum Column { TEST, STATUS }
 
 ## FIXME Missing docstrings
 enum RunKind { EDITORSCRIPT, PLAY, DEBUG, RELEASE, HEADLESS }
-
-## FIXME Missing docstrings
-enum Mark { NONE, RUN, OK, WARN, FAIL }
-
-## FIXME Missing docstring
-enum Status { PENDING, INPROGRESS, OK, WARNING, FAILED }
 
 ## A row can hold more than one of these.
 enum RowKind {
@@ -85,8 +79,11 @@ var _filters:Dictionary = {}
 # Filled when the rows are built, and as results arrive.
 var _row_kind:Dictionary[String, int] = {}
 
-# FIXME Missing docstring
-var _kind_mark:Dictionary = {}
+# path -> kind -> Status. The run icon and the status column both read this.
+var _kind_status:Dictionary = {}
+
+# path -> kind -> column text. A phase failure is the phase plus the status.
+var _kind_text:Dictionary = {}
 
 # Header icons. Laid out once the tree has a size.
 var _kind_headers:Array[TextureRect] = []
@@ -420,36 +417,51 @@ func case_paths_of( files:Array[TreeItem] ) -> PackedStringArray:
 
 #endregion Launch
 
-#region Marks - Store a mark and paint the row.
-#MARK: Marks
-func                        __Marks__________________              ()->void:pass
-# │ __  __          _
-# │|  \/  |__ _ _ _| |__ ___
-# │| |\/| / _` | '_| / /(_-<
-# │|_|  |_\__,_|_| |_\_\/__/
-# ╰──────────────────────────
+#region Status - Store a status and paint the row.
+#MARK: Status
+func                        __Status_________________              ()->void:pass
+# │ ___ _        _
+# │/ __| |_ __ _| |_ _  _ ___
+# │\__ \  _/ _` |  _| || (_-<
+# │|___/\__\__,_|\__|\_,_/__/
+# ╰───────────────────────────
 
-## FIXME Missing docstring
-func clear_marks() -> void:
-	_kind_mark.clear()
+## Drop every stored status and repaint the rows.
+func clear_status() -> void:
+	_kind_status.clear()
+	_kind_text.clear()
 	var root:TreeItem = get_root()
 	if root == null:
 		return
 	_repaint_files( root )
 
 
-## FIXME Missing docstring
-func remember( path:String, host_id:int, mark:Mark ) -> void:
+## Store one kind's status. [param text] is the column word once that kind has finished.
+func remember(
+		path:String,
+		host_id:int,
+		status:Status = Status.PENDING,
+		text:String = "" ) -> void:
 	var kind:int = _kind_for_host( host_id )
 	if path == "" \
 	or kind < 0:
 		return
 
-	var row:Dictionary = {}
-	if _kind_mark.has( path ):
-		row = _kind_mark[path]
-	row[kind] = mark
-	_kind_mark[path] = row
+	var words:Dictionary = {}
+	if _kind_status.has( path ):
+		words = _kind_status[path]
+	words[kind] = status
+	_kind_status[path] = words
+	if status == Status.PENDING or status == Status.INPROGRESS:
+		return
+
+	var labels:Dictionary = {}
+	if _kind_text.has( path ):
+		labels = _kind_text[path]
+	if text == "":
+		text = status_text( status )
+	labels[kind] = text
+	_kind_text[path] = labels
 
 
 ## FIXME Missing docstring
@@ -459,7 +471,7 @@ func paint_kind( item:TreeItem, host_id:int ) -> void:
 	or item == null:
 		return
 
-	_set_run_button( item, kind, _stored_mark( row_path( item ), kind ) )
+	_set_run_button( item, kind, _stored_status( row_path( item ), kind ) )
 
 
 ## FIXME Missing docstring
@@ -472,11 +484,13 @@ func repaint_path( path:String ) -> void:
 
 
 ## FIXME Missing docstring
-func set_status( item:TreeItem, status:Status = Status.PENDING ) -> void:
+func set_status( item:TreeItem, status:Status = Status.PENDING, text:String = "" ) -> void:
 	if item == null:
 		return
 
-	item.set_text( Column.STATUS, status_text( status ) )
+	if text == "":
+		text = status_text( status )
+	item.set_text( Column.STATUS, text )
 	item.clear_custom_color( 0 )
 	if status == Status.PENDING:
 		item.clear_custom_color( Column.STATUS )
@@ -487,10 +501,10 @@ func set_status( item:TreeItem, status:Status = Status.PENDING ) -> void:
 
 ## FIXME Missing docstring
 func status_text( status:Status ) -> String:
-	return str( Status.keys()[status] )
+	return TR_Result.word( status )
 
 
-#endregion Marks
+#endregion Status
 
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
 #       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
@@ -726,7 +740,12 @@ func _fit_result_columns() -> void:
 	set_column_custom_minimum_width( Column.TEST, _widest_px( title_words ) + fold_room + _column_pad( 0 ) )
 	var status_words:Array[String] = []
 	for key:String in Status.keys():
-		status_words.append( key )
+		var named:int = Status[ key ]
+		status_words.append( TR_Result.word( named as Status ) )
+	status_words.append( "WARNING" )
+	for phase_name:String in [ "PRE", "SETUP", "CLEANUP", "POST" ]:
+		for tail:String in [ "FAILED", "TIMEOUT", "CANCELLED", "REFUSED" ]:
+			status_words.append( "%s %s" % [ phase_name, tail ] )
 	status_words.append( "Status" )
 
 	set_column_custom_minimum_width( Column.STATUS, _widest_px( status_words ) + _column_pad( 0 ) )
@@ -765,15 +784,15 @@ func _show_edit_samples() -> void:
 	var files:Array[TreeItem] = files_under( root )
 	if not files.is_empty():
 		var first:TreeItem = files[0]
-		remember( row_path( first ), CaseSession.Launch.EDITORSCRIPT, Mark.OK )
+		remember( row_path( first ), CaseSession.Launch.EDITORSCRIPT, Status.OK )
 		paint_kind( first, CaseSession.Launch.EDITORSCRIPT )
 		set_status( first, Status.OK )
 
 	if files.size() > 1:
 		var second:TreeItem = files[1]
-		remember( row_path( second ), CaseSession.Launch.EDITORSCRIPT, Mark.FAIL )
+		remember( row_path( second ), CaseSession.Launch.EDITORSCRIPT, Status.FAIL )
 		paint_kind( second, CaseSession.Launch.EDITORSCRIPT )
-		set_status( second, Status.FAILED )
+		set_status( second, Status.FAIL )
 
 	_stripe_tree()
 
@@ -1132,59 +1151,100 @@ func _repaint_files( item:TreeItem ) -> void:
 # FIXME Missing docstring
 func _paint_run_cells( item:TreeItem ) -> void:
 	var path:String = row_path( item )
-	set_status( item, _status_for( path ) )
+	var packed:Dictionary = _status_pack( path )
+	var packed_status:Status = packed[&"status"]
+	var packed_text:String = str( packed[&"text"] )
+	set_status( item, packed_status, packed_text )
 	for kind:int in RunKind.size():
-		_set_run_button( item, kind, _stored_mark( path, kind ) )
+		_set_run_button( item, kind, _stored_status( path, kind ) )
 
 
-# FIXME Missing docstring
-func _stored_mark( path:String, kind:int ) -> int:
-	if not _kind_mark.has( path ):
-		return Mark.NONE
-	var row:Dictionary = _kind_mark[path]
-	if not row.has( kind ):
-		return Mark.NONE
-	return row[kind]
-
-
-# FIXME Missing docstring
-func _status_for( path:String ) -> Status:
+# Running wins. Otherwise the column shows the strongest finished word.
+func _status_pack( path:String ) -> Dictionary:
 	var any:bool = false
-	var failed:bool = false
-	var warn:bool = false
 	var running:bool = false
-	if _kind_mark.has( path ):
-		var row:Dictionary = _kind_mark[path]
-		for mark:int in row.values():
-			if mark == Mark.NONE:
+	var shown:Status = Status.OK
+	var shown_text:String = status_text( Status.OK )
+	var shown_rank:int = _status_rank( Status.OK )
+	if _kind_status.has( path ):
+		var row:Dictionary = _kind_status[path]
+		for kind:Variant in row.keys():
+			var word:Status = _stored_status( path, kind )
+			if word == Status.PENDING:
 				continue
 
 			any = true
-			if mark == Mark.RUN:
+			if word == Status.INPROGRESS:
 				running = true
+				continue
 
-			elif mark == Mark.FAIL:
-				failed = true
-
-			elif mark == Mark.WARN:
-				warn = true
+			var rank:int = _status_rank( word )
+			if rank < shown_rank:
+				shown = word
+				shown_text = _stored_text( path, kind, word )
+				shown_rank = rank
 
 	if running:
-		return Status.INPROGRESS
+		return {
+			&"status": Status.INPROGRESS,
+			&"text": status_text( Status.INPROGRESS ),
+		}
 
 	if not any:
-		return Status.PENDING
+		return {
+			&"status": Status.PENDING,
+			&"text": status_text( Status.PENDING ),
+		}
 
-	if failed:
-		return Status.FAILED
+	return { &"status": shown, &"text": shown_text }
 
-	if warn:
-		return Status.WARNING
-	return Status.OK
+
+
+# The status remembered for this kind. Missing means it has not run.
+func _stored_status( path:String, kind:Variant ) -> Status:
+	if _kind_status.has( path ):
+		var words:Dictionary = _kind_status[path]
+		if words.has( kind ):
+			var stored:Variant = words[kind]
+			if stored is int:
+				var code:int = stored
+				return code as Status
+
+	return Status.PENDING
+
+
+
+# Column text for this kind. A missing label falls back to the status name.
+func _stored_text( path:String, kind:Variant, status:Status ) -> String:
+	if _kind_text.has( path ):
+		var labels:Dictionary = _kind_text[path]
+		if labels.has( kind ):
+			return str( labels[kind] )
+
+	return status_text( status )
+
+
+
+# Lower is the word the column keeps when several kinds have finished.
+func _status_rank( status:Status ) -> int:
+	match status:
+		Status.CANCELLED:
+			return 0
+		Status.TIMEOUT:
+			return 1
+		Status.REFUSED:
+			return 2
+		Status.FAIL:
+			return 3
+		Status.PASS, Status.OK:
+			return 4
+		_:
+			return 5
+
 
 
 # FIXME Missing docstring
-func _set_run_button( item:TreeItem, kind:int, mark:Mark ) -> void:
+func _set_run_button( item:TreeItem, kind:int, status:Status ) -> void:
 	var column:int = _run_column( kind )
 	var tip:String = _tip( kind )
 	if not kind_allows( _launch_of( kind ), item ):
@@ -1198,21 +1258,21 @@ func _set_run_button( item:TreeItem, kind:int, mark:Mark ) -> void:
 		return
 	var tex:Texture2D = _icon( _kind_icon( kind ) )
 	var color:Color = Color( 1, 1, 1, 0.45 )
-	match mark:
-		Mark.OK:
+	var shown:String = _stored_text( row_path( item ), kind, status )
+	match status:
+		Status.OK, Status.PASS:
 			tex = _icon( &"CHECK" )
-			color = _status_color( Status.OK )
-		Mark.WARN:
-			tex = _icon( &"CHECK" )
-			color = _status_color( Status.WARNING )
-		Mark.FAIL:
-			tex = _icon( &"CLOSE" )
-			color = _status_color( Status.FAILED )
-		Mark.RUN:
-			color = _status_color( Status.INPROGRESS )
+			color = _status_color( status )
+			if shown == "WARNING":
+				color = get_theme_color( &"result_warning" )
+		Status.INPROGRESS:
+			color = _status_color( status )
 			tip = "Running %s" % tip
-		_:
+		Status.PENDING:
 			tip = "Run %s" % tip
+		_:
+			tex = _icon( &"CLOSE" )
+			color = _status_color( status )
 	if tex == null:
 		return
 	_put_icon( item, column, tex, tip, color )
@@ -1232,16 +1292,14 @@ func _put_icon( item:TreeItem, column:int, tex:Texture2D, tip:String, color:Colo
 
 # FIXME Missing docstring
 func _status_color( status:Status ) -> Color:
-	var item:StringName = &"font_color"
+	var item:StringName = &"result_failed"
 	match status:
-		Status.OK:
+		Status.OK, Status.PASS:
 			item = &"result_ok"
-		Status.WARNING:
-			item = &"result_warning"
-		Status.FAILED:
-			item = &"result_failed"
 		Status.INPROGRESS:
 			item = &"result_progress"
+		Status.PENDING:
+			item = &"font_color"
 	return get_theme_color( item )
 
 #endregion Results

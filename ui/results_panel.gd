@@ -181,15 +181,7 @@ func _on_test_finished( _path:String, row:TR_Result, info_text:String ) -> void:
 	if _live == null:
 		return
 
-	var label:String = "FAILED"
-	if row.runcode == OK:
-		if "warn" in info_text.to_lower():
-			label = "WARNING"
-		else:
-			label = "OK"
-	if row.status == Status.TIMEOUT:
-		label = TR_Result.word( row.status )
-
+	var label:String = TR_Result.label( row.status, row.runcode, info_text, row.phase_name() )
 	_live.set_content( label, info_text )
 	_live.take( row )
 	_set_running( null )
@@ -325,7 +317,6 @@ func create_info( title:String ) -> InfoBox:
 ## One card for a play or headless case. A failure log is the reason. A pass log follows the service level.
 func card_for_case( kind_id:int, row:TR_Result ) -> void:
 	var path:String = row.path
-	var passed:bool = row.status == Status.PASS
 	var case_title:String = ""
 	var case_description:String = ""
 	var opened:Variant = _open_case( path )
@@ -336,12 +327,13 @@ func card_for_case( kind_id:int, row:TR_Result ) -> void:
 
 	var card:InfoBox = await _ensure_case( path, _card_name( path, case_title ), case_description )
 	var run:InfoBox.Run = card.add_run( kind_id )
-	var word:String = "OK" if passed else "FAILED"
+	var logged:String = "\n".join( PackedStringArray( row.output ) )
+	var word:String = TR_Result.label( row.status, row.runcode, logged, row.phase_name() )
 	var info_text:String = ""
-	if not passed:
+	if word != "OK" and word != "WARNING":
 		info_text = _failure_text( row )
 	elif Log.allows( _log_lvl(), Log.Level.INFO ):
-		info_text = "\n".join( PackedStringArray( row.output ) )
+		info_text = logged
 	run.set_content( word, info_text )
 	run.take( row )
 	_note_latest( card )
@@ -491,7 +483,7 @@ func _failure_text( row:TR_Result ) -> String:
 	if row.reason != "":
 		return row.reason
 
-	return TR_Result.word( row.status )
+	return TR_Result.label( row.status, row.runcode, "", row.phase_name() )
 
 
 # The service carries the editor log ceiling.

@@ -233,6 +233,7 @@ func _host_tree() -> SceneTree:
 func _took( entry:Dictionary, ran:TR_Result ) -> Dictionary:
 	entry.retcode = ran.runcode
 	entry.status = ran.status
+	entry.phase = ran.phase
 	entry.output = ran.output
 	entry.reason = ran.reason
 	entry.extra = ran.extra

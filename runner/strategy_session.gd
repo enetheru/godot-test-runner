@@ -208,20 +208,41 @@ func _absorb( rows:Array ) -> void:
 			sections.append( row )
 
 
+func _phrase( code:Status, which:int ) -> String:
+	var name:String = "UNKNOWN"
+	var key:Variant = Status.find_key( code )
+	if key != null:
+		name = str( key )
+	if which < 0 or which == CaseSession.Phase.RUN:
+		return name
+
+	var phase_key:Variant = CaseSession.Phase.find_key( which )
+	if phase_key == null:
+		return name
+
+	return "%s %s" % [ phase_key, name ]
+
+
 func _take(
 		child_name:String,
 		expect:Status,
 		got:TR_Result,
-		hook_plant:bool
+		hook_plant:bool,
+		expect_phase:int = -1
 		) -> void:
 	var wanted:Status = expect if expect != Status.UNKNOWN else Status.PASS
 	_keep( "%s status=%s expected=%s" % [
-		child_name, Status.find_key( got.status ), Status.find_key( wanted ),
+		child_name,
+		_phrase( got.status, got.phase ),
+		_phrase( wanted, expect_phase ),
 	] )
 	for row:String in got.output:
 		_keep( "\t" + row )
 
-	if got.status != wanted:
+	var missed:bool = got.status != wanted
+	if not missed and expect_phase >= 0 and got.phase != expect_phase:
+		missed = true
+	if missed:
 		runcode = FAILED
 
 	if hook_plant:
@@ -691,10 +712,16 @@ class _WalkFrame:
 
 	func _took_strategy( got:TR_Result, extra_sections:Array ) -> void:
 		walk._absorb( extra_sections )
-		var expect: CaseSession.Status = CaseSession.status_from( child.get( &"expect", CaseSession.Status.PASS ), CaseSession.Status.PASS )
-		var hook_plant: bool = child.get( &"hook_plant", false )
-		walk._take( str( child.get( &"name", path ) ), expect, got, hook_plant )
-		if body != null and not body._accept( child, got.status ):
+		var phrase:Dictionary = CaseSession.split_phrase( child.get( &"expect", "pass" ) )
+		var expect:CaseSession.Status = phrase[ &"status" ]
+		if expect == CaseSession.Status.UNKNOWN:
+			expect = CaseSession.Status.PASS
+		var expect_phase:int = -1
+		if phrase.has( &"phase" ):
+			expect_phase = phrase[ &"phase" ]
+		var hook_plant:bool = child.get( &"hook_plant", false )
+		walk._take( str( child.get( &"name", path ) ), expect, got, hook_plant, expect_phase )
+		if body != null and not body._accept( child, got.status, got.phase ):
 			walk.runcode = FAILED
 
 		phase = Phase.CHILDREN

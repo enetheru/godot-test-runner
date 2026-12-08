@@ -173,18 +173,18 @@ func _on_tree_folded( paths:PackedStringArray ) -> void:
 func _on_multi_selected( item:TreeItem, _column:int, selected:bool ) -> void:
 	if selected:
 		_note_choice( item )
-	_queue_marks()
+	_queue_selection()
 
 
 # A single cell uses the same names as a multi-select.
 func _on_cell_selected() -> void:
 	_note_choice( _tree.get_selected() )
-	_queue_marks()
+	_queue_selection()
 
 
 # An empty pick means every row still on screen.
 func _on_nothing_selected() -> void:
-	_queue_marks()
+	_queue_selection()
 
 
 # One file, one run kind. EditorScript walks the row. The other kinds launch.
@@ -333,7 +333,7 @@ func _on_selection_finished( _stopped:bool ) -> void:
 
 # EditorScript has no host batch. The row has to show running when the service starts it.
 func _on_test_started( path:String, _title:String, _description:String, _hooks:Dictionary ) -> void:
-	_tree.remember( path, CaseSession.Launch.EDITORSCRIPT, TestTree.Mark.RUN )
+	_tree.remember( path, CaseSession.Launch.EDITORSCRIPT, TestTree.Status.INPROGRESS )
 	var item:TreeItem = _file_for_path( path )
 	if item == null:
 		return
@@ -342,9 +342,9 @@ func _on_test_started( path:String, _title:String, _description:String, _hooks:D
 	_tree.set_status( item, TestTree.Status.INPROGRESS )
 
 
-# EditorScript finishes one row. The mark uses the same path as a host batch.
+# EditorScript finishes one row. The status uses the same path as a host batch.
 func _on_test_finished( path:String, row:TR_Result, info_text:String ) -> void:
-	_mark_result( path, CaseSession.Launch.EDITORSCRIPT, row, info_text )
+	_store_status( path, CaseSession.Launch.EDITORSCRIPT, row, info_text )
 
 
 # Paint the batch, then record the column when TESTS_RUN asked to stop on a miss.
@@ -360,7 +360,7 @@ func _on_host_batch( kind_id:int, paths:PackedStringArray ) -> void:
 		var text:String = ""
 		if row != null:
 			text = "\n".join( PackedStringArray( row.output ) )
-		_mark_result( path, kind_id, row, text )
+		_store_status( path, kind_id, row, text )
 	if _break_on_fail:
 		_watch_column( kind_id, paths, _batch_rows( paths ) )
 
@@ -422,7 +422,7 @@ func bind_service( svc:Service ) -> void:
 		_disconnect( _service.selection_started, _on_selection_started )
 		_disconnect( _service.selection_halted, _on_selection_halted )
 		_disconnect( _service.selection_finished, _on_selection_finished )
-		_disconnect( _service.results_cleared, clear_run_marks )
+		_disconnect( _service.results_cleared, clear_run_status )
 		_disconnect( _service.tests_reloaded, regenerate_tree )
 
 	_service = svc
@@ -435,7 +435,7 @@ func bind_service( svc:Service ) -> void:
 	_connect( svc.selection_started, _on_selection_started, "selection_started" )
 	_connect( svc.selection_halted, _on_selection_halted, "selection_halted" )
 	_connect( svc.selection_finished, _on_selection_finished, "selection_finished" )
-	_connect( svc.results_cleared, clear_run_marks, "results_cleared" )
+	_connect( svc.results_cleared, clear_run_status, "results_cleared" )
 	_connect( svc.tests_reloaded, regenerate_tree, "tests_reloaded" )
 
 	if is_node_ready():
@@ -570,7 +570,7 @@ func launch_kind( kind_id:int, files:Array, should_halt:Callable ) -> bool:
 		return false
 
 	for path:String in paths:
-		_tree.remember( path, kind_id, TestTree.Mark.RUN )
+		_tree.remember( path, kind_id, TestTree.Status.INPROGRESS )
 		_tree.repaint_path( path )
 
 	return await _service.launch( kind_id, paths, Callable(), Callable(), should_halt )
@@ -844,10 +844,10 @@ func set_run_kinds( kind_ids:Array ) -> void:
 	_tree.set_filter( TestTree.FILTER_KINDS, kind_ids )
 
 
-## Clear stored row results and the kind marks. Open folders stay.
-func clear_run_marks() -> void:
+## Clear stored row results and the kind status. Open folders stay.
+func clear_run_status() -> void:
 	_clear_stored_results( _test_list )
-	_tree.clear_marks()
+	_tree.clear_status()
 
 
 # The filter and the host checks are already stored. Rebuild only applies them.
@@ -988,16 +988,16 @@ func _note_choice( item:TreeItem ) -> void:
 
 
 # One gesture emits several selection signals. Settle them together.
-func _queue_marks() -> void:
+func _queue_selection() -> void:
 	if _restoring or _choice_queued:
 		return
 
 	_choice_queued = true
-	_settle_marks.call_deferred()
+	_settle_selection.call_deferred()
 
 
-# Publish the marks, or put the run's marks back and still report the file that was clicked.
-func _settle_marks() -> void:
+# Publish the selection, or put the run's rows back and still report the file that was clicked.
+func _settle_selection() -> void:
 	_choice_queued = false
 	if _restoring:
 		_pending_choice = ""
@@ -1269,35 +1269,45 @@ func _selection_names() -> PackedStringArray:
 
 #endregion Selection
 
-#region Marks - Paint a row from a result the service already stored.
-#MARK: Marks
-func                        __Marks__________________              ()->void:pass
-# │ __  __          _
-# │|  \/  |__ _ _ _| |__ ___
-# │| |\/| / _` | '_| / /(_-<
-# │|_|  |_\__,_|_| |_\_\/__/
-# ╰──────────────────────────
+#region Status - Paint a row from a result the service already stored.
+#MARK: Status
+func                        __Status_________________              ()->void:pass
+# │ ___ _        _
+# │/ __| |_ __ _| |_ _  _ ___
+# │\__ \  _/ _` |  _| || (_-<
+# │|___/\__\__,_|\__|\_,_/__/
+# ╰───────────────────────────
 
-# The tree remembers the mark even when the row has been filtered out.
-func _mark_result( path:String, kind_id:int, row:TR_Result, info_text:String ) -> void:
-	var passed:bool = row != null and row.runcode == OK
-	var mark:TestTree.Mark = TestTree.Mark.FAIL
-	var status:TestTree.Status = TestTree.Status.FAILED
-	if passed:
-		mark = TestTree.Mark.OK
-		status = TestTree.Status.OK
-		if "warn" in info_text.to_lower():
-			mark = TestTree.Mark.WARN
-			status = TestTree.Status.WARNING
-	_tree.remember( path, kind_id, mark )
+# The tree remembers the status even when the row has been filtered out.
+func _store_status( path:String, kind_id:int, row:TR_Result, info_text:String ) -> void:
+	var word:String = "FAILED"
+	if row != null:
+		word = TR_Result.label( row.status, row.runcode, info_text, row.phase_name() )
+	var status:TestTree.Status = _tree_status( word )
+	_tree.remember( path, kind_id, status, word )
 	_tree.repaint_path( path )
-	var item:TreeItem = _file_for_path( path )
-	if item == null:
-		return
-	_tree.set_status( item, status )
 
 
-# A host result names a script path. The mark needs the row that path built.
+# The color follows the status half. A phase failure is [code]SETUP FAILED[/code].
+func _tree_status( word:String ) -> TestTree.Status:
+	var token:String = word
+	var space:int = word.rfind( " " )
+	if space >= 0:
+		token = word.substr( space + 1 )
+	match token:
+		"OK", "WARNING":
+			return TestTree.Status.PASS
+		"FAILED":
+			return TestTree.Status.FAIL
+		_:
+			if TestTree.Status.keys().has( token ):
+				var named:int = TestTree.Status[ token ]
+				return named as TestTree.Status
+
+	return TestTree.Status.FAIL
+
+
+# A host result names a script path. The status needs the row that path built.
 func _file_for_path( script_path:String ) -> TreeItem:
 	var root:TreeItem = _tree.get_root()
 	if root == null:
@@ -1307,7 +1317,7 @@ func _file_for_path( script_path:String ) -> TreeItem:
 			return item
 	return null
 
-#endregion Marks
+#endregion Status
 
 #region Folders - Case folders live on the options resource.
 #MARK: Folders

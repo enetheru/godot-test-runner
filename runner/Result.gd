@@ -46,6 +46,9 @@ var reason:String = ""
 ## Case, strategy, or folder path.
 var path:String = ""
 
+## [enum CaseSession.Phase] that produced [member status]. [constant CaseSession.Phase.RUN] is not written on the label.
+var phase:CaseSession.Phase = CaseSession.Phase.RUN
+
 ## Hook failures. [code]hook_pre[/code] and [code]hook_post[/code].
 var extra:Dictionary = {}
 
@@ -85,6 +88,34 @@ static func word( code:Status ) -> String:
 
 			return str( key )
 
+
+## The word a row and a card show. A pass is OK. A pass whose log mentions warn is WARNING.
+## Fail is FAILED. A phase other than the run leads that word, such as SETUP FAILED.
+static func label( code:Status, run_code:int, info_text:String, phase_word:String = "" ) -> String:
+	var text:String = word( code )
+	match code:
+		Status.PASS, Status.OK, Status.UNKNOWN:
+			if run_code == OK and "warn" in info_text.to_lower():
+				text = "WARNING"
+			elif run_code == OK:
+				text = "OK"
+			else:
+				text = "FAILED"
+
+	if phase_word != "" and phase_word != "RUN" \
+	and text != "OK" and text != "WARNING":
+		return "%s %s" % [ phase_word, text ]
+
+	return text
+
+
+## Name of [member phase]. Empty when the value is not a phase.
+func phase_name() -> String:
+	var key:Variant = CaseSession.Phase.find_key( phase )
+	if key == null:
+		return ""
+
+	return str( key )
 
 
 ## Editor Output text. Nothing reads this back.
@@ -162,6 +193,7 @@ func to_dict() -> Dictionary:
 		&"hint": hint,
 		&"reason": reason,
 		&"path": path,
+		&"phase": phase,
 		&"extra": extra.duplicate( true ),
 		&"output": lines,
 		&"sections": sections.duplicate( true ),
@@ -188,6 +220,13 @@ static func from_dict( raw:Dictionary ) -> TR_Result:
 	row.hint = hint_v if hint_v is bool else false
 	row.reason = str( raw.get( &"reason", "" ) )
 	row.path = str( raw.get( &"path", "" ) )
+	var phase_v:Variant = raw.get( &"phase", CaseSession.Phase.RUN )
+	if phase_v is int:
+		var phase_i:int = phase_v
+		row.phase = phase_i as CaseSession.Phase
+	elif phase_v is float:
+		var phase_f:float = phase_v
+		row.phase = int( phase_f ) as CaseSession.Phase
 
 	var more:Variant = raw.get( &"extra", {} )
 	if more is Dictionary:

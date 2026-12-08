@@ -93,7 +93,7 @@ enum Phase {
 	POST,
 }
 
-## Short result word: pass, fail, timeout, or refused.
+## Result of one run. A miss in setup or cleanup is [constant FAIL] plus [enum Phase].
 enum Status {
 	OK,
 	FAIL,
@@ -101,9 +101,8 @@ enum Status {
 	TIMEOUT,
 	CANCELLED,
 	REFUSED,
-	CLEANUP_FAILED,
-	SETUP_FAILED,
-	PENDING,
+	# FIXME 6 and 7 stay unused so older report numbers still match.
+	PENDING = 8,
 	COMPLETED,
 	INPROGRESS,
 	UNKNOWN,
@@ -236,6 +235,12 @@ var runcode:int = FAILED
 ## Short result word: pass, fail, timeout, or refused.
 var status:Status = Status.UNKNOWN
 
+## Phase that produced [member status]. The run phase is not written on the label.
+var status_phase:Phase = Phase.RUN
+
+# Phase the loop is inside. A timeout or a cancel uses this.
+var _open_phase:Phase = Phase.RUN
+
 ## Why a refused run did not start. Empty once a run has started.
 var reason:String = ""
 
@@ -286,6 +291,7 @@ func _on_clock() -> void:
 		return
 
 	status = Status.TIMEOUT
+	status_phase = _open_phase
 	runcode = FAILED
 	_note( "timeout" )
 	_end_phase(Status.TIMEOUT)
@@ -318,6 +324,7 @@ func _on_pre_done( code:Error, hook:TR_Hook ) -> void:
 
 	if _hook_failed:
 		status = Status.FAIL
+		status_phase = Phase.PRE
 		runcode = FAILED
 		extra.hook_pre = true
 		_note( "hooks._pre() failed" )
@@ -333,6 +340,7 @@ func _on_post_done( code:Error, _hook:TR_Hook ) -> void:
 			_hooks_code = code
 		if runcode == OK:
 			status = Status.FAIL
+			status_phase = Phase.POST
 			runcode = FAILED
 			extra.hook_post = true
 			_note( "hooks._post() failed" )
@@ -740,7 +748,7 @@ func _run_case( case:TR_Case ) -> void:
 	_process_phases()
 
 
-## [param value] is a [enum Status], or a word such as [code]pass[/code] or [code]setup failed[/code].
+## [param value] is a [enum Status], or a word such as [code]pass[/code] or [code]fail[/code].
 static func status_from( value:Variant, fallback:Status = Status.UNKNOWN ) -> Status:
 	if value is int:
 		var code:int = value
@@ -759,6 +767,30 @@ static func status_from( value:Variant, fallback:Status = Status.UNKNOWN ) -> St
 		return named as Status
 
 	return fallback
+
+
+## A phrase such as [code]setup failed[/code] is a phase plus [constant FAIL].
+## A single word is only a status. [code]phase[/code] is absent when the phrase names none.
+static func split_phrase( value:Variant ) -> Dictionary:
+	var text:String = str( value ).strip_edges().to_lower()
+	var phase_name:String = ""
+	var status_word:String = text
+	var parts:PackedStringArray = text.split( " ", false )
+	if parts.size() == 2:
+		var head:String = parts[ 0 ].to_upper()
+		if Phase.keys().has( head ):
+			phase_name = head
+			status_word = parts[ 1 ]
+
+	if status_word == "failed":
+		status_word = "fail"
+
+	var parsed:Status = status_from( status_word )
+	var out:Dictionary = { &"status": parsed }
+	if phase_name != "":
+		out[ &"phase" ] = Phase[ phase_name ]
+
+	return out
 
 
 const _ErrorCapture = preload( "res://addons/enetheru.test-runner/runner/error_capture.gd" )
@@ -791,6 +823,7 @@ func record() -> TR_Result:
 	var row:TR_Result = TR_Result.from_run(
 			status, runcode, host, flavour, hint, case_path,
 			output, sections, extra, reason )
+	row.phase = status_phase
 	row.phases = _phase_rows()
 	row.hooks = used_hooks.duplicate()
 	return row
@@ -1364,6 +1397,7 @@ func _process_phases() -> void:
 			else:
 				_loop_deadline_msec = int(budget_s * 1000.0) + harness_mark_msec
 
+		_open_phase = phase
 		# The body starts as a pass. A check can fail it, and that fail outranks the return.
 		if phase == Phase.RUN and status == Status.UNKNOWN:
 			runcode = OK
@@ -1380,17 +1414,32 @@ func _process_phases() -> void:
 		match phase:
 			Phase.SETUP:
 				setup_s = _phase_msec[phase]
+				if status == Status.UNKNOWN and _phase_err[phase] != OK:
+					status = Status.FAIL
+					status_phase = Phase.SETUP
+					runcode = FAILED
 			Phase.RUN:
 				run_s = _phase_msec[phase]
 				if status == Status.UNKNOWN:
 					if runcode == OK:
 						runcode = _phase_err[phase]
 					status = Status.PASS if runcode == OK else Status.FAIL
+					status_phase = Phase.RUN
 			Phase.CLEANUP:
 				cleanup_s = _phase_msec[phase]
+				if _phase_err[phase] != OK \
+				and ( status == Status.PASS or status == Status.UNKNOWN ):
+					status = Status.FAIL
+					status_phase = Phase.CLEANUP
+					runcode = FAILED
 
 		# A failed pre is an abort. Setup must not start.
 		if phase == Phase.PRE and _hook_failed:
+			_emit_finished()
+			return
+
+		# A failed setup must not start the body or cleanup.
+		if phase == Phase.SETUP and status_phase == Phase.SETUP:
 			_emit_finished()
 			return
 
@@ -1440,7 +1489,8 @@ func _stop() -> void:
 
 	_stopped = true
 	if status == Status.UNKNOWN:
-		status = Status.FAIL
+		status = Status.CANCELLED
+		status_phase = _open_phase
 		runcode = FAILED
 		_note( "cancelled" )
 

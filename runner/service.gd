@@ -375,6 +375,7 @@ func store_editor_run( script_path:String, row:TR_Result ) -> void:
 		&"group": group_for_path( script_path ),
 		&"retcode": row.runcode,
 		&"status": row.status,
+		&"phase": row.phase,
 		&"output": row.output,
 		&"reason": row.reason,
 		&"host": row.host,
@@ -463,7 +464,7 @@ func format_summary_table( results:Dictionary, bbcode:bool = true ) -> String:
 		var file:String = path.get_file()
 		if file.is_empty():
 			file = path
-		var label:String = TR_Result.word( status )
+		var label:String = _status_label( td )
 		if bbcode:
 			var color:String = "yellowgreen" if status == Status.PASS else "tomato"
 			lines.append( "  [color=%s]%s[/color]  %s  [i]%s[/i]" % [
@@ -526,7 +527,7 @@ func format_results_reply( results:Dictionary, heading:String = "TESTS_RUN compl
 		lines.append( "[b]%s[/b]  [color=%s]%s[/color]  [i]%s[/i]" % [
 				str( td.group ),
 				color,
-				TR_Result.word( status ),
+				_status_label( td ),
 				str( td.path ),
 		] )
 		for o:Variant in td.output:
@@ -662,6 +663,21 @@ func _info_text( ran:TR_Result ) -> String:
 	return "\n".join( PackedStringArray( parts ) )
 
 
+func _status_label( td:Dictionary ) -> String:
+	var status:Status = td.status
+	var phase_name:String = ""
+	var phase_v:Variant = td.get( &"phase", CaseSession.Phase.RUN )
+	if phase_v is int:
+		var key:Variant = CaseSession.Phase.find_key( phase_v )
+		if key != null:
+			phase_name = str( key )
+	var code:int = FAILED
+	var ret:Variant = td.get( &"retcode", FAILED )
+	if ret is int:
+		code = ret
+	return TR_Result.label( status, code, "", phase_name )
+
+
 func _failure_text( row:TR_Result ) -> String:
 	if not row.output.is_empty():
 		return "\n".join( PackedStringArray( row.output ) )
@@ -669,7 +685,7 @@ func _failure_text( row:TR_Result ) -> String:
 	if row.reason != "":
 		return row.reason
 
-	return TR_Result.word( row.status )
+	return TR_Result.label( row.status, row.runcode, "", row.phase_name() )
 
 
 # EditorScript is the panel or the menu. A missing callback skips the walk.
@@ -953,11 +969,10 @@ func _format_log( results:Dictionary ) -> String:
 		if not ( t is Dictionary ):
 			continue
 		var td:Dictionary = t
-		var status:Status = td.status
 		lines.append( "" )
 		lines.append( "=== %s [%s] retcode=%s ===" % [
 				str( td.path ),
-				TR_Result.word( status ),
+				_status_label( td ),
 				str( td.retcode ),
 		] )
 		var why:String = str( td.get( &"reason", "" ) )
