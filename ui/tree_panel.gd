@@ -751,7 +751,7 @@ func _watch_column( kind_id:int, paths:PackedStringArray, rows:Array[TR_Result] 
 
 # A pass is status and runcode together. The first miss is the text TESTS_RUN returns.
 func _column_record( kind_id:int, path:String, row:TR_Result ) -> bool:
-	var kind_name:String = CaseSession.LaunchName[kind_id]
+	var kind_name:String = CaseSession.launch_defs[ kind_id ].name
 	var passed:bool = row != null \
 			and row.status == Status.PASS \
 			and row.runcode == OK
@@ -1008,11 +1008,9 @@ func _build_run_kinds() -> void:
 	# The menu draws the mark. It does not change it.
 	popup.hide_on_item_selection = false
 	popup.hide_on_checkable_item_selection = false
-	_add_run_kind( popup, "EditorScript", CaseSession.Launch.EDITORSCRIPT, true )
-	_add_run_kind( popup, "Play Editor", CaseSession.Launch.PLAY_EDITOR, false )
-	_add_run_kind( popup, "Play template_debug", CaseSession.Launch.PLAY_DEBUG, false )
-	_add_run_kind( popup, "Play template_release", CaseSession.Launch.PLAY_RELEASE, false )
-	_add_run_kind( popup, "Headless -s", CaseSession.Launch.HEADLESS, false )
+	for id:int in CaseSession.Launch.values():
+		var launch_name:String = CaseSession.launch_defs[ id ].name
+		_add_run_kind( popup, launch_name, id, id == CaseSession.Launch.EDITORSCRIPT )
 	_connect( popup.index_pressed, _on_run_kind_index_pressed, "run_kind" )
 
 	_refresh_run_kind_title()

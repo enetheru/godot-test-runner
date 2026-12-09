@@ -84,14 +84,6 @@ enum Launch {
 	HEADLESS,
 }
 
-const LaunchName:PackedStringArray = [
-	"EditorScript",
-	"Play Editor",
-	"Play Debug",
-	"Play Release",
-	"Headless",
-]
-
 ## Which hook call is in progress. Pre fills [member _live]. Post ends the case.
 enum Phase {
 	PRE,
@@ -115,6 +107,20 @@ enum Status {
 	INPROGRESS,
 	UNKNOWN,
 }
+
+
+## One menu row. [member name] is the label. [member trace] is the filename token.
+class LaunchDef extends RefCounted:
+	var host:Host
+	var name:String
+	var icon:StringName
+	var trace:String
+
+	func _init( row_host:Host, row_name:String, row_icon:StringName, row_trace:String ) -> void:
+		host = row_host
+		name = row_name
+		icon = row_icon
+		trace = row_trace
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -177,6 +183,9 @@ var _phase_open:bool = false
 var _phase_code:int = OK
 
 # >================================< Prepare >=================================<
+
+## Rows for [enum Launch]. Filled once, because a [LaunchDef] cannot be a const.
+static var launch_defs:Dictionary[Launch, LaunchDef] = {}
 
 ## Menu row that started this process. Feature tags choose the play row.
 var launch:Launch = Launch.EDITORSCRIPT
@@ -375,6 +384,23 @@ func _on_post_done( code:Error, _hook:TR_Hook ) -> void:
 
 	_hooks_ended.emit( _hooks_code )
 	_emit_finished()
+
+
+#      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
+#     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
+#     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
+#     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
+#      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
+func                        ________OVERRIDES________              ()->void:pass
+
+static func _static_init() -> void:
+	launch_defs = {
+		Launch.EDITORSCRIPT: LaunchDef.new( Host.EDITOR, "EditorScript", &"SCRIPT_TEXT_PLAY", "editorscript" ),
+		Launch.PLAY_EDITOR: LaunchDef.new( Host.PLAY, "Play Editor", &"PLAY_BOX_EDIT_OUTLINE", "play_editor" ),
+		Launch.PLAY_DEBUG: LaunchDef.new( Host.PLAY, "Play template_debug", &"BUG_PLAY", "play_debug" ),
+		Launch.PLAY_RELEASE: LaunchDef.new( Host.PLAY, "Play template_release", &"MOVIE_PLAY", "play_release" ),
+		Launch.HEADLESS: LaunchDef.new( Host.SCRIPT, "Headless -s", &"COG_PLAY", "headless" ),
+	}
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -1167,19 +1193,6 @@ func                        __Report_________________              ()->void:pass
 # │|_|_\___| .__/\___/_|  \__|
 # ╰────────|_|─────────────────
 
-## The process [param id] starts. The three play rows are all [constant Host.PLAY].
-static func launch_host( id:Launch ) -> Host:
-	match id:
-		Launch.HEADLESS:
-			return Host.SCRIPT
-
-		Launch.EDITORSCRIPT:
-			return Host.EDITOR
-
-		_:
-			return Host.PLAY
-
-
 ## True when [param id] may run [param scr].
 ## [param flags] is the mask from [method TR_Case.features] or [method TR_Strategy.features].
 ## The script is not constructed.
@@ -1189,7 +1202,7 @@ static func launch_host( id:Launch ) -> Host:
 ## [constant TR_Case.Flags.PLAY_ONLY] stays on a play host.
 ## The script host also refuses [constant TR_Case.Flags.NEEDS_TREE], [constant TR_Case.Flags.NEEDS_WINDOW], and [constant TR_Case.Flags.NEEDS_MAIN_SCENE].
 static func launch_allows( id:Launch, scr:Script, flags:int ) -> bool:
-	var which:CaseSession.Host = launch_host( id )
+	var which:CaseSession.Host = launch_defs[ id ].host
 	if which == Host.EDITOR:
 		return true
 
@@ -1247,7 +1260,7 @@ static func detect_launch( which:Host ) -> Launch:
 
 # One mask for a case and a strategy. The editor runs any mask.
 static func running_allows( id:Launch, flags:int ) -> bool:
-	var which:Host = launch_host( id )
+	var which:Host = launch_defs[ id ].host
 	if which == Host.EDITOR:
 		return true
 
@@ -1436,7 +1449,7 @@ func _prepare( script_path:String = "" ) -> void:
 	hint = Engine.is_editor_hint()
 	if script_path != "":
 		case_path = script_path
-	run_kind = LaunchName[launch]
+	run_kind = launch_defs[ launch ].trace
 	_open_live_log()
 
 

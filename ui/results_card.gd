@@ -335,13 +335,15 @@ func open_latest( kind_id:int ) -> void:
 func open_report( run:Run ) -> RunReport:
 	if run.report == null:
 		run.report = RunReport.new()
-		run.report.begin( _script_path, _kind_title( run.kind_id ) )
+		var launch_name:String = CaseSession.launch_defs[ run.kind_id ].name
+		run.report.begin( _script_path, launch_name )
 	return run.report
 
 
 func _inspect_run( run:Run ) -> void:
 	if run.report == null:
-		run.report = RunReport.from_run( _script_path, _kind_title( run.kind_id ), run )
+		var launch_name:String = CaseSession.launch_defs[ run.kind_id ].name
+		run.report = RunReport.from_run( _script_path, launch_name, run )
 	EditorInterface.inspect_object( run.report, "", true )
 
 
@@ -689,14 +691,15 @@ func _launch_cell( kind_id:int ) -> HBoxContainer:
 	icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon.texture = Icons.at_size( Icons.get_tex( _kind_icon( kind_id ) ), ICON_SIZE )
+	var row_icon:StringName = CaseSession.launch_defs[ kind_id ].icon
+	icon.texture = Icons.at_size( Icons.get_tex( row_icon ), ICON_SIZE )
 	icon.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	var icon_err:int = icon.gui_input.connect( _on_launch_input.bind( kind_id ) )
 	if icon_err != OK:
 		push_error( "results_card: icon connect failed (%s)" % error_string( icon_err ) )
 	var name_button:Button = Button.new()
 	name_button.name = "Name"
-	name_button.text = _kind_title( kind_id )
+	name_button.text = CaseSession.launch_defs[ kind_id ].name
 	name_button.flat = true
 	name_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	name_button.focus_mode = Control.FOCUS_NONE
@@ -800,7 +803,7 @@ func _open_launch( kind_id:int ) -> void:
 
 	var report:LaunchReport = LaunchReport.new()
 	report.case_path = _script_path
-	report.launch = _kind_title( kind_id )
+	report.launch = CaseSession.launch_defs[ kind_id ].name
 	var rows:Array[Run] = _runs_for( kind_id )
 	report.runs = rows.size()
 	for run:Run in rows:
@@ -840,35 +843,3 @@ func _runs_for( kind_id:int ) -> Array[Run]:
 			if item is Run:
 				list.append( item )
 	return list
-
-
-func _kind_title( kind_id:int ) -> String:
-	match kind_id:
-		CaseSession.Launch.EDITORSCRIPT:
-			return "EditorScript"
-		CaseSession.Launch.PLAY_EDITOR:
-			return "Play Editor"
-		CaseSession.Launch.PLAY_DEBUG:
-			return "Play template_debug"
-		CaseSession.Launch.PLAY_RELEASE:
-			return "Play template_release"
-		CaseSession.Launch.HEADLESS:
-			return "Headless -s"
-		_:
-			return "Run"
-
-
-func _kind_icon( kind_id:int ) -> StringName:
-	match kind_id:
-		CaseSession.Launch.EDITORSCRIPT:
-			return &"SCRIPT_TEXT_PLAY"
-		CaseSession.Launch.PLAY_EDITOR:
-			return &"PLAY_BOX_EDIT_OUTLINE"
-		CaseSession.Launch.PLAY_DEBUG:
-			return &"BUG_PLAY"
-		CaseSession.Launch.PLAY_RELEASE:
-			return &"MOVIE_PLAY"
-		CaseSession.Launch.HEADLESS:
-			return &"COG_PLAY"
-		_:
-			return &"SCRIPT_TEXT_PLAY"

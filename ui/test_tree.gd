@@ -26,33 +26,13 @@ enum Column { TEST, STATUS }
 ## FIXME Missing docstrings
 enum RunKind { EDITORSCRIPT, PLAY, DEBUG, RELEASE, HEADLESS }
 
-## In [enum RunKind] order. [code]launch[/code] is a [enum CaseSession.Launch] id.
-const RUN:Array[Dictionary] = [
-	{
-		&"icon": &"SCRIPT_TEXT_PLAY",
-		&"tip": "EditorScript",
-		&"launch": CaseSession.Launch.EDITORSCRIPT,
-	},
-	{
-		&"icon": &"PLAY_BOX_EDIT_OUTLINE",
-		&"tip": "Play Editor",
-		&"launch": CaseSession.Launch.PLAY_EDITOR,
-	},
-	{
-		&"icon": &"BUG_PLAY",
-		&"tip": "Play template_debug",
-		&"launch": CaseSession.Launch.PLAY_DEBUG,
-	},
-	{
-		&"icon": &"MOVIE_PLAY",
-		&"tip": "Play template_release",
-		&"launch": CaseSession.Launch.PLAY_RELEASE,
-	},
-	{
-		&"icon": &"COG_PLAY",
-		&"tip": "Headless -s",
-		&"launch": CaseSession.Launch.HEADLESS,
-	},
+## Column order. Each value is a [enum CaseSession.Launch] id.
+const RUN:Array[int] = [
+	CaseSession.Launch.EDITORSCRIPT,
+	CaseSession.Launch.PLAY_EDITOR,
+	CaseSession.Launch.PLAY_DEBUG,
+	CaseSession.Launch.PLAY_RELEASE,
+	CaseSession.Launch.HEADLESS,
 ]
 
 
@@ -378,7 +358,7 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 	or StrategySession.is_strategy_script( scr ):
 		flags = _flags_of( path, scr )
 
-	if CaseSession.launch_host( kind_id ) == CaseSession.Host.EDITOR:
+	if CaseSession.launch_defs[ kind_id ].host == CaseSession.Host.EDITOR:
 		if not ResourceLoader.exists( path ):
 			return true
 
@@ -551,24 +531,17 @@ func _icon( icon_name:StringName ) -> Texture2D:
 
 # FIXME Missing docstring
 func _launch_of( kind:int ) -> int:
-	var launch:Variant = RUN[kind][&"launch"]
-	if launch is int:
-		return launch
-	return CaseSession.Launch.EDITORSCRIPT
+	return RUN[ kind ]
 
 
 # FIXME Missing docstring
 func _tip( kind:int ) -> String:
-	return str( RUN[kind][&"tip"] )
+	return CaseSession.launch_defs[ _launch_of( kind ) ].name
 
 
 # FIXME Missing docstring
 func _kind_icon( kind:int ) -> StringName:
-	var icon:Variant = RUN[kind][&"icon"]
-	if icon is StringName:
-		return icon
-
-	return &""
+	return CaseSession.launch_defs[ _launch_of( kind ) ].icon
 
 
 # FIXME Missing docstring
@@ -999,7 +972,7 @@ func _host_allows( item:TreeItem ) -> bool:
 
 	var editor_checked:bool = false
 	for kind_id:int in _filter_kinds():
-		if CaseSession.launch_host( kind_id ) == CaseSession.Host.EDITOR:
+		if CaseSession.launch_defs[ kind_id ].host == CaseSession.Host.EDITOR:
 			editor_checked = true
 			continue
 

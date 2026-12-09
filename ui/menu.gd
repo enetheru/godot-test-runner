@@ -121,15 +121,20 @@ func make_run_menu( paths: PackedStringArray, title: String = "" ) -> PopupMenu:
 	if not title.is_empty():
 		popup.add_separator( title )
 	var play := PopupMenu.new()
-	play.add_item( "Editor", CaseSession.Launch.PLAY_EDITOR )
-	play.add_item( "template_debug", CaseSession.Launch.PLAY_DEBUG )
-	play.add_item( "template_release", CaseSession.Launch.PLAY_RELEASE )
+	var play_editor:String = CaseSession.launch_defs[ CaseSession.Launch.PLAY_EDITOR ].name
+	var play_debug:String = CaseSession.launch_defs[ CaseSession.Launch.PLAY_DEBUG ].name
+	var play_release:String = CaseSession.launch_defs[ CaseSession.Launch.PLAY_RELEASE ].name
+	play.add_item( play_editor, CaseSession.Launch.PLAY_EDITOR )
+	play.add_item( play_debug, CaseSession.Launch.PLAY_DEBUG )
+	play.add_item( play_release, CaseSession.Launch.PLAY_RELEASE )
 	var play_err := play.id_pressed.connect( _on_play )
 	if play_err != OK:
 		push_error( "menu.make_run_menu: play connect failed (%s)" % error_string( play_err ) )
-	popup.add_item( "EditorScript", CaseSession.Launch.EDITORSCRIPT )
+	var editor_name:String = CaseSession.launch_defs[ CaseSession.Launch.EDITORSCRIPT ].name
+	var headless_name:String = CaseSession.launch_defs[ CaseSession.Launch.HEADLESS ].name
+	popup.add_item( editor_name, CaseSession.Launch.EDITORSCRIPT )
 	popup.add_submenu_node_item( "Play", play )
-	popup.add_item( "Headless -s", CaseSession.Launch.HEADLESS )
+	popup.add_item( headless_name, CaseSession.Launch.HEADLESS )
 	var err := popup.id_pressed.connect( _on_method )
 	if err != OK:
 		push_error( "menu.make_run_menu: connect failed (%s)" % error_string( err ) )
@@ -191,7 +196,8 @@ func _editor_item_menu( title: String ) -> PopupMenu:
 	var popup := PopupMenu.new()
 	if not title.is_empty():
 		popup.add_separator( title )
-	popup.add_item( "EditorScript", CaseSession.Launch.EDITORSCRIPT )
+	var editor_name:String = CaseSession.launch_defs[ CaseSession.Launch.EDITORSCRIPT ].name
+	popup.add_item( editor_name, CaseSession.Launch.EDITORSCRIPT )
 	var err := popup.id_pressed.connect( _on_method )
 	if err != OK:
 		push_error( "menu._editor_item_menu: connect failed (%s)" % error_string( err ) )
