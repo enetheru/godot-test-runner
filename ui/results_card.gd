@@ -14,6 +14,13 @@ extends PanelContainer
 ## More detail…
 #[br][color=goldenrod]TODO[/color]:
 
+const CaseSession = preload( "uid://blrcpfnrs606p" )
+const Icons = preload( "res://addons/enetheru.test-runner/res/icons.tres" )
+const LaunchReport = preload( "res://addons/enetheru.test-runner/ui/launch_report.gd" )
+
+const ICON_SIZE:Vector2i = Vector2i( 24, 24 )
+const SHEET_GAP:float = 4.0
+
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
 # ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
@@ -33,11 +40,11 @@ var _script_path:String = ""
 # True while the path and description are open under the header.
 var _description_open:bool = false
 
-const CaseSession = preload( "uid://blrcpfnrs606p" )
-const Icons = preload( "res://addons/enetheru.test-runner/res/icons.tres" )
-const LaunchReport = preload( "res://addons/enetheru.test-runner/ui/launch_report.gd" )
+# Launch id to the sized row texture. Filled in _static_init.
+static var _launch_icons:Dictionary[int, Texture2D] = {}
 
-const ICON_SIZE:Vector2i = Vector2i( 24, 24 )
+# CLOSE and DEBUG_RERUN at row size. Filled in _static_init.
+static var _icons:Dictionary[StringName, Texture2D] = {}
 
 # One execution of a launch type. The grid paints it. The log stays here for the inspector.
 class Run extends RefCounted:
@@ -153,8 +160,6 @@ class Run extends RefCounted:
 # Description under the path. Hidden until the header is opened.
 @onready var _description:RichTextLabel = $Elements/Description
 
-const SHEET_GAP:float = 4.0
-
 # Launch names stay put. Child buttons scroll beside the status.
 @onready var _sheet:Control = $Elements/Sheet
 @onready var _launch:Control = $Elements/Sheet/Launch
@@ -222,9 +227,6 @@ func _on_header_input( event:InputEvent ) -> void:
 	accept_event()
 
 
-
-
-
 ## [param meta] is [code]res://path[/code] or [code]res://path:line[/code].
 func _on_path_meta( meta:Variant ) -> void:
 	var link := str( meta )
@@ -250,6 +252,23 @@ func _on_path_meta( meta:Variant ) -> void:
 #     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
 #      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
 func                        ________OVERRIDES________              ()->void:pass
+
+# Textures are sized once when the script loads. Later reads are lookups.
+static func _static_init() -> void:
+	var launch_names:Dictionary[int, StringName] = {
+		CaseSession.Launch.EDITORSCRIPT: &"SCRIPT_TEXT_PLAY",
+		CaseSession.Launch.PLAY_EDITOR: &"PLAY_BOX_EDIT_OUTLINE",
+		CaseSession.Launch.PLAY_DEBUG: &"BUG_PLAY",
+		CaseSession.Launch.PLAY_RELEASE: &"MOVIE_PLAY",
+		CaseSession.Launch.HEADLESS: &"COG_PLAY",
+	}
+	for launch:int in launch_names:
+		_launch_icons[launch] = Icons.at_size( Icons.get_tex( launch_names[launch] ), ICON_SIZE )
+
+	var sized:Array[StringName] = [ &"CLOSE", &"DEBUG_RERUN" ]
+	for icon_name:StringName in sized:
+		_icons[icon_name] = Icons.at_size( Icons.get_tex( icon_name ), ICON_SIZE )
+
 
 func _ready() -> void:
 	# fit_content with wrapping off reports the whole line as the minimum
@@ -691,8 +710,7 @@ func _launch_cell( kind_id:int ) -> HBoxContainer:
 	icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	var row_icon:StringName = CaseSession.launch_defs[ kind_id ].icon
-	icon.texture = Icons.at_size( Icons.get_tex( row_icon ), ICON_SIZE )
+	icon.texture = _launch_icons[ kind_id ]
 	icon.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	var icon_err:int = icon.gui_input.connect( _on_launch_input.bind( kind_id ) )
 	if icon_err != OK:
@@ -713,8 +731,7 @@ func _launch_cell( kind_id:int ) -> HBoxContainer:
 	rerun.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	rerun.focus_mode = Control.FOCUS_NONE
 	rerun.tooltip_text = "Cancel the run that is open." if running else "Run this type again."
-	var icon_name:StringName = &"CLOSE" if running else &"DEBUG_RERUN"
-	rerun.icon = Icons.at_size( Icons.get_tex( icon_name ), ICON_SIZE )
+	rerun.icon = _icons[&"CLOSE"] if running else _icons[&"DEBUG_RERUN"]
 	var rerun_err:int = rerun.pressed.connect( _on_kind_run.bind( kind_id ) )
 	if rerun_err != OK:
 		push_error( "results_card: rerun connect failed (%s)" % error_string( rerun_err ) )

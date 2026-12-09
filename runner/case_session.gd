@@ -113,13 +113,11 @@ enum Status {
 class LaunchDef extends RefCounted:
 	var host:Host
 	var name:String
-	var icon:StringName
 	var trace:String
 
-	func _init( row_host:Host, row_name:String, row_icon:StringName, row_trace:String ) -> void:
+	func _init( row_host:Host, row_name:String, row_trace:String ) -> void:
 		host = row_host
 		name = row_name
-		icon = row_icon
 		trace = row_trace
 
 
@@ -395,11 +393,11 @@ func                        ________OVERRIDES________              ()->void:pass
 
 static func _static_init() -> void:
 	launch_defs = {
-		Launch.EDITORSCRIPT: LaunchDef.new( Host.EDITOR, "EditorScript", &"SCRIPT_TEXT_PLAY", "editorscript" ),
-		Launch.PLAY_EDITOR: LaunchDef.new( Host.PLAY, "Play Editor", &"PLAY_BOX_EDIT_OUTLINE", "play_editor" ),
-		Launch.PLAY_DEBUG: LaunchDef.new( Host.PLAY, "Play template_debug", &"BUG_PLAY", "play_debug" ),
-		Launch.PLAY_RELEASE: LaunchDef.new( Host.PLAY, "Play template_release", &"MOVIE_PLAY", "play_release" ),
-		Launch.HEADLESS: LaunchDef.new( Host.SCRIPT, "Headless -s", &"COG_PLAY", "headless" ),
+		Launch.EDITORSCRIPT: LaunchDef.new( Host.EDITOR, "EditorScript", "editorscript" ),
+		Launch.PLAY_EDITOR: LaunchDef.new( Host.PLAY, "Play Editor", "play_editor" ),
+		Launch.PLAY_DEBUG: LaunchDef.new( Host.PLAY, "Play template_debug", "play_debug" ),
+		Launch.PLAY_RELEASE: LaunchDef.new( Host.PLAY, "Play template_release", "play_release" ),
+		Launch.HEADLESS: LaunchDef.new( Host.SCRIPT, "Headless -s", "headless" ),
 	}
 
 

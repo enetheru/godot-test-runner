@@ -58,6 +58,12 @@ var _kind_text:Dictionary = {}
 # Header icons. Laid out once the tree has a size.
 var _kind_headers:Array[TextureRect] = []
 
+# Named textures this tree draws. Filled in _static_init.
+static var _icons:Dictionary[StringName, Texture2D] = {}
+
+# Launch id to the sized column texture. Filled in _static_init.
+static var _launch_icons:Dictionary[int, Texture2D] = {}
+
 # Deferred layout attempts while the header band has no width yet.
 var _header_layout_waits:int = 0
 
@@ -131,7 +137,7 @@ func _on_gui_input( event:InputEvent ) -> void:
 			var column:int = get_column_at_position( click.position )
 			if column < Column.size():
 				file_picked.emit( item )
-			elif kind_allows( _launch_of( column - Column.size() ), item ):
+			elif kind_allows( RUN[ column - Column.size()], item ):
 				_press_kind( item, column - Column.size() )
 				accept_event()
 
@@ -139,7 +145,7 @@ func _on_gui_input( event:InputEvent ) -> void:
 # The stored status for this cell chooses run, cancel, or the inspector.
 func _press_kind( item:TreeItem, kind:int ) -> void:
 	var path:String = row_path( item )
-	var launch_id:int = _launch_of( kind )
+	var launch_id:int = RUN[ kind ]
 	var status:Status = _stored_status( path, kind )
 	if status == Status.INPROGRESS:
 		cancel_requested.emit()
@@ -177,6 +183,33 @@ func _on_fold() -> void:
 #     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
 #      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
 func                        ________OVERRIDES________              ()->void:pass
+
+# Textures are sized once when the script loads. Later reads are lookups.
+static func _static_init() -> void:
+	var sized:Array[StringName] = [
+		&"UNFOLD_MORE",
+		&"UNFOLD_LESS",
+		&"FOLDER_OPEN",
+		&"MINUS",
+		&"CHECK",
+		&"CLOSE",
+	]
+	for icon_name:StringName in sized:
+		_icons[icon_name] = Icons.at_size( Icons.get_tex( icon_name ), RUN_ICON_SIZE )
+
+	_icons[&"FILE_CODE"] = Icons.get_tex( &"FILE_CODE" )
+	_icons[&"CHECKLIST"] = Icons.get_tex( &"CHECKLIST" )
+
+	var launch_names:Dictionary[int, StringName] = {
+		CaseSession.Launch.EDITORSCRIPT: &"SCRIPT_TEXT_PLAY",
+		CaseSession.Launch.PLAY_EDITOR: &"PLAY_BOX_EDIT_OUTLINE",
+		CaseSession.Launch.PLAY_DEBUG: &"BUG_PLAY",
+		CaseSession.Launch.PLAY_RELEASE: &"MOVIE_PLAY",
+		CaseSession.Launch.HEADLESS: &"COG_PLAY",
+	}
+	for launch:int in launch_names:
+		_launch_icons[launch] = Icons.at_size( Icons.get_tex( launch_names[launch] ), RUN_ICON_SIZE )
+
 
 # FIXME Missing docstring
 func _ready() -> void:
@@ -251,7 +284,9 @@ func rebuild( defs:Array ) -> void:
 	for kind:int in RunKind.size():
 		var column:int = Column.size() + kind
 		set_column_title( column, "" )
-		set_column_title_tooltip_text( column, _tip( kind ) )
+		set_column_title_tooltip_text(
+			column,
+			CaseSession.launch_defs[ RUN[ kind ] ].name )
 		set_column_expand( column, false )
 		set_column_clip_content( column, false )
 
@@ -525,29 +560,9 @@ func _listen( sig:Signal, method:Callable ) -> void:
 
 
 # FIXME Missing docstring
-func _icon( icon_name:StringName ) -> Texture2D:
-	return Icons.at_size( Icons.get_tex( icon_name ), RUN_ICON_SIZE )
-
-
-# FIXME Missing docstring
-func _launch_of( kind:int ) -> int:
-	return RUN[ kind ]
-
-
-# FIXME Missing docstring
-func _tip( kind:int ) -> String:
-	return CaseSession.launch_defs[ _launch_of( kind ) ].name
-
-
-# FIXME Missing docstring
-func _kind_icon( kind:int ) -> StringName:
-	return CaseSession.launch_defs[ _launch_of( kind ) ].icon
-
-
-# FIXME Missing docstring
 func _kind_for_host( host_id:int ) -> int:
 	for kind:int in RunKind.size():
-		if _launch_of( kind ) == host_id:
+		if RUN[ kind ] == host_id:
 			return kind
 
 	return -1
@@ -578,7 +593,7 @@ func _ensure_kind_headers() -> void:
 		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		rect.texture = _icon( _kind_icon( kind ) )
+		rect.texture = _launch_icons[ RUN[ kind ] ]
 		add_child( rect )
 		_kind_headers.append( rect )
 
@@ -640,8 +655,8 @@ func _ensure_fold_buttons() -> void:
 			old.queue_free()
 
 	_fold_buttons.clear()
-	_fold_buttons.append( _fold_button( "Unfold", _icon( &"UNFOLD_MORE" ), "Unfold all", _on_unfold ) )
-	_fold_buttons.append( _fold_button( "Fold", _icon( &"UNFOLD_LESS" ), "Fold all", _on_fold ) )
+	_fold_buttons.append( _fold_button( "Unfold", _icons[&"UNFOLD_MORE"], "Unfold all", _on_unfold ) )
+	_fold_buttons.append( _fold_button( "Fold", _icons[&"UNFOLD_LESS"], "Fold all", _on_fold ) )
 
 
 # FIXME Missing docstring
@@ -794,7 +809,7 @@ func _add_folder_branch( test_def:TestDef, parent_item:TreeItem ) -> void:
 	folder_item.set_text( 0, test_def.name )
 	folder_item.set_metadata( 0, test_def )
 	_lock_result_columns( folder_item )
-	folder_item.set_icon( 0, _icon( &"FOLDER_OPEN" ) )
+	folder_item.set_icon( 0, _icons[&"FOLDER_OPEN"] )
 	folder_item.set_icon_max_width( 0, RUN_ICON_SIZE.x )
 	_add_folder_contents( test_def, folder_item )
 
@@ -819,7 +834,7 @@ func _add_file_row( test_def:TestDef, filename:String, parent_item:TreeItem ) ->
 	if StrategySession.is_strategy_path( test_def.folder_path.path_join( filename ) ):
 		icon_name = &"CHECKLIST"
 
-	item.set_icon( 0, Icons.get_tex( icon_name ) )
+	item.set_icon( 0, _icons[icon_name] )
 	item.set_icon_max_width( 0, RUN_ICON_SIZE.x )
 	_lock_result_columns( item )
 	item.set_expand_right( Column.STATUS, false )
@@ -1222,9 +1237,9 @@ func _status_rank( status:Status ) -> int:
 # FIXME Missing docstring
 func _set_run_button( item:TreeItem, kind:int, status:Status ) -> void:
 	var column:int = Column.size() + kind
-	var tip:String = _tip( kind )
-	if not kind_allows( _launch_of( kind ), item ):
-		var minus:Texture2D = _icon( &"MINUS" )
+	var tip:String = CaseSession.launch_defs[ RUN[ kind ] ].name
+	if not kind_allows( RUN[ kind ], item ):
+		var minus:Texture2D = _icons[&"MINUS"]
 		if minus == null:
 			item.set_cell_mode( column, TreeItem.CELL_MODE_STRING )
 			item.set_text( column, "-" )
@@ -1233,14 +1248,14 @@ func _set_run_button( item:TreeItem, kind:int, status:Status ) -> void:
 		_put_icon( item, column, minus, unavailable, Color( 1, 1, 1, 0.5 ) )
 		return
 
-	var tex:Texture2D = _icon( _kind_icon( kind ) )
+	var tex:Texture2D = _launch_icons[ RUN[ kind ] ]
 	var color:Color = Color( 1, 1, 1, 0.45 )
 	var shown:String = _stored_text( row_path( item ), kind, status )
 	var kind_name:String = tip
 	tip = "Open %s" % kind_name
 	match status:
 		Status.OK, Status.PASS:
-			tex = _icon( &"CHECK" )
+			tex = _icons[&"CHECK"]
 			color = _status_color( status )
 			if shown == "WARNING":
 				color = get_theme_color( &"result_warning" )
@@ -1250,7 +1265,7 @@ func _set_run_button( item:TreeItem, kind:int, status:Status ) -> void:
 		Status.PENDING:
 			tip = "Run %s" % kind_name
 		_:
-			tex = _icon( &"CLOSE" )
+			tex = _icons[&"CLOSE"]
 			color = _status_color( status )
 	if tex == null:
 		return
