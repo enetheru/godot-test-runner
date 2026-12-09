@@ -96,11 +96,15 @@ static func is_dir( path:String ) -> bool:
 
 
 ## True when [param file_name] in [param folder] is a case or a strategy.
+## A [constant TR_Case.Flags.STRATEGY_CHILD] script is left out.
 static func is_row_name( folder:String, file_name:String ) -> bool:
 	if not file_name.ends_with( ".gd" ):
 		return false
 
 	var path:String = folder.path_join( file_name )
+	if CaseSession.is_strategy_child( path ):
+		return false
+
 	return CaseSession.is_case_path( path ) or is_strategy_path( path )
 
 

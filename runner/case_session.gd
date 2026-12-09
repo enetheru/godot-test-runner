@@ -897,6 +897,20 @@ static func is_case_path( script_path:String ) -> bool:
 	return is_case_script( scr )
 
 
+## True when [param script_path] is a case the tree leaves out.
+## A strategy may still name that path. A nested class has no path.
+static func is_strategy_child( script_path:String ) -> bool:
+	if not is_case_path( script_path ):
+		return false
+
+	var loaded:Resource = load( script_path )
+	if not loaded is Script:
+		return false
+
+	var scr:Script = loaded
+	return ( script_features( scr ) & TR_Case.Flags.STRATEGY_CHILD ) != 0
+
+
 ## The shell puts paths after `--`. [constant PATH_ENV] is that list when the shell did not.
 static func case_paths() -> PackedStringArray:
 	var paths:PackedStringArray = _script_paths( OS.get_cmdline_user_args() )
@@ -1133,7 +1147,8 @@ static func launch_host( id:Launch ) -> Host:
 ## [param flags] is the mask from static [method TR_Case.features]. The script is not constructed.
 ## The editor runs any row. A strategy runs on every other host.
 ## [constant TR_Case.Flags.EDITOR_ONLY] stays on the editor.
-## The script host also refuses [constant TR_Case.Flags.NEEDS_TREE] and [constant TR_Case.Flags.NEEDS_WINDOW].
+## [constant TR_Case.Flags.PLAY_ONLY] stays on a play host.
+## The script host also refuses [constant TR_Case.Flags.NEEDS_TREE], [constant TR_Case.Flags.NEEDS_WINDOW], and [constant TR_Case.Flags.NEEDS_MAIN_SCENE].
 static func launch_allows( id:Launch, scr:Script, flags:int ) -> bool:
 	var which:CaseSession.Host = launch_host( id )
 	if which == Host.EDITOR:
@@ -1150,9 +1165,13 @@ static func launch_allows( id:Launch, scr:Script, flags:int ) -> bool:
 	if (flags & TR_Case.Flags.EDITOR_ONLY) != 0:
 		return false
 
+	if (flags & TR_Case.Flags.PLAY_ONLY) != 0:
+		return which == Host.PLAY
+
 	if which == Host.SCRIPT:
 		return (flags & TR_Case.Flags.NEEDS_TREE) == 0 \
-			and (flags & TR_Case.Flags.NEEDS_WINDOW) == 0
+			and (flags & TR_Case.Flags.NEEDS_WINDOW) == 0 \
+			and (flags & TR_Case.Flags.NEEDS_MAIN_SCENE) == 0
 
 	return true
 
@@ -1650,23 +1669,23 @@ func _begin_phase( which:int ) -> int:
 
 
 ## Leave this run. The open phase ends as [constant Status.CANCELLED].
-## A pass in cleanup is replaced. A failure already stored stays.
+## A pass in cleanup or post is replaced. A failure already stored stays.
 func cancel() -> void:
 	if _left:
 		return
 
-	# Post already started and has not emitted. Do not wait on it.
-	if _leaving:
-		_emit_finished()
-		return
-
 	_stopped = true
-	# Cleanup runs after a pass. Cancel still replaces that pass.
+	# Cleanup and post run after a pass. Cancel still replaces that pass.
 	if status == Status.UNKNOWN or status == Status.PASS:
 		status = Status.CANCELLED
 		status_phase = _open_phase
 		runcode = FAILED
 		_note( "cancelled" )
+
+	# Post already started and has not emitted. Do not wait on it.
+	if _leaving:
+		_emit_finished()
+		return
 
 	if _phase_open:
 		_phase_open = false

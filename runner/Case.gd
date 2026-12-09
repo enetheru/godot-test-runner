@@ -65,6 +65,10 @@ enum Flags {
 	## A player launch without this bit starts the executable with [code]--headless[/code].
 	## The script host, and a headless player, refuse the case.
 	NEEDS_WINDOW = 1 << 4,
+
+	## The script is left out of the tree.
+	## A strategy may still name its path. A nested class is not a row, so it does not use this bit.
+	STRATEGY_CHILD = 1 << 5,
 }
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
