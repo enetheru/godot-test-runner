@@ -64,6 +64,12 @@ var phases:Array = []
 ## Hook scripts that ran, in install order.
 var hooks:PackedStringArray = PackedStringArray()
 
+## Name a strategy gave this child. Empty on the strategy or case row itself.
+var title:String = ""
+
+## Direct children of a strategy or a folder, in walk order. Empty for a case.
+var children:Array[TR_Result] = []
+
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
 #         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
@@ -199,6 +205,8 @@ func to_dict() -> Dictionary:
 		&"sections": sections.duplicate( true ),
 		&"phases": phases.duplicate( true ),
 		&"hooks": hooks,
+		&"title": title,
+		&"children": _child_dicts(),
 	}
 
 
@@ -253,4 +261,21 @@ static func from_dict( raw:Dictionary ) -> TR_Result:
 			var _added:bool = names.append( str( item ) )
 		row.hooks = names
 
+	row.title = str( raw.get( &"title", "" ) )
+	var kids:Variant = raw.get( &"children", [] )
+	if kids is Array:
+		var listed:Array = kids
+		for item:Variant in listed:
+			if item is Dictionary:
+				var packed:Dictionary = item
+				row.children.append( TR_Result.from_dict( packed ) )
+
 	return row
+
+
+# Report files keep the child records so a later host can show their buttons.
+func _child_dicts() -> Array:
+	var rows:Array = []
+	for child:TR_Result in children:
+		rows.append( child.to_dict() )
+	return rows

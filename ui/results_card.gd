@@ -51,6 +51,9 @@ class Run extends RefCounted:
 	var hooks:VBoxContainer
 	var refresh:Callable = Callable()
 
+	# Strategy or folder children, in walk order. A case leaves this empty.
+	var children:Array[TR_Result] = []
+
 	# Inspector timeline for this run. Lines land here, not on the card.
 	var report:RunReport
 
@@ -116,6 +119,9 @@ class Run extends RefCounted:
 		set_sections( row.sections )
 		phases = row.phases.duplicate( true )
 		hook_scripts = row.hooks.duplicate()
+		children.clear()
+		for child:TR_Result in row.children:
+			children.append( child )
 
 	func set_running( on:bool ) -> void:
 		running = on
@@ -149,7 +155,7 @@ class Run extends RefCounted:
 
 const SHEET_GAP:float = 4.0
 
-# Launch names stay put. The run columns scroll beside them.
+# Launch names stay put. Child buttons scroll beside the status.
 @onready var _sheet:Control = $Elements/Sheet
 @onready var _launch:Control = $Elements/Sheet/Launch
 @onready var _run_view:Control = $Elements/Sheet/RunView
@@ -157,8 +163,8 @@ const SHEET_GAP:float = 4.0
 @onready var _hbar:HScrollBar = $Elements/Sheet/HScroll
 
 # Placed from one set of row heights, so the two sides stay level.
-var _corner:Control
-var _headings:Array[Control] = []
+# Set once a sheet has been built. [method _layout_sheet] waits for it.
+var _sheet_built:bool = false
 var _launch_rows:Array[Control] = []
 var _cell_rows:Array = []
 var _laying_out:bool = false
@@ -166,7 +172,7 @@ var _laying_out:bool = false
 # Launch ids in the order their first run arrived.
 var _kind_order:Array[int] = []
 
-# kind id -> runs of that type, oldest first.
+# kind id -> the current run of that launch.
 var _kind_runs:Dictionary = {}
 
 # The run most recently added. Hooks and the finish fill this one.
@@ -290,7 +296,7 @@ func hook_slot() -> Control:
 	return run.hook_slot()
 
 
-## One execution of [param kind_id]. A new column on that launch row.
+## The current execution of [param kind_id]. The previous one of that launch is dropped.
 func add_run( kind_id:int ) -> Run:
 	var run:Run = Run.new()
 	run.kind_id = kind_id
@@ -298,16 +304,13 @@ func add_run( kind_id:int ) -> Run:
 	run.hooks.visible = false
 	add_child( run.hooks )
 	run.refresh = _rebuild
-	if not _kind_runs.has( kind_id ):
-		var fresh:Array[Run] = []
-		_kind_runs[ kind_id ] = fresh
+	if not _kind_order.has( kind_id ):
 		_kind_order.append( kind_id )
+	for old:Run in _runs_for( kind_id ):
+		if old.hooks != null:
+			old.hooks.queue_free()
+			old.hooks = null
 	var list:Array[Run] = []
-	var stored:Variant = _kind_runs[ kind_id ]
-	if stored is Array:
-		for item:Variant in stored:
-			if item is Run:
-				list.append( item )
 	list.append( run )
 	_kind_runs[ kind_id ] = list
 	_last_run = run
@@ -485,9 +488,17 @@ func _show_editor_sample() -> void:
 	_description.visible = true
 	_paint_header()
 	var first:Run = add_run( CaseSession.Launch.EDITORSCRIPT )
-	first.set_content( "OK", "Sample log line." )
-	var second:Run = add_run( CaseSession.Launch.EDITORSCRIPT )
-	second.set_content( "FAILED", "res://cases/example.gd:12 - Something failed." )
+	var failed:TR_Result = TR_Result.new()
+	failed.title = "one.gd"
+	failed.status = CaseSession.Status.FAIL
+	failed.runcode = FAILED
+	var passed:TR_Result = TR_Result.new()
+	passed.title = "two.gd"
+	passed.status = CaseSession.Status.PASS
+	passed.runcode = OK
+	first.children.append( failed )
+	first.children.append( passed )
+	first.set_content( "FAILED", "Sample log line." )
 	var play:Run = add_run( CaseSession.Launch.PLAY_EDITOR )
 	play.set_content( "OK", "" )
 
@@ -500,43 +511,42 @@ func _latest_run() -> Run:
 	return _last_run
 
 
-# One set of row heights places the launch names and the run cells.
+# One set of row heights places the launch names and the child buttons.
 func _rebuild() -> void:
 	_clear( _launch )
 	_clear( _origin )
-	_corner = Control.new()
-	_headings = []
+	_sheet_built = true
 	_launch_rows = []
 	_cell_rows = []
-	_launch.add_child( _corner )
 
 	var width:int = 0
 	for kind_id:int in _kind_order:
-		width = maxi( width, _runs_for( kind_id ).size() )
-	for index:int in width:
-		var heading:Label = Label.new()
-		heading.text = str( index + 1 )
-		heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		_origin.add_child( heading )
-		_headings.append( heading )
+		var current:Run = _current_run( kind_id )
+		if current != null:
+			width = maxi( width, current.children.size() )
 
 	var name_w:float = 0.0
+	var status_w:float = 0.0
 	for kind_id:int in _kind_order:
 		var launch_row:Control = _launch_cell( kind_id )
 		_launch.add_child( launch_row )
 		_launch_rows.append( launch_row )
-		var name_button:Button = launch_row.get_child( 1 ) as Button
+		var name_button:Button = launch_row.get_node_or_null( "Name" ) as Button
 		if name_button != null:
 			name_w = maxf( name_w, name_button.get_combined_minimum_size().x )
+		var status_button:Button = launch_row.get_node_or_null( "Status" ) as Button
+		if status_button != null:
+			status_w = maxf( status_w, status_button.get_combined_minimum_size().x )
 		var cells:Array[Control] = []
-		var runs:Array[Run] = _runs_for( kind_id )
-		for age:int in runs.size():
-			var run:Run = runs[ runs.size() - 1 - age ]
-			var cell:Control = _run_cell( kind_id, run )
-			_origin.add_child( cell )
-			cells.append( cell )
-		var pad:int = width - runs.size()
+		var shown:Run = _current_run( kind_id )
+		var count:int = 0
+		if shown != null:
+			count = shown.children.size()
+			for child:TR_Result in shown.children:
+				var cell:Control = _child_cell( child )
+				_origin.add_child( cell )
+				cells.append( cell )
+		var pad:int = width - count
 		for _i:int in pad:
 			var blank:Control = Control.new()
 			_origin.add_child( blank )
@@ -544,39 +554,40 @@ func _rebuild() -> void:
 		_cell_rows.append( cells )
 
 	for launch_row:Control in _launch_rows:
-		var name_button:Button = launch_row.get_child( 1 ) as Button
-		if name_button != null:
-			name_button.custom_minimum_size = Vector2( name_w, name_button.custom_minimum_size.y )
+		var wide_name:Button = launch_row.get_node_or_null( "Name" ) as Button
+		if wide_name != null:
+			wide_name.custom_minimum_size = Vector2( name_w, wide_name.custom_minimum_size.y )
+		var wide_status:Button = launch_row.get_node_or_null( "Status" ) as Button
+		if wide_status != null:
+			wide_status.custom_minimum_size = Vector2( status_w, wide_status.custom_minimum_size.y )
 
 	_layout_sheet()
 
 
-# The launch column and the run columns share these heights. The bar sits under the runs.
+# The launch row and the child buttons share these heights. The bar sits under the buttons.
 func _layout_sheet() -> void:
-	if _laying_out or _corner == null:
+	if _laying_out or not _sheet_built:
 		return
 	_laying_out = true
 
 	var launch_w:float = 0.0
-	launch_w = maxf( launch_w, _corner.get_combined_minimum_size().x )
 	for row:Control in _launch_rows:
 		launch_w = maxf( launch_w, row.get_combined_minimum_size().x )
 
-	var col_count:int = _headings.size()
+	var col_count:int = 0
+	if not _cell_rows.is_empty():
+		var first:Array = _cell_rows[ 0 ]
+		col_count = first.size()
 	var col_w:PackedFloat32Array = PackedFloat32Array()
 	var _col_resize:int = col_w.resize( col_count )
 	for index:int in col_count:
-		var column_w:float = _headings[ index ].get_combined_minimum_size().x
+		var column_w:float = 0.0
 		for row_index:int in _cell_rows.size():
 			var cells:Array = _cell_rows[ row_index ]
 			if index < cells.size():
 				var cell:Control = cells[ index ]
 				column_w = maxf( column_w, cell.get_combined_minimum_size().x )
 		col_w[ index ] = column_w
-
-	var header_h:float = _corner.get_combined_minimum_size().y
-	for heading:Control in _headings:
-		header_h = maxf( header_h, heading.get_combined_minimum_size().y )
 
 	var row_h:PackedFloat32Array = PackedFloat32Array()
 	var _row_resize:int = row_h.resize( _launch_rows.size() )
@@ -593,7 +604,7 @@ func _layout_sheet() -> void:
 	if col_count > 1:
 		runs_w += SHEET_GAP * float( col_count - 1 )
 
-	var body_h:float = header_h
+	var body_h:float = 0.0
 	for height:float in row_h:
 		body_h += height
 	if _launch_rows.size() > 0:
@@ -608,9 +619,6 @@ func _layout_sheet() -> void:
 	_sheet.custom_minimum_size = Vector2( launch_w, body_h + bar_h )
 
 	var y:float = 0.0
-	_corner.position = Vector2( 0, y )
-	_corner.size = Vector2( launch_w, header_h )
-	y = header_h + SHEET_GAP
 	for row_index:int in _launch_rows.size():
 		var launch_row:Control = _launch_rows[ row_index ]
 		launch_row.position = Vector2( 0, y )
@@ -624,9 +632,7 @@ func _layout_sheet() -> void:
 
 	var x:float = 0.0
 	for index:int in col_count:
-		_headings[ index ].position = Vector2( x, 0 )
-		_headings[ index ].size = Vector2( col_w[ index ], header_h )
-		var cell_y:float = header_h + SHEET_GAP
+		var cell_y:float = 0.0
 		for row_index:int in _cell_rows.size():
 			var cells:Array = _cell_rows[ row_index ]
 			if index < cells.size():
@@ -689,6 +695,7 @@ func _launch_cell( kind_id:int ) -> HBoxContainer:
 	if icon_err != OK:
 		push_error( "results_card: icon connect failed (%s)" % error_string( icon_err ) )
 	var name_button:Button = Button.new()
+	name_button.name = "Name"
 	name_button.text = _kind_title( kind_id )
 	name_button.flat = true
 	name_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -711,6 +718,11 @@ func _launch_cell( kind_id:int ) -> HBoxContainer:
 	row.add_child( icon )
 	row.add_child( name_button )
 	row.add_child( rerun )
+	var run:Run = _current_run( kind_id )
+	if run != null:
+		var status_button:Button = _run_cell( kind_id, run )
+		status_button.name = "Status"
+		row.add_child( status_button )
 	return row
 
 
@@ -722,6 +734,21 @@ func _run_cell( kind_id:int, run:Run ) -> Button:
 	var err:int = cell.pressed.connect( _on_run_chosen.bind( kind_id, run ) )
 	if err != OK:
 		push_error( "results_card: cell connect failed (%s)" % error_string( err ) )
+	return cell
+
+
+# One child of the strategy. The button is the status word, with no phase.
+func _child_cell( child:TR_Result ) -> Button:
+	var cell:Button = Button.new()
+	var logged:String = "\n".join( PackedStringArray( child.output ) )
+	cell.text = TR_Result.label( child.status, child.runcode, logged )
+	if child.path != "":
+		cell.tooltip_text = child.path
+	cell.focus_mode = Control.FOCUS_NONE
+	cell.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var err:int = cell.pressed.connect( _on_child_chosen.bind( child ) )
+	if err != OK:
+		push_error( "results_card: child connect failed (%s)" % error_string( err ) )
 	return cell
 
 
@@ -749,6 +776,21 @@ func _on_run_chosen( _kind_id:int, run:Run ) -> void:
 		return
 
 	_inspect_run( run )
+
+
+# A child button opens that child's report.
+func _on_child_chosen( child:TR_Result ) -> void:
+	if not Engine.is_editor_hint():
+		return
+
+	var run:Run = Run.new()
+	run.take( child )
+	var logged:String = "\n".join( PackedStringArray( child.output ) )
+	run.output_text = logged
+	run.status = TR_Result.label( child.status, child.runcode, logged, child.phase_name() )
+	var title:String = child.title if child.title != "" else child.path.get_file()
+	run.report = RunReport.from_run( child.path, title, run )
+	EditorInterface.inspect_object( run.report, "", true )
 
 
 # The launch name opens a count of the runs already on that row.
@@ -780,6 +822,14 @@ func _kind_running( kind_id:int ) -> bool:
 			return true
 
 	return false
+
+
+# The run on screen for this launch. A later run replaces it.
+func _current_run( kind_id:int ) -> Run:
+	var runs:Array[Run] = _runs_for( kind_id )
+	if runs.is_empty():
+		return null
+	return runs[ runs.size() - 1 ]
 
 
 func _runs_for( kind_id:int ) -> Array[Run]:

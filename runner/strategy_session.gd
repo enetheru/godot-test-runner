@@ -37,6 +37,9 @@ var sections:Array = []
 ## Hook failures copied from a child. [code]hook_pre[/code] and [code]hook_post[/code].
 var extra:Dictionary = {}
 
+# Child results in walk order. [method record] copies them onto the row.
+var _child_rows:Array[TR_Result] = []
+
 var case_path:String = ""
 
 var flavour:String = ""
@@ -141,9 +144,12 @@ static func run_recorded(
 
 ## Fields the hosts share.
 func record() -> TR_Result:
-	return TR_Result.from_run(
+	var row:TR_Result = TR_Result.from_run(
 			status, runcode, host, flavour, hint, case_path,
 			output, sections, extra )
+	for child:TR_Result in _child_rows:
+		row.children.append( child )
+	return row
 
 
 func _begin( path:String ) -> void:
@@ -152,6 +158,7 @@ func _begin( path:String ) -> void:
 	output = []
 	sections = []
 	extra = {}
+	_child_rows = []
 	case_path = path
 	hint = Engine.is_editor_hint()
 	flavour = _flavour()
@@ -252,6 +259,9 @@ func _take(
 		missed = true
 	if missed:
 		runcode = FAILED
+
+	got.title = child_name
+	_child_rows.append( got )
 
 	if hook_plant:
 		return
