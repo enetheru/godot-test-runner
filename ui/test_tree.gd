@@ -387,7 +387,15 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 			return false
 
 		# Play-only cases stand a region on the played panel.
-		return (flags & TR_Case.Flags.PLAY_ONLY) == 0
+		if (flags & TR_Case.Flags.PLAY_ONLY) != 0:
+			return false
+
+		# The dock tree is not the game. Main-scene cases run on a play of that scene.
+		if (flags & TR_Case.Flags.NEEDS_MAIN_SCENE) != 0 \
+		and not CaseSession.scene_is_main( get_tree() ):
+			return false
+
+		return true
 
 	return CaseSession.launch_allows( kind_id, scr, flags )
 

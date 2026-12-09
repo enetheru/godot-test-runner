@@ -590,6 +590,8 @@ func _walk_editor( files:Array, should_halt:Callable ) -> bool:
 		var item:TreeItem = item_v
 		if not is_instance_valid( item ):
 			continue
+		if not _tree.kind_allows( CaseSession.Launch.EDITORSCRIPT, item ):
+			continue
 		await _service.process_test( _tree.row_path( item ) )
 		var path:String = _tree.row_path( item )
 		if _break_on_fail \

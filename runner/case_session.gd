@@ -1907,10 +1907,14 @@ func _close() -> void:
 
 # Flags.NEEDS_MAIN_SCENE can only be judged once the tree's current scene is known.
 func _note_main_scene() -> void:
-	main_scene_started = false
-	if scene_tree == null \
-	or scene_tree.current_scene == null:
-		return
+	main_scene_started = scene_is_main( scene_tree )
+
+
+## True when [param host_tree] is showing the project main scene.
+static func scene_is_main( host_tree:SceneTree ) -> bool:
+	if host_tree == null \
+	or host_tree.current_scene == null:
+		return false
 
 	var started:String = str( ProjectSettings.get_setting( "application/run/main_scene", "" ) )
 	if started.begins_with( "uid://" ):
@@ -1918,7 +1922,7 @@ func _note_main_scene() -> void:
 		if ResourceUID.has_id( id ):
 			started = ResourceUID.uid_to_path( started )
 
-	main_scene_started = scene_tree.current_scene.scene_file_path == started
+	return host_tree.current_scene.scene_file_path == started
 
 
 # The trace name has to tell a template play from an editor play. Feature tags are the only split.
