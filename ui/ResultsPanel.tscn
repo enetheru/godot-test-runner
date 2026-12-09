@@ -28,6 +28,11 @@ layout_mode = 2
 text = "Autoscroll"
 tooltip_text = "Follow the newest card. Scrolling or clicking a case turns this off."
 
+[node name="Inspector" type="CheckBox" parent="Tools"]
+layout_mode = 2
+text = "Inspector"
+tooltip_text = "Open the run report in the Inspector when a run starts."
+
 [node name="Spacer" type="Control" parent="Tools"]
 layout_mode = 2
 size_flags_horizontal = 3

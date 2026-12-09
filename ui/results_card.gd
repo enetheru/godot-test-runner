@@ -51,11 +51,63 @@ class Run extends RefCounted:
 	var hooks:VBoxContainer
 	var refresh:Callable = Callable()
 
+	# Inspector timeline for this run. Lines land here, not on the card.
+	var report:RunReport
+
 	func set_content( next_status:String, text:String ) -> void:
 		status = next_status
 		output_text = text
 		if refresh.is_valid():
 			refresh.call()
+
+
+	# One more line on the open run. The sheet stays as it is.
+	func append_line( text:String ) -> void:
+		if output_text == "":
+			output_text = text
+		else:
+			output_text += "\n" + text
+		_note_report()
+
+
+	# Host output already carries its own breaks. The sheet stays as it is.
+	func append_output( text:String ) -> void:
+		output_text += text
+		_note_report()
+
+
+	# Keep the streamed log. A finish with an empty filtered log must not wipe it.
+	func keep_log( lines:Array ) -> void:
+		if output_text != "" or lines.is_empty():
+			return
+		var parts:PackedStringArray = PackedStringArray()
+		for line:Variant in lines:
+			var _added:bool = parts.append( str( line ) )
+		output_text = "\n".join( parts )
+
+
+	# The cell shows the final word. The report keeps the log and gains the phases.
+	func seal( word:String ) -> void:
+		status = word
+		if refresh.is_valid():
+			refresh.call()
+		if report == null:
+			return
+		report.fill( word, output_text, phases, sections, hook_scripts )
+
+
+	func _note_report() -> void:
+		if report != null:
+			report.set_log( output_text )
+
+
+	# The cell shows the phase while that phase is still running.
+	func show_phase( phase_name:String ) -> void:
+		status = phase_name
+		if refresh.is_valid():
+			refresh.call()
+		if report != null:
+			report.set_word( phase_name )
 
 	func set_sections( rows:Array ) -> void:
 		sections = rows.duplicate( true )
@@ -270,10 +322,21 @@ func open_latest( kind_id:int ) -> void:
 	if runs.is_empty():
 		return
 
-	var run:Run = runs[ runs.size() - 1 ]
-	var report:RunReport = RunReport.from_run(
-			_script_path, _kind_title( kind_id ), run )
-	EditorInterface.inspect_object( report, "", true )
+	_inspect_run( runs[ runs.size() - 1 ] )
+
+
+## The report for [param run], created on the first request.
+func open_report( run:Run ) -> RunReport:
+	if run.report == null:
+		run.report = RunReport.new()
+		run.report.begin( _script_path, _kind_title( run.kind_id ) )
+	return run.report
+
+
+func _inspect_run( run:Run ) -> void:
+	if run.report == null:
+		run.report = RunReport.from_run( _script_path, _kind_title( run.kind_id ), run )
+	EditorInterface.inspect_object( run.report, "", true )
 
 
 func set_title( new_title:String ) -> void:
@@ -672,13 +735,11 @@ func _on_launch_input( event:InputEvent, kind_id:int ) -> void:
 
 
 # A run cell opens that run in the inspector.
-func _on_run_chosen( kind_id:int, run:Run ) -> void:
+func _on_run_chosen( _kind_id:int, run:Run ) -> void:
 	if not Engine.is_editor_hint():
 		return
 
-	var report:RunReport = RunReport.from_run(
-			_script_path, _kind_title( kind_id ), run )
-	EditorInterface.inspect_object( report, "", true )
+	_inspect_run( run )
 
 
 # The launch name opens a count of the runs already on that row.

@@ -34,47 +34,102 @@ static func from_run( script_path:String, launch_name:String, run:Object ) -> Ru
 	var report:RunReport = RunReport.new()
 	report.case_path = script_path
 	report.launch = launch_name
-	report.status = str( run.get( &"status" ) )
-	report.resource_name = launch_name
-	if report.status != "":
-		report.resource_name = "%s %s" % [ launch_name, report.status ]
+	var used:PackedStringArray = PackedStringArray()
+	var stored_hooks:Variant = run.get( &"hook_scripts" )
+	if stored_hooks is PackedStringArray:
+		used = stored_hooks
+	var phase_rows:Array = []
+	var stored_phases:Variant = run.get( &"phases" )
+	if stored_phases is Array:
+		phase_rows = stored_phases
+	var blocks:Array = []
+	var stored_blocks:Variant = run.get( &"sections" )
+	if stored_blocks is Array:
+		blocks = stored_blocks
+	report.fill( str( run.get( &"status" ) ), str( run.get( &"output_text" ) ), phase_rows, blocks, used )
+	return report
 
-	var used:Variant = run.get( &"hook_scripts" )
-	if used is PackedStringArray:
-		report.hooks = used
+
+## A run that has just started. The inspector can show this object immediately.
+func begin( path:String, launch_name:String ) -> void:
+	case_path = path
+	launch = launch_name
+	fill( "Running", "", [], [], PackedStringArray() )
+
+
+## The status word, without touching the log already stored.
+func set_word( word:String ) -> void:
+	status = word
+	_name_for( word )
+	notify_property_list_changed()
+
+
+## Replace the log block. The inspector rebuilds when this report is the edited object.
+func set_log( text:String ) -> void:
+	for index:int in entries.size():
+		var item:Variant = entries[ index ]
+		if not item is Dictionary:
+			continue
+		var entry:Dictionary = item
+		if str( entry.get( &"id", "" ) ) != "log":
+			continue
+		var info:Dictionary = {}
+		var stored:Variant = entry.get( &"info", {} )
+		if stored is Dictionary:
+			info = stored
+		info[ &"text" ] = text
+		entry[ &"info" ] = info
+		entries[ index ] = entry
+		notify_property_list_changed()
+		return
+
+	if text == "":
+		return
+
+	_add( &"log", duration, 0.0, { &"text": text } )
+	notify_property_list_changed()
+
+
+## Phases, the log, and hook blocks. The same object stays in the inspector.
+func fill( status_word:String, log_text:String, phase_rows:Array, blocks:Array, used:PackedStringArray ) -> void:
+	status = status_word
+	_name_for( status_word )
+	hooks = used
+	entries.clear()
 
 	var clock:float = 0.0
-	var phase_rows:Variant = run.get( &"phases" )
-	if phase_rows is Array:
-		for item:Variant in phase_rows:
-			if not item is Dictionary:
-				continue
-			var phase:Dictionary = item
-			var duration:float = _number( phase.get( &"duration", 0.0 ) )
-			report._add( &"phase", clock, duration, {
-				&"name": str( phase.get( &"name", "" ) ),
-				&"code": _whole( phase.get( &"code", OK ) ),
-			} )
-			clock += duration
-	report.duration = clock
+	for item:Variant in phase_rows:
+		if not item is Dictionary:
+			continue
+		var phase:Dictionary = item
+		var span:float = _number( phase.get( &"duration", 0.0 ) )
+		_add( &"phase", clock, span, {
+			&"name": str( phase.get( &"name", "" ) ),
+			&"code": _whole( phase.get( &"code", OK ) ),
+		} )
+		clock += span
+	duration = clock
 
-	var log_text:String = str( run.get( &"output_text" ) )
 	if log_text != "":
-		report._add( &"log", clock, 0.0, { &"text": log_text } )
+		_add( &"log", clock, 0.0, { &"text": log_text } )
 
-	var blocks:Variant = run.get( &"sections" )
-	if blocks is Array:
-		for item:Variant in blocks:
-			if not item is Dictionary:
-				continue
-			var block:Dictionary = item
-			var info:Dictionary = { &"text": str( block.get( &"text", "" ) ) }
-			var trace:String = str( block.get( &"trace", "" ) )
-			if trace != "":
-				info[ &"trace" ] = trace
-			report._add( StringName( str( block.get( &"name", "hook" ) ) ), clock, 0.0, info )
+	for item:Variant in blocks:
+		if not item is Dictionary:
+			continue
+		var block:Dictionary = item
+		var info:Dictionary = { &"text": str( block.get( &"text", "" ) ) }
+		var trace:String = str( block.get( &"trace", "" ) )
+		if trace != "":
+			info[ &"trace" ] = trace
+		_add( StringName( str( block.get( &"name", "hook" ) ) ), clock, 0.0, info )
 
-	return report
+	notify_property_list_changed()
+
+
+func _name_for( word:String ) -> void:
+	resource_name = launch
+	if word != "":
+		resource_name = "%s %s" % [ launch, word ]
 
 
 ## Entries sorted by [code]time[/code]. Equal times keep the order they were added.

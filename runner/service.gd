@@ -97,6 +97,18 @@ signal test_started( path:String, title:String, description:String, hooks:Dictio
 ## The editor run finished. Panels fill the card and the row mark.
 signal test_finished( path:String, row:TR_Result, info_text:String )
 
+## A phase name or a log line while that run is open. The card from [signal test_started] fills in.
+signal test_progress( path:String, phase:String, line:String )
+
+## A play or headless batch is about to start. Panels open a Running card for each path.
+signal host_started( kind_id:int, paths:PackedStringArray )
+
+## One case in the open batch wrote its row. The card from [signal host_started] is filled.
+signal host_row( kind_id:int, row:TR_Result )
+
+## Text the open host printed. [param path] is the single case in that batch.
+signal host_line( path:String, text:String )
+
 ## A play or headless batch wrote its report. The paths are the cases in that batch.
 signal host_batch( kind_id:int, paths:PackedStringArray )
 
@@ -108,17 +120,6 @@ signal selection_halted
 
 ## The last run closed. True when it stopped early. Panels show Play.
 signal selection_finished( stopped:bool )
-
-
-#             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
-#             ██      ██    ██ ██      ████   ██    ██    ██                   #
-#             █████   ██    ██ █████   ██ ██  ██    ██    ███████              #
-#             ██       ██  ██  ██      ██  ██ ██    ██         ██              #
-#             ███████   ████   ███████ ██   ████    ██    ███████              #
-func                        __________EVENTS_________              ()->void:pass
-
-func _on_opts_lvl() -> void:
-	_take_lvl()
 
 
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
@@ -135,8 +136,8 @@ func _enter_tree() -> void:
 
 func _exit_tree() -> void:
 	var opts:TR_Opts = TR_Opts.shared()
-	if opts != null and opts.changed.is_connected( _on_opts_lvl ):
-		opts.changed.disconnect( _on_opts_lvl )
+	if opts != null and opts.changed.is_connected( _take_lvl ):
+		opts.changed.disconnect( _take_lvl )
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -161,7 +162,6 @@ func set_lvl( level:int ) -> void:
 	var opts:TR_Opts = TR_Opts.shared()
 	if opts != null and opts.lvl != level:
 		opts.lvl = level
-
 
 
 ## Rescan case folders and hook folders, then refresh [member case_scan] and [member groups].
@@ -201,6 +201,7 @@ func resolve_targets( spec:String ) -> PackedStringArray:
 	assert( why.is_empty() )
 	var paths:PackedStringArray = found.paths
 	return paths
+
 
 func get_last_results() -> Dictionary:
 	if not last_results.is_empty():
@@ -302,6 +303,7 @@ func process_test( script_path:String ) -> void:
 	var heading:Dictionary = _case_heading( script_path )
 	var hooks:Dictionary = {}
 	test_started.emit( script_path, str( heading.title ), str( heading.description ), hooks )
+	await _paint_results()
 	var slot:Control = null
 	var stored:Variant = hooks.get( &"slot" )
 	if stored is Control:
@@ -309,6 +311,18 @@ func process_test( script_path:String ) -> void:
 
 	var ran:TR_Result = await _run_path( script_path, slot )
 	test_finished.emit( script_path, ran, _info_text( ran ) )
+
+
+# The running card is drawn before the case body starts.
+func _paint_results() -> void:
+	if OS.has_feature( "headless" ):
+		return
+
+	var scene_tree:SceneTree = get_tree()
+	if scene_tree == null:
+		return
+
+	await scene_tree.process_frame
 
 
 ## Run each path. True when [method halt] stopped the walk early.
@@ -552,10 +566,10 @@ func _listen_opts() -> void:
 	var opts:TR_Opts = TR_Opts.shared()
 	if opts == null:
 		return
-	if opts.changed.is_connected( _on_opts_lvl ):
+	if opts.changed.is_connected( _take_lvl ):
 		return
 
-	var err:int = opts.changed.connect( _on_opts_lvl )
+	var err:int = opts.changed.connect( _take_lvl )
 	if err != OK:
 		push_error( "service: opts connect failed (%s)" % error_string( err ) )
 
@@ -624,10 +638,12 @@ func _run_path( script_path:String, slot:Control ) -> TR_Result:
 
 	var ran:TR_Result
 	var host:CaseSession.Host = CaseSession.Host.EDITOR if Engine.is_editor_hint() else CaseSession.Host.PLAY
+	var tell:Callable = func( phase:String, line:String ) -> void:
+		test_progress.emit( script_path, phase, line )
 	if CaseSession.is_case_path( script_path ):
-		ran = await CaseSession.run_editor( script, get_tree(), host, script_path, slot )
+		ran = await CaseSession.run_editor( script, get_tree(), host, script_path, slot, tell )
 	elif StrategySession.is_strategy_path( script_path ):
-		ran = await StrategySession.run_editor( script, get_tree(), host, script_path )
+		ran = await StrategySession.run_editor( script, get_tree(), host, script_path, tell )
 	else:
 		return _refused( script_path, "Not a case: %s" % script_path )
 
@@ -710,8 +726,19 @@ func _finish_batch( id:int, paths:PackedStringArray, after_batch:Callable ) -> v
 
 
 # The host already wrote the report. The toast is the exit line.
+# A column click defers this launch. The frame leaves that flush before the pack export,
+# which opens the editor progress dialog, and it draws the Running cards first.
 func _host_batch( id:int, batch:PackedStringArray, should_halt:Callable ) -> bool:
-	var ran:Dictionary = await HostLaunch.start( id, batch, should_halt )
+	await _paint_results()
+	host_started.emit( id, batch )
+	await _paint_results()
+	var on_row:Callable = func( row:TR_Result ) -> void:
+		host_row.emit( id, row )
+	var on_text:Callable = Callable()
+	if batch.size() == 1:
+		on_text = func( text:String ) -> void:
+			host_line.emit( batch[ 0 ], text )
+	var ran:Dictionary = await HostLaunch.start( id, batch, should_halt, on_row, on_text )
 	var started:bool = ran.ok
 	if started:
 		var output:Array = []

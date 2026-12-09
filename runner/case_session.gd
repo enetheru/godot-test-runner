@@ -269,6 +269,9 @@ var extra:Dictionary = {}
 ## Result-card slot. [method _fill_card] lets each hook add controls. Null when this run has no card.
 var card:Control
 
+## Editor results. Called as [code](phase, line)[/code] when a phase starts or a line is stored. Empty when unused.
+var noted:Callable = Callable()
+
 #            ███████ ██  ██████  ███    ██  █████  ██      ███████             #
 #            ██      ██ ██       ████   ██ ██   ██ ██      ██                  #
 #            ███████ ██ ██   ███ ██ ██  ██ ███████ ██      ███████             #
@@ -681,10 +684,12 @@ static func run_editor(
 			host_tree:SceneTree,
 			run_host:CaseSession.Host = CaseSession.Host.EDITOR,
 			path:String = "",
-			slot:Control = null ) -> TR_Result:
+			slot:Control = null,
+			on_note:Callable = Callable() ) -> TR_Result:
 	var session:CaseSession = CaseSession.new()
 	session.host = run_host
 	session.card = slot
+	session.noted = on_note
 	var where:String = path if path != "" else "case"
 	if host_tree == null:
 		var missing := TR_Result.new()
@@ -1047,7 +1052,7 @@ static func launch_allows( id:Launch, is_case:bool, is_strategy:bool, needs_tree
 	return true
 
 
-## One file for every host. The panel reads it after the process exits.
+## One file for every host. The panel reads it while the process runs, and again when it exits.
 static func report_file() -> String:
 	return ProjectSettings.globalize_path( "user://case_report.txt" )
 
@@ -1378,6 +1383,27 @@ func                        __Phases_________________              ()->void:pass
 # │|_| |_||_\__,_/__/\___/__/
 # ╰───────────────────────────
 
+# The open result draws this phase before the body, and the lines after it.
+# The budget clock is paused so the frame is not part of the timeout.
+func _paint_progress() -> void:
+	if not noted.is_valid() or OS.has_feature( "headless" ) or scene_tree == null:
+		return
+
+	var clock:bool = is_instance_valid( _budget_timer ) and not _budget_timer.paused
+	if clock:
+		_budget_timer.paused = true
+
+	await scene_tree.process_frame
+	if clock and is_instance_valid( _budget_timer ):
+		_budget_timer.paused = false
+
+
+# [member noted] fills the open result. An empty phase is a log line. An empty line is a phase name.
+func _tell( phase_name:String, line:String ) -> void:
+	if noted.is_valid():
+		noted.call( phase_name, line )
+
+
 func _process_phases() -> void:
 	if _leaving or _left:
 		return
@@ -1398,7 +1424,11 @@ func _process_phases() -> void:
 			return
 
 		_phase_started[phase] = true
-		rec("Phase: %s" % Phase.find_key(phase))
+		var phase_key:Variant = Phase.find_key( phase )
+		var phase_name:String = str( phase_key ) if phase_key != null else ""
+		rec( "Phase: %s" % phase_name )
+		_tell( phase_name, "" )
+		await _paint_progress()
 
 		# Pre stays outside the budget. The clock starts with setup.
 		if phase == Phase.SETUP:
@@ -1414,13 +1444,20 @@ func _process_phases() -> void:
 			runcode = OK
 
 		var phase_ms:int = Time.get_ticks_msec()
-		_begin_phase.call_deferred(phase)
-		_phase_err[phase] = await _phase_ended
+		# call_deferred would run the body inside the message-queue flush.
+		# The editor progress dialog refuses to open there.
+		if Engine.is_editor_hint() and not OS.has_feature( "headless" ):
+			_phase_err[ phase ] = await _run_phase( phase )
+		else:
+			_begin_phase.call_deferred( phase )
+			_phase_err[ phase ] = await _phase_ended
 		_phase_msec[phase] = ( Time.get_ticks_msec() - phase_ms ) / 1000.0
-		rec( ''.join([
-			Phase.find_key(phase),
+		rec( "".join( [
+			phase_name,
 			": ",
-			Status.find_key(_phase_err[phase])]) )
+			str( Status.find_key( _phase_err[ phase ] ) ),
+		] ) )
+		await _paint_progress()
 
 		match phase:
 			Phase.SETUP:
@@ -1453,6 +1490,28 @@ func _process_phases() -> void:
 		if phase == Phase.SETUP and status_phase == Phase.SETUP:
 			_emit_finished()
 			return
+
+
+# Start the phase on this stack. Cancel still releases the wait through [signal _phase_ended].
+func _run_phase( which:int ) -> int:
+	var got:Array[int] = []
+	var take := func( code:int ) -> void:
+		got.append( code )
+	var bind_err:int = _phase_ended.connect( take, CONNECT_ONE_SHOT )
+	if bind_err != OK:
+		push_error( "CaseSession._run_phase: connect failed (%s)" % error_string( bind_err ) )
+
+	# Not awaited: cancel emits [signal _phase_ended] while the body is still suspended.
+	@warning_ignore( "missing_await" )
+	@warning_ignore( "return_value_discarded" )
+	_begin_phase( which )
+	if got.is_empty():
+		await _phase_ended
+
+	if got.is_empty():
+		return _phase_code
+
+	return got[ 0 ]
 
 
 func _begin_phase( which:int ) -> int:
@@ -1683,6 +1742,7 @@ func rec( text:String, level:int = Log.Level.NOTICE ) -> void:
 
 	Log.lvl( level, text, self )
 	output.append( text )
+	_tell( "", text )
 
 
 func rec_inf( msg:String ) -> void:
@@ -1700,6 +1760,7 @@ func rec_trc( msg:String ) -> void:
 # A stored line has to reach the report and the hooks. A capture hook may be tracing it.
 func _note( text:String ) -> void:
 	output.append( text )
+	_tell( "", text )
 
 	for hook:TR_Hook in hooks:
 		hook._message( text )

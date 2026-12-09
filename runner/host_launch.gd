@@ -24,39 +24,49 @@ const _PIPE_READ: int = 4096
 ## [code]ok[/code] is false when the binary or the pack is missing.
 ## [code]summary[/code] is the exit line for a process that has already finished.
 ## [code]output[/code] is the text that process printed.
-static func start( id: int, paths: PackedStringArray, should_stop: Callable = Callable() ) -> Dictionary:
+static func start(
+		id: int,
+		paths: PackedStringArray,
+		should_stop: Callable = Callable(),
+		on_row: Callable = Callable(),
+		on_text: Callable = Callable() ) -> Dictionary:
 	CaseSession.clear_report()
 	OS.set_environment( CaseSession.REPORT_ENV, CaseSession.report_file() )
-	var outcome: Dictionary = await _start_host( id, paths, should_stop )
+	var outcome: Dictionary = await _start_host( id, paths, should_stop, on_row, on_text )
 	OS.unset_environment( CaseSession.REPORT_ENV )
 	return outcome
 
 
-static func _start_host( id: int, paths: PackedStringArray, should_stop: Callable ) -> Dictionary:
+static func _start_host(
+		id: int,
+		paths: PackedStringArray,
+		should_stop: Callable,
+		on_row: Callable,
+		on_text: Callable ) -> Dictionary:
 	var output: Array = []
 	var summary: String = ""
 	var ok: bool = false
 	match id:
 		CaseSession.Launch.PLAY_EDITOR:
-			var play_code: int = await _play( paths, output, should_stop )
+			var play_code: int = await _play( paths, output, should_stop, on_row, on_text )
 			ok = play_code >= 0
 			if ok:
 				summary = "play editor exit %d" % play_code
 
 		CaseSession.Launch.PLAY_DEBUG:
-			var debug_code: int = await _template( paths, true, output, should_stop )
+			var debug_code: int = await _template( paths, true, output, should_stop, on_row, on_text )
 			ok = debug_code >= 0
 			if ok:
 				summary = "template_debug exit %d" % debug_code
 
 		CaseSession.Launch.PLAY_RELEASE:
-			var release_code: int = await _template( paths, false, output, should_stop )
+			var release_code: int = await _template( paths, false, output, should_stop, on_row, on_text )
 			ok = release_code >= 0
 			if ok:
 				summary = "template_release exit %d" % release_code
 
 		CaseSession.Launch.HEADLESS:
-			var host_code: int = await _script_host( paths, output, should_stop )
+			var host_code: int = await _script_host( paths, output, should_stop, on_row, on_text )
 			ok = host_code >= 0
 			if ok:
 				summary = "script host exit %d" % host_code
@@ -71,7 +81,12 @@ static func _start_host( id: int, paths: PackedStringArray, should_stop: Callabl
 ## Exit code of this executable running the player scene.
 ## [code]-1[/code] when the process does not start.
 ## One process. The editor Run Instances count is not used.
-static func _play( paths: PackedStringArray, output: Array, should_stop: Callable ) -> int:
+static func _play(
+		paths: PackedStringArray,
+		output: Array,
+		should_stop: Callable,
+		on_row: Callable,
+		on_text: Callable ) -> int:
 	_mark_project()
 	var args: Array[String] = [
 		"--path",
@@ -83,17 +98,29 @@ static func _play( paths: PackedStringArray, output: Array, should_stop: Callabl
 	for path: String in paths:
 		args.append( path )
 
-	return await _await_process( OS.get_executable_path(), PackedStringArray( args ), output, should_stop )
+	return await _await_process( OS.get_executable_path(), PackedStringArray( args ), output, should_stop, on_row, on_text )
 
 
 ## Exit code of the template. [code]-1[/code] when the binary or the pack is missing.
-static func _template( paths: PackedStringArray, debug: bool, output: Array, should_stop: Callable ) -> int:
+static func _template(
+		paths: PackedStringArray,
+		debug: bool,
+		output: Array,
+		should_stop: Callable,
+		on_row: Callable,
+		on_text: Callable ) -> int:
 	var opts: TR_Opts = TR_Opts.shared() as TR_Opts
 	var which: String = "template_debug" if debug else "template_release"
 	var exe: String = opts.template_debug if debug else opts.template_release
 	if exe == "" or not FileAccess.file_exists( exe ):
 		printerr( "Set %s" % which )
 		return -1
+
+	# export_pack opens the editor progress dialog. This launch is often still
+	# inside call_deferred, and that dialog refuses to open during the flush.
+	var tree: SceneTree = _editor_tree()
+	if tree != null:
+		await tree.process_frame
 
 	var pack: String = str( PlayPack.ensure( debug, PLAYER_SCENE ) )
 	if pack == "":
@@ -105,7 +132,7 @@ static func _template( paths: PackedStringArray, debug: bool, output: Array, sho
 	for path: String in paths:
 		args.append( path )
 
-	return await _await_process( exe, PackedStringArray( args ), output, should_stop )
+	return await _await_process( exe, PackedStringArray( args ), output, should_stop, on_row, on_text )
 
 
 ## Start [param scene_path] in the template binary and leave that process running.
@@ -125,7 +152,12 @@ static func play_scene( debug: bool, scene_path: String ) -> int:
 
 
 ## Exit code of the script host.
-static func _script_host( paths: PackedStringArray, output: Array, should_stop: Callable ) -> int:
+static func _script_host(
+		paths: PackedStringArray,
+		output: Array,
+		should_stop: Callable,
+		on_row: Callable,
+		on_text: Callable ) -> int:
 	_mark_project()
 	var args: Array[String] = [
 		"--headless",
@@ -138,12 +170,18 @@ static func _script_host( paths: PackedStringArray, output: Array, should_stop: 
 	for path: String in paths:
 		args.append( path )
 
-	return await _await_process( OS.get_executable_path(), PackedStringArray( args ), output, should_stop )
+	return await _await_process( OS.get_executable_path(), PackedStringArray( args ), output, should_stop, on_row, on_text )
 
 
 ## Exit code of [param exe]. [code]-1[/code] when the process does not start.
 ## The editor scene tree advances once per check, so the docks keep drawing.
-static func _await_process( exe: String, args: PackedStringArray, output: Array, should_stop: Callable ) -> int:
+static func _await_process(
+		exe: String,
+		args: PackedStringArray,
+		output: Array,
+		should_stop: Callable,
+		on_row: Callable,
+		on_text: Callable ) -> int:
 	var tree: SceneTree = _editor_tree()
 	if tree == null:
 		return OS.execute( exe, args, output, true )
@@ -156,9 +194,14 @@ static func _await_process( exe: String, args: PackedStringArray, output: Array,
 	var stdio: FileAccess = launched.stdio
 	var err_pipe: FileAccess = launched.stderr
 	var text: String = ""
+	var seen: int = 0
 	while OS.is_process_running( pid ):
-		text += _read_live( stdio )
-		text += _read_live( err_pipe )
+		var piece: String = _read_live( stdio )
+		piece += _read_live( err_pipe )
+		if piece != "" and on_text.is_valid():
+			on_text.call( piece )
+		text += piece
+		seen = _emit_rows( seen, on_row )
 		if _halted( should_stop ):
 			var killed: Error = OS.kill( pid )
 			if killed != OK:
@@ -169,6 +212,7 @@ static func _await_process( exe: String, args: PackedStringArray, output: Array,
 
 	text += _read_rest( stdio )
 	text += _read_rest( err_pipe )
+	seen = _emit_rows( seen, on_row )
 	_close_pipe( stdio )
 	_close_pipe( err_pipe )
 	output.append( text )
@@ -176,6 +220,18 @@ static func _await_process( exe: String, args: PackedStringArray, output: Array,
 		return -1
 
 	return OS.get_process_exit_code( pid )
+
+
+static func _emit_rows( seen: int, on_row: Callable ) -> int:
+	if not on_row.is_valid():
+		return seen
+
+	var rows: Array[TR_Result] = CaseSession.load_report()
+	while seen < rows.size():
+		on_row.call( rows[ seen ] )
+		seen += 1
+
+	return seen
 
 
 static func _editor_tree() -> SceneTree:

@@ -43,6 +43,9 @@ var flavour:String = ""
 
 var hint:bool = false
 
+## Editor results. Child cases report through this, same as [member CaseSession.noted]. Empty when unused.
+var noted:Callable = Callable()
+
 # Paths already entered. Shared with a nested walk.
 var _seen:Dictionary = {}
 
@@ -113,9 +116,10 @@ static func run_editor(
 			script:GDScript,
 			host_tree:SceneTree,
 			run_host:CaseSession.Host = CaseSession.Host.EDITOR,
-			path:String = "" ) -> TR_Result:
+			path:String = "",
+			on_note:Callable = Callable() ) -> TR_Result:
 	var where:String = path if path != "" else script.resource_path
-	return await run_recorded( where, run_host, host_tree )
+	return await run_recorded( where, run_host, host_tree, on_note )
 
 
 ## One path on [param run_host]. A null tree uses the script host's loop.
@@ -123,10 +127,12 @@ static func run_editor(
 static func run_recorded(
 			path:String,
 			run_host:CaseSession.Host,
-			host_tree:SceneTree = null ) -> TR_Result:
+			host_tree:SceneTree = null,
+			on_note:Callable = Callable() ) -> TR_Result:
 	var turn := Turn.new()
 	turn.host = run_host
 	turn.tree = host_tree
+	turn.noted = on_note
 	turn.add_path( path )
 	turn.arm()
 	await turn.idle
@@ -162,6 +168,7 @@ func _child_walk() -> StrategySession:
 	sub.host = host
 	sub.scene_tree = scene_tree
 	sub._seen = _seen
+	sub.noted = noted
 	return sub
 
 
@@ -194,6 +201,7 @@ func _prepared( path:String ) -> CaseSession:
 	var session := CaseSession.new()
 	session.host = host
 	session.case_path = path
+	session.noted = noted
 	if scene_tree != null:
 		session.attach_tree( scene_tree )
 	else:
@@ -237,7 +245,7 @@ func _take(
 		_phrase( wanted, expect_phase ),
 	] )
 	for row:String in got.output:
-		_keep( "\t" + row )
+		_keep( "\t" + row, false )
 
 	var missed:bool = got.status != wanted
 	if not missed and expect_phase >= 0 and got.phase != expect_phase:
@@ -282,8 +290,10 @@ func _seal() -> void:
 	status = Status.PASS if runcode == OK else Status.FAIL
 
 
-func _keep( text:String ) -> void:
+func _keep( text:String, live:bool = true ) -> void:
 	output.append( text )
+	if live and noted.is_valid():
+		noted.call( "", text )
 
 
 func _flavour() -> String:
@@ -311,6 +321,9 @@ class Turn:
 	var host:CaseSession.Host = CaseSession.Host.EDITOR
 
 	var tree:SceneTree
+
+	## Same callback as [member StrategySession.noted]. Copied onto each walk.
+	var noted:Callable = Callable()
 
 	## Called before the next root. True skips the roots still queued.
 	var should_stop:Callable = Callable()
@@ -444,6 +457,7 @@ class Turn:
 		var walk := StrategySession.new()
 		walk.host = host
 		walk.scene_tree = tree
+		walk.noted = noted
 		return walk
 
 
@@ -556,6 +570,7 @@ class _WalkFrame:
 	func _open_plain( turn:Turn ) -> bool:
 		session = CaseSession.new()
 		session.host = turn.host
+		session.noted = turn.noted
 		if turn.tree != null:
 			session.attach_tree( turn.tree )
 		else:

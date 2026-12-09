@@ -15,7 +15,6 @@ extends VBoxContainer
 #[br][color=goldenrod]TODO[/color]:
 
 const CaseSession = preload( "uid://blrcpfnrs606p" )
-const Log = preload( "uid://br7jtx5cntuan" )
 const Service = preload( "uid://dmaf85hvsuhon" )
 const InfoBox = preload( "uid://gli414sa5hot" )
 const INFO_BOX = preload( "uid://dt0eqt7nuorql" )
@@ -43,6 +42,9 @@ func                        ________PROPERTIES_______              ()->void:pass
 # Follow the newest card until the user scrolls or clicks a case.
 @onready var _autoscroll: CheckBox = $Tools/Autoscroll
 
+# Open the run report in the Inspector when a run starts.
+@onready var _inspect: CheckBox = $Tools/Inspector
+
 # The popup has to take the click. Passthrough was landing every press on the editor.
 @onready var _help_popup: PopupPanel = $PopupPanel
 
@@ -52,7 +54,7 @@ func                        ________PROPERTIES_______              ()->void:pass
 # The dock assigns this in [method bind_service].
 var _service:Service = null
 
-# Editor run that [signal Service.test_started] opened. The finish fills this run.
+# Editor run that [signal Service.test_started] opened. Progress fills it, then the finish.
 var _live:InfoBox.Run = null
 
 # File paths the tree has marked. Empty paints no cards.
@@ -63,6 +65,12 @@ var _active:InfoBox = null
 
 # Run whose case is in progress. The progress colour stays on the run.
 var _running:InfoBox.Run = null
+
+# Play or headless run opened before that host started. Keyed by case path.
+var _host_run:Dictionary = {}
+
+# Paths already filled for the open host. The batch must not add a second run.
+var _host_done:Dictionary = {}
 
 # Newest run. Autoscroll follows this one.
 var _latest:Control = null
@@ -125,6 +133,18 @@ func _on_help_pressed() -> void:
 	_help_text.call_deferred( "grab_focus" )
 
 
+# Turning Inspector on shows the run that is open. Turning it off leaves the Inspector.
+func _on_inspect_toggled( on:bool ) -> void:
+	if not on or not Engine.is_editor_hint():
+		return
+
+	var run:InfoBox.Run = _live if _live != null else _running
+	if run == null or run.report == null:
+		return
+
+	EditorInterface.inspect_object( run.report, "", true )
+
+
 # Turning autoscroll on jumps to the newest card. Turning it off leaves the view.
 func _on_autoscroll_toggled( on:bool ) -> void:
 	if on and is_instance_valid( _latest ):
@@ -167,26 +187,68 @@ func                        __Service_events_________              ()->void:pass
 
 # EditorScript has no batch. The card has to exist before the case writes into the slot.
 func _on_test_started( path:String, title:String, description:String, hooks:Dictionary ) -> void:
-	var card:InfoBox = await _ensure_case( path, _card_name( path, title ), description )
+	var card:InfoBox = _ensure_case( path, _card_name( path, title ), description )
 	var run:InfoBox.Run = card.add_run( CaseSession.Launch.EDITORSCRIPT )
 	run.set_content( "Running", "" )
 	_set_running( run )
 	_note_latest( card )
 	_live = run
+	_show_report( card, run )
 	hooks[&"slot"] = run.hook_slot()
 
 
-# The live card is the one test_started opened. A finish with no card has nothing to fill.
-func _on_test_finished( _path:String, row:TR_Result, info_text:String ) -> void:
+# A phase renames the cell. A line is appended under the card.
+func _on_test_progress( _path:String, phase:String, line:String ) -> void:
 	if _live == null:
 		return
 
-	var label:String = TR_Result.label( row.status, row.runcode, info_text, row.phase_name() )
-	_live.set_content( label, info_text )
+	if phase != "":
+		_live.show_phase( phase )
+
+	if line != "":
+		_live.append_line( line )
+
+
+# The live card is the one test_started opened. A finish with no card has nothing to fill.
+func _on_test_finished( _path:String, row:TR_Result, _info_text:String ) -> void:
+	if _live == null:
+		return
+
+	var logged:String = "\n".join( PackedStringArray( row.output ) )
+	var label:String = TR_Result.label( row.status, row.runcode, logged, row.phase_name() )
 	_live.take( row )
+	_live.keep_log( row.output )
+	_live.seal( label )
 	_set_running( null )
 	_note_latest( _latest )
 	_live = null
+
+
+# Play and headless open a Running card before the process starts.
+func _on_host_started( kind_id:int, paths:PackedStringArray ) -> void:
+	for path:String in paths:
+		var card:InfoBox = _case_card( path )
+		var run:InfoBox.Run = card.add_run( kind_id )
+		run.set_content( "Running", "" )
+		run.set_running( true )
+		_running = run
+		var _cleared:bool = _host_done.erase( path )
+		_host_run[ path ] = run
+		_note_latest( card )
+		_show_report( card, run )
+
+
+# A case in the open batch finished. The card from [method _on_host_started] is filled.
+func _on_host_row( kind_id:int, row:TR_Result ) -> void:
+	_apply_host_row( kind_id, row )
+
+
+# Text from a one-case host, while that process is still running.
+func _on_host_line( path:String, text:String ) -> void:
+	var stored:Variant = _host_run.get( path, null )
+	if stored is InfoBox.Run:
+		var run:InfoBox.Run = stored
+		run.append_output( text )
 
 
 # Play and headless finish a host at once. A path the report missed still gets a card.
@@ -195,9 +257,8 @@ func _on_host_batch( kind_id:int, paths:PackedStringArray ) -> void:
 	for row:TR_Result in CaseSession.load_report():
 		if row.path == "":
 			continue
-		row.show()
-		await card_for_case( kind_id, row )
-		seen[row.path] = true
+		_apply_host_row( kind_id, row )
+		seen[ row.path ] = true
 
 	for path:String in paths:
 		if seen.has( path ):
@@ -208,8 +269,7 @@ func _on_host_batch( kind_id:int, paths:PackedStringArray ) -> void:
 		missing.runcode = FAILED
 		missing.reason = "No result."
 		missing.output.append( missing.reason )
-		missing.show()
-		await card_for_case( kind_id, missing )
+		_apply_host_row( kind_id, missing )
 
 
 # The service already dropped the stored rows. These cards are still on screen.
@@ -218,6 +278,8 @@ func _on_results_cleared() -> void:
 	_active = null
 	_running = null
 	_latest = null
+	_host_run.clear()
+	_host_done.clear()
 	for child:Node in list.get_children():
 		list.remove_child( child )
 		child.queue_free()
@@ -242,6 +304,9 @@ func _ready() -> void:
 	if _autoscroll != null:
 		_connect( _autoscroll.toggled, _on_autoscroll_toggled, "Autoscroll" )
 
+	if _inspect != null:
+		_connect( _inspect.toggled, _on_inspect_toggled, "Inspector" )
+
 	var bar:VScrollBar = scroll_container.get_v_scroll_bar()
 	_connect( bar.value_changed, _on_user_scroll, "scroll" )
 
@@ -257,7 +322,11 @@ func                        _________METHODS_________              ()->void:pass
 func bind_service( svc:Service ) -> void:
 	if is_instance_valid( _service ):
 		_disconnect( _service.test_started, _on_test_started )
+		_disconnect( _service.test_progress, _on_test_progress )
 		_disconnect( _service.test_finished, _on_test_finished )
+		_disconnect( _service.host_started, _on_host_started )
+		_disconnect( _service.host_row, _on_host_row )
+		_disconnect( _service.host_line, _on_host_line )
 		_disconnect( _service.host_batch, _on_host_batch )
 		_disconnect( _service.results_cleared, _on_results_cleared )
 
@@ -266,7 +335,11 @@ func bind_service( svc:Service ) -> void:
 		return
 
 	_connect( svc.test_started, _on_test_started, "test_started" )
+	_connect( svc.test_progress, _on_test_progress, "test_progress" )
 	_connect( svc.test_finished, _on_test_finished, "test_finished" )
+	_connect( svc.host_started, _on_host_started, "host_started" )
+	_connect( svc.host_row, _on_host_row, "host_row" )
+	_connect( svc.host_line, _on_host_line, "host_line" )
 	_connect( svc.host_batch, _on_host_batch, "host_batch" )
 	_connect( svc.results_cleared, _on_results_cleared, "results_cleared" )
 
@@ -325,7 +398,14 @@ func create_info( title:String ) -> InfoBox:
 
 ## One card for a play or headless case. A failure log is the reason. A pass log follows the service level.
 func card_for_case( kind_id:int, row:TR_Result ) -> void:
-	var path:String = row.path
+	var card:InfoBox = _case_card( row.path )
+	var run:InfoBox.Run = card.add_run( kind_id )
+	_finish_host_run( run, row )
+	_note_latest( card )
+
+
+# The case card for [param path]. The first call builds it.
+func _case_card( path:String ) -> InfoBox:
 	var case_title:String = ""
 	var case_description:String = ""
 	var opened:Variant = _open_case( path )
@@ -334,18 +414,49 @@ func card_for_case( kind_id:int, row:TR_Result ) -> void:
 		case_title = body._title().strip_edges()
 		case_description = body._description().strip_edges()
 
-	var card:InfoBox = await _ensure_case( path, _card_name( path, case_title ), case_description )
-	var run:InfoBox.Run = card.add_run( kind_id )
+	return _ensure_case( path, _card_name( path, case_title ), case_description )
+
+
+# Fill the run [signal Service.host_started] opened. A later batch must not add a second one.
+func _apply_host_row( kind_id:int, row:TR_Result ) -> void:
+	if row.path != "" and _host_done.has( row.path ):
+		return
+
+	row.show()
+	var stored:Variant = _host_run.get( row.path, null )
+	if stored is InfoBox.Run:
+		var run:InfoBox.Run = stored
+		_finish_host_run( run, row )
+		var _removed:bool = _host_run.erase( row.path )
+		if row.path != "":
+			_host_done[ row.path ] = true
+		_note_latest( _newest( row.path ) )
+		return
+
+	card_for_case( kind_id, row )
+	if row.path != "":
+		_host_done[ row.path ] = true
+
+
+# The status word and the report. The streamed log stays. Running paint comes off this run.
+func _finish_host_run( run:InfoBox.Run, row:TR_Result ) -> void:
 	var logged:String = "\n".join( PackedStringArray( row.output ) )
 	var word:String = TR_Result.label( row.status, row.runcode, logged, row.phase_name() )
-	var info_text:String = ""
-	if word != "OK" and word != "WARNING":
-		info_text = _failure_text( row )
-	elif Log.allows( _log_lvl(), Log.Level.INFO ):
-		info_text = logged
-	run.set_content( word, info_text )
 	run.take( row )
-	_note_latest( card )
+	run.keep_log( row.output )
+	run.seal( word )
+	run.set_running( false )
+	if _running == run:
+		_running = null
+
+
+# Open the report when Inspector is on. The report exists either way, so lines have somewhere to land.
+func _show_report( card:InfoBox, run:InfoBox.Run ) -> void:
+	var report:RunReport = card.open_report( run )
+	if _inspect == null or not _inspect.button_pressed or not Engine.is_editor_hint():
+		return
+
+	EditorInterface.inspect_object( report, "", true )
 
 
 ## The case card for [param path]. The first call builds it. A later run reuses it.
@@ -357,9 +468,7 @@ func _ensure_case( path:String, title:String, description:String ) -> InfoBox:
 	var card:InfoBox = INFO_BOX.instantiate()
 	list.add_child( card )
 	card.show()
-	if not card.is_node_ready():
-		await card.ready
-
+	# The list is already in the tree, so add_child runs _ready before it returns.
 	card.set_title( title )
 	card.set_script_path( path )
 	card.set_description( description )
@@ -482,25 +591,6 @@ func _open_case( script_path:String ) -> Variant:
 		return made
 
 	return null
-
-
-# Log lines, otherwise the refused reason, otherwise the status label.
-func _failure_text( row:TR_Result ) -> String:
-	if not row.output.is_empty():
-		return "\n".join( PackedStringArray( row.output ) )
-
-	if row.reason != "":
-		return row.reason
-
-	return TR_Result.label( row.status, row.runcode, "", row.phase_name() )
-
-
-# The service carries the editor log ceiling.
-func _log_lvl() -> int:
-	if is_instance_valid( _service ):
-		return _service.lvl
-
-	return Log.Level.DEFAULT
 
 #endregion Cards
 
