@@ -140,6 +140,9 @@ var _loop_host:bool = false
 # Absolute msec when the script-host budget fires. Zero while that budget is stopped.
 var _loop_deadline_msec:int = 0
 
+# Open from the first line of the case. A crash leaves this file on disk.
+var _live_log:FileAccess
+
 # The case the service stops from halt. One editor case runs at a time.
 static var _live_case:CaseSession
 
@@ -192,9 +195,12 @@ var run_kind:String = ""
 ## The options list and [member hook_paths] fill it. [method TR_Case._configure] may append.
 var hooks:Array[TR_Hook] = []
 
-## Seconds covering setup, the body, and cleanup. [code]BUDGET_S[/code] fills
-## this before [method TR_Case._configure]. That step may replace it.
+## Default seconds for a phase that [member phase_budget] does not name.
+## [code]BUDGET_S[/code] fills this before [method TR_Case._configure]. That step may replace it.
 var budget_s:float = 5.0
+
+## Seconds for one phase, set from [method TR_Case._configure]. A missing phase uses [member budget_s].
+var phase_budget:Dictionary = {}
 
 ## Extra hook scripts for this run, beside the options list. Loaded before [method TR_Case._configure].
 var hook_paths:PackedStringArray = PackedStringArray()
@@ -296,16 +302,19 @@ func                        __________EVENTS_________              ()->void:pass
 
 # A case still running when the budget fires has to fail. A result that is already set must stay.
 # The open wait has to return. Leaving it suspended keeps the walk in progress.
+# A pass in post can still time out. A failure already stored stays.
 func _on_clock() -> void:
-	if status != Status.UNKNOWN or _leaving or _left:
+	if _left or not _phase_open:
 		return
 
-	status = Status.TIMEOUT
-	status_phase = _open_phase
-	runcode = FAILED
-	_note( "timeout" )
-	if not _phase_open:
-		return
+	var phase_name:String = str( Phase.find_key( _open_phase ) )
+	rec_dbg( "clock %s" % phase_name )
+	if status == Status.UNKNOWN or status == Status.PASS:
+		status = Status.TIMEOUT
+		status_phase = _open_phase
+		runcode = FAILED
+		_note( "timeout" )
+
 	_phase_open = false
 	_phase_code = Status.TIMEOUT
 	_phase_ended.emit( _phase_code )
@@ -675,6 +684,7 @@ func refuse( why:String, script_path:String = "" ) -> void:
 	status = Status.REFUSED
 	reason = why
 	runcode = FAILED
+	_live_write( "refused %s" % why )
 	_close()
 
 
@@ -752,6 +762,7 @@ func _run_case( case:TR_Case ) -> void:
 	_bind_hooks()
 	_prepare_budget()
 	_arm_errors()
+	rec( "begin %s" % case_path )
 	_process_phases.call_deferred()
 
 
@@ -1176,6 +1187,12 @@ static func launch_allows( id:Launch, scr:Script, flags:int ) -> bool:
 	return true
 
 
+## Lines written as the case runs. A crash leaves this file behind.
+static func live_log_file() -> String:
+	var folder:String = ProjectSettings.globalize_path( "user://test_runner_results" )
+	return folder.path_join( "live.log" )
+
+
 ## One file for every host. The panel reads it while the process runs, and again when it exits.
 static func report_file() -> String:
 	return ProjectSettings.globalize_path( "user://case_report.txt" )
@@ -1335,6 +1352,7 @@ func _prepare( script_path:String = "" ) -> void:
 	if script_path != "":
 		case_path = script_path
 	run_kind = _kind_name()
+	_open_live_log()
 
 
 # The case sets its budget and may append hooks. That step must finish before any hook runs.
@@ -1488,17 +1506,40 @@ func _listen_loop() -> void:
 		push_error( "CaseSession._listen_loop: connect failed (%s)" % error_string( err ) )
 
 
-# The wait is armed before pre, and paused so hook startup is not part of the budget.
+# The timer exists before pre. Each phase starts its own wait.
 func _prepare_budget() -> void:
 	budget_s = maxf( budget_s, 0.001 )
+	_pause_budget()
 	if _budget_timer == null:
-		_loop_deadline_msec = 0
 		return
 
-	# start() writes the wait and the warnings. Pause keeps that work off the case.
-	_budget_timer.paused = true
 	_budget_timer.wait_time = budget_s
 	_budget_timer.start()
+
+
+# One full budget for this phase. The previous phase does not spend it.
+func _arm_phase_budget( phase:int, phase_name:String ) -> void:
+	var seconds:float = budget_s
+	if phase_budget.has( phase ):
+		var found:Variant = phase_budget[ phase ]
+		if found is float or found is int:
+			seconds = float( found )
+
+	seconds = maxf( seconds, 0.001 )
+	rec_dbg( "budget %s %.3f" % [ phase_name, seconds ] )
+	if is_instance_valid( _budget_timer ):
+		_budget_timer.paused = false
+		_budget_timer.wait_time = seconds
+		_budget_timer.start()
+		return
+
+	_loop_deadline_msec = Time.get_ticks_msec() + int( seconds * 1000.0 )
+
+
+func _pause_budget() -> void:
+	if is_instance_valid( _budget_timer ):
+		_budget_timer.paused = true
+	_loop_deadline_msec = 0
 
 #endregion Open
 
@@ -1546,7 +1587,7 @@ func _process_phases() -> void:
 	_phase_msec.fill(0.0)
 	_phase_err.fill(OK)
 
-	# Each phase times itself. One budget covers setup, the body, and cleanup.
+	# Each phase starts a fresh budget, including pre and post.
 	for phase:Phase in Phase.values():
 		if _left:
 			return
@@ -1558,15 +1599,11 @@ func _process_phases() -> void:
 		_tell( phase_name, "" )
 		await _paint_progress()
 
-		# Pre stays outside the budget. The clock starts with setup.
 		if phase == Phase.SETUP:
 			harness_mark_msec = Time.get_ticks_msec()
-			if is_instance_valid(_budget_timer):
-				_budget_timer.paused = false
-			else:
-				_loop_deadline_msec = int(budget_s * 1000.0) + harness_mark_msec
 
 		_open_phase = phase
+		_arm_phase_budget( phase, phase_name )
 		# The body starts as a pass. A check can fail it, and that fail outranks the return.
 		if phase == Phase.RUN and status == Status.UNKNOWN:
 			runcode = OK
@@ -1585,6 +1622,7 @@ func _process_phases() -> void:
 			": ",
 			str( Status.find_key( _phase_err[ phase ] ) ),
 		] ) )
+		_pause_budget()
 		await _paint_progress()
 
 		match phase:
@@ -1609,8 +1647,8 @@ func _process_phases() -> void:
 					status_phase = Phase.CLEANUP
 					runcode = FAILED
 
-		# A failed pre is an abort. Setup must not start.
-		if phase == Phase.PRE and _hook_failed:
+		# A failed or timed-out pre is an abort. Setup must not start.
+		if phase == Phase.PRE and ( _hook_failed or status == Status.TIMEOUT ):
 			_emit_finished()
 			return
 
@@ -1618,6 +1656,9 @@ func _process_phases() -> void:
 		if phase == Phase.SETUP and status_phase == Phase.SETUP:
 			_emit_finished()
 			return
+
+	# Post finishes itself when its hooks return. A timeout ends the phase and still has to finish the case.
+	_emit_finished()
 
 
 # Start the phase on this stack. Cancel still releases the wait through [signal _phase_ended].
@@ -1701,6 +1742,7 @@ func _emit_finished() -> void:
 		return
 
 	_fail_for_assert()
+	_close_live_log()
 	_left = true
 	if _live_case == self:
 		_live_case = null
@@ -1747,6 +1789,7 @@ func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> int:
 			_hook_failed = false
 			_hooks_code = OK
 			if hooks.is_empty():
+				rec_dbg( "hooks PRE 0" )
 				return OK
 			on_done = _on_pre_done
 		Phase.SETUP: pass
@@ -1757,16 +1800,17 @@ func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> int:
 			if _leaving:
 				return OK
 			_leaving = true
-			_close()
-			# Timeout and Cancel return now. A phase that already started may still be in flight.
+			# A timeout or a cancel already ended the case. An empty hook list has nothing to run.
 			if _stopped \
 			or status == Status.TIMEOUT \
 			or _live_hooks.is_empty():
+				rec_dbg( "hooks post skip" )
 				_emit_finished()
 				return OK
 			on_done = _on_post_done
 
 	_hooks_left = pending.size()
+	rec_dbg( "hooks %s %d" % [ str( Phase.find_key( phase ) ), _hooks_left ] )
 	var started:Array[TR_Hook] = []
 	for hook:TR_Hook in pending:
 		var err:int = hook.done.connect( on_done.bind( hook ), CONNECT_ONE_SHOT )
@@ -1872,6 +1916,7 @@ func rec( text:String, level:int = Log.Level.NOTICE ) -> void:
 
 	Log.lvl( level, text, self )
 	output.append( text )
+	_live_write( text )
 	_tell( "", text )
 
 
@@ -1890,19 +1935,50 @@ func rec_trc( msg:String ) -> void:
 # A stored line has to reach the report and the hooks. A capture hook may be tracing it.
 func _note( text:String ) -> void:
 	output.append( text )
+	_live_write( text )
 	_tell( "", text )
 
 	for hook:TR_Hook in hooks:
 		hook._message( text )
 
 
-# Stopping the clock here keeps post and the report out of the budget.
+# Stopping the clock here keeps the report out of the next phase.
 func _close() -> void:
-	if _budget_timer != null:
-		_budget_timer.paused = true
+	_pause_budget()
+	_close_live_log()
+
+
+# Truncate the live log at the start of this case and keep it open.
+func _open_live_log() -> void:
+	if _live_log != null:
 		return
 
-	_loop_deadline_msec = 0
+	var folder:String = ProjectSettings.globalize_path( "user://test_runner_results" )
+	var mk:Error = DirAccess.make_dir_recursive_absolute( folder )
+	if mk != OK and not DirAccess.dir_exists_absolute( folder ):
+		return
+
+	_live_log = FileAccess.open( live_log_file(), FileAccess.WRITE )
+	_live_write( "open %s" % case_path )
+
+
+func _live_write( text:String ) -> void:
+	if _live_log == null:
+		return
+
+	var stored:bool = _live_log.store_line( text )
+	if not stored:
+		return
+
+	_live_log.flush()
+
+
+func _close_live_log() -> void:
+	if _live_log == null:
+		return
+
+	_live_log.close()
+	_live_log = null
 
 
 # Flags.NEEDS_MAIN_SCENE can only be judged once the tree's current scene is known.
