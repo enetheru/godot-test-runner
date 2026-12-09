@@ -741,6 +741,9 @@ func _host_batch( id:int, batch:PackedStringArray, should_halt:Callable ) -> boo
 	await _paint_results()
 	var on_row:Callable = func( row:TR_Result ) -> void:
 		host_row.emit( id, row )
+		# The tree keeps the cell. This is the same file EditorScript writes.
+		if row.path != "":
+			store_editor_run( row.path, row )
 	var on_text:Callable = Callable()
 	if batch.size() == 1:
 		on_text = func( text:String ) -> void:
@@ -985,17 +988,29 @@ func _toast( text:String ) -> void:
 
 func _format_log( results:Dictionary ) -> String:
 	var lines:Array = []
-	lines.append( "run_id=%s ok=%s ran=%s passed=%s failed=%s lvl=%s parallel=%s godot=%s" % [
-			str( results.run_id ),
-			str( results.ok ),
-			str( results.ran ),
-			str( results.passed ),
-			str( results.failed ),
-			Log.level_name( _result_lvl( results ) ),
-			str( results.parallel ),
-			str( results.godot ),
-	] )
 	var tests_v:Array = results.tests
+	var launch_name:String = ""
+	for item:Variant in tests_v:
+		if not item is Dictionary:
+			continue
+
+		var first:Dictionary = item
+		launch_name = CaseSession.launch_defs[ first.launch ].name
+		break
+
+	var head:PackedStringArray = PackedStringArray( [
+		"run_id=%s" % str( results.run_id ),
+	] )
+	if launch_name != "":
+		head.append( "launch=%s" % launch_name )
+	head.append( "ok=%s" % str( results.ok ) )
+	head.append( "ran=%s" % str( results.ran ) )
+	head.append( "passed=%s" % str( results.passed ) )
+	head.append( "failed=%s" % str( results.failed ) )
+	head.append( "lvl=%s" % Log.level_name( _result_lvl( results ) ) )
+	head.append( "parallel=%s" % str( results.parallel ) )
+	head.append( "godot=%s" % str( results.godot ) )
+	lines.append( " ".join( head ) )
 	if tests_v.size() > 1:
 		lines.append( "" )
 		lines.append( format_summary_table( results, false ) )
@@ -1004,9 +1019,10 @@ func _format_log( results:Dictionary ) -> String:
 			continue
 		var td:Dictionary = t
 		lines.append( "" )
-		lines.append( "=== %s [%s] retcode=%s ===" % [
+		lines.append( "=== %s [%s] launch=%s retcode=%s ===" % [
 				str( td.path ),
 				_status_label( td ),
+				CaseSession.launch_defs[ td.launch ].name,
 				str( td.retcode ),
 		] )
 		var why:String = str( td.get( &"reason", "" ) )

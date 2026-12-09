@@ -177,6 +177,7 @@ func _run_one( script_path:String, _use_lvl:int ) -> Dictionary:
 		&"retcode": FAILED,
 		&"status": CaseSession.Status.FAIL,
 		&"output": [],
+		&"launch": CaseSession.Launch.EDITORSCRIPT,
 	}
 
 	if not ResourceLoader.exists( script_path ) \
@@ -234,6 +235,7 @@ func _took( entry:Dictionary, ran:TR_Result ) -> Dictionary:
 	entry.retcode = ran.runcode
 	entry.status = ran.status
 	entry.phase = ran.phase
+	entry.launch = ran.launch
 	entry.output = ran.output
 	entry.reason = ran.reason
 	entry.extra = ran.extra
