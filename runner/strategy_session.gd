@@ -741,13 +741,8 @@ class _WalkFrame:
 
 	func _took_strategy( got:TR_Result, extra_sections:Array ) -> void:
 		walk._absorb( extra_sections )
-		var phrase:Dictionary = CaseSession.split_phrase( child.get( &"expect", "pass" ) )
-		var expect:CaseSession.Status = phrase[ &"status" ]
-		if expect == CaseSession.Status.UNKNOWN:
-			expect = CaseSession.Status.PASS
-		var expect_phase:int = -1
-		if phrase.has( &"phase" ):
-			expect_phase = phrase[ &"phase" ]
+		var expect:CaseSession.Status = CaseSession.read_expect( child )
+		var expect_phase:int = CaseSession.read_expect_phase( child )
 		var hook_plant:bool = child.get( &"hook_plant", false )
 		walk._take( str( child.get( &"name", path ) ), expect, got, hook_plant, expect_phase )
 		if body != null and not body._accept( child, got.status, got.phase ):

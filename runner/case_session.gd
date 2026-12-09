@@ -811,6 +811,31 @@ static func split_phrase( value:Variant ) -> Dictionary:
 	return out
 
 
+## [param child] field [code]expect[/code] as a [enum Status]. Absent means [constant Status.PASS].
+static func read_expect( child:Dictionary ) -> Status:
+	if not child.has( &"expect" ):
+		return Status.PASS
+
+	var found:Variant = child[ &"expect" ]
+	if found is int:
+		var code:int = found
+		return code as Status
+
+	return Status.UNKNOWN
+
+
+## [param child] field [code]phase[/code] when the status has to land in that phase. Absent means any phase.
+static func read_expect_phase( child:Dictionary ) -> int:
+	if not child.has( &"phase" ):
+		return -1
+
+	var found:Variant = child[ &"phase" ]
+	if found is int:
+		return found
+
+	return -1
+
+
 const _ErrorCapture = preload( "res://addons/enetheru.test-runner/runner/error_capture.gd" )
 
 
@@ -1522,8 +1547,11 @@ func _arm_phase_budget( phase:int, phase_name:String ) -> void:
 	var seconds:float = budget_s
 	if phase_budget.has( phase ):
 		var found:Variant = phase_budget[ phase ]
-		if found is float or found is int:
-			seconds = float( found )
+		if found is int:
+			var whole:int = found
+			seconds = float( whole )
+		elif found is float:
+			seconds = found
 
 	seconds = maxf( seconds, 0.001 )
 	rec_dbg( "budget %s %.3f" % [ phase_name, seconds ] )

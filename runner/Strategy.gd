@@ -6,10 +6,12 @@ extends RefCounted
 ##
 ## [method _children] names what a run walks. A child is a dictionary.
 ## [code]path[/code] is a case script, a strategy script, or a folder.
-## [code]case[/code] is a built [TR_Case]. [code]expect[/code] is the status
-## word that passes. Empty means [code]pass[/code]. [code]skip[/code] is a
-## line for a child that does not run. [code]hook_plant[/code] is true when
-## the plant itself is the pre or post hook.
+## [code]case[/code] is a built [TR_Case]. [code]expect[/code] is a
+## [enum CaseSession.Status]. Absent means [constant Status.PASS].
+## [code]phase[/code] is a [enum CaseSession.Phase] when that status has to
+## land in one phase. [code]skip[/code] is a line for a child that does not
+## run. [code]hook_plant[/code] is true when the plant itself is the pre or
+## post hook.
 
 const CaseSession = preload("uid://blrcpfnrs606p")
 
@@ -28,16 +30,15 @@ func _description() -> String
 func _children() -> Array[Dictionary]
 
 
-## True when [param got] is the status this child was built to produce.
-## [param got_phase] is checked when the expect names a phase, such as [code]setup failed[/code].
+## True when [param got] is the [enum Status] this child was built to produce.
+## [param got_phase] is checked when the child names a [code]phase[/code].
 func _accept( child:Dictionary, got:Status, got_phase:CaseSession.Phase = CaseSession.Phase.RUN ) -> bool:
-	var phrase:Dictionary = CaseSession.split_phrase( child.get( &"expect", "pass" ) )
-	var expect:Status = phrase[ &"status" ]
-	if expect == Status.UNKNOWN:
-		expect = Status.PASS
+	var expect:Status = CaseSession.read_expect( child )
 	if got != expect:
 		return false
-	if phrase.has( &"phase" ) and got_phase != phrase[ &"phase" ]:
+
+	var expect_phase:int = CaseSession.read_expect_phase( child )
+	if expect_phase >= 0 and got_phase != expect_phase:
 		return false
 
 	return true
