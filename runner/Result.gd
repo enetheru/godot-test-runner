@@ -16,6 +16,7 @@ const CaseSession = preload("case_session.gd")
 
 const Status = CaseSession.Status
 const Host = CaseSession.Host
+const Launch = CaseSession.Launch
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -34,8 +35,8 @@ var runcode:int = FAILED
 ## Process that ran this record.
 var host:CaseSession.Host = CaseSession.Host.EDITOR
 
-## [code]editor[/code], [code]template_debug[/code], or [code]template_release[/code].
-var flavour:String = ""
+## Menu row that started this run.
+var launch:Launch = Launch.EDITORSCRIPT
 
 ## [method Engine.is_editor_hint] at prepare time.
 var hint:bool = false
@@ -134,8 +135,13 @@ func line() -> String:
 		Host.SCRIPT:
 			host_name = "script"
 
-	var text:String = "case status=%s runcode=%d host=%s flavour=%s hint=%s" % [
-		Status.find_key( status ), runcode, host_name, flavour, hint,
+	var launch_name:String = str( launch )
+	var launch_key:Variant = Launch.find_key( launch )
+	if launch_key != null:
+		launch_name = str( launch_key )
+
+	var text:String = "case status=%s runcode=%d host=%s launch=%s hint=%s" % [
+		Status.find_key( status ), runcode, host_name, launch_name, hint,
 	]
 	if reason != "":
 		text += " reason=%s" % reason
@@ -163,7 +169,7 @@ static func from_run(
 		run_status:Status,
 		run_code:int,
 		run_host:CaseSession.Host,
-		run_flavour:String,
+		run_launch:Launch,
 		run_hint:bool,
 		run_path:String,
 		run_output:Array[String],
@@ -174,7 +180,7 @@ static func from_run(
 	row.status = run_status
 	row.runcode = run_code
 	row.host = run_host
-	row.flavour = run_flavour
+	row.launch = run_launch
 	row.hint = run_hint
 	row.reason = run_reason
 	row.path = run_path
@@ -195,7 +201,7 @@ func to_dict() -> Dictionary:
 		&"status": status,
 		&"runcode": runcode,
 		&"host": host,
-		&"flavour": flavour,
+		&"launch": launch,
 		&"hint": hint,
 		&"reason": reason,
 		&"path": path,
@@ -223,7 +229,13 @@ static func from_dict( raw:Dictionary ) -> TR_Result:
 		var code_f:float = code_v
 		row.runcode = int( code_f )
 	row.host = raw.get( &"host", Host.EDITOR )
-	row.flavour = str( raw.get( &"flavour", "" ) )
+	var launch_v:Variant = raw.get( &"launch", Launch.EDITORSCRIPT )
+	if launch_v is int:
+		var launch_i:int = launch_v
+		row.launch = launch_i as Launch
+	elif launch_v is float:
+		var launch_f:float = launch_v
+		row.launch = int( launch_f ) as Launch
 	var hint_v:Variant = raw.get( &"hint", false )
 	row.hint = hint_v if hint_v is bool else false
 	row.reason = str( raw.get( &"reason", "" ) )

@@ -374,7 +374,8 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 
 	var scr:Script = _script_at( path )
 	var flags:int = 0
-	if CaseSession.is_case_script( scr ):
+	if CaseSession.is_case_script( scr ) \
+	or StrategySession.is_strategy_script( scr ):
 		flags = _flags_of( path, scr )
 
 	if CaseSession.launch_host( kind_id ) == CaseSession.Host.EDITOR:

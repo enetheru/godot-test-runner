@@ -43,7 +43,8 @@ const CaseSession = preload("uid://blrcpfnrs606p")
 const Status = CaseSession.Status
 
 ## Host requirements. [method features] returns a combination of these bits.
-## An empty mask means every host can run the case.
+## An empty mask means every host can run the script.
+## [method TR_Strategy.features] returns the same bits.
 enum Flags {
 	## The body uses a node, [code]process_frame[/code], or another signal only a scene tree emits.
 	## The script host refuses the case. The editor and every play flavour can run it.
@@ -69,6 +70,10 @@ enum Flags {
 	## The script is left out of the tree.
 	## A strategy may still name its path. A nested class is not a row, so it does not use this bit.
 	STRATEGY_CHILD = 1 << 5,
+
+	## The body calls [code]assert[/code].
+	## A release export drops that call, so template_release does not run the script.
+	ASSERT = 1 << 6,
 }
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #

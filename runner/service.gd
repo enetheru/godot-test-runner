@@ -400,7 +400,7 @@ func store_editor_run( script_path:String, row:TR_Result ) -> void:
 		&"output": row.output,
 		&"reason": row.reason,
 		&"host": row.host,
-		&"flavour": row.flavour,
+		&"launch": row.launch,
 		&"hint": row.hint,
 		&"extra": row.extra,
 	}

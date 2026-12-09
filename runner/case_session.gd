@@ -83,6 +83,7 @@ enum Launch {
 	PLAY_RELEASE,
 	HEADLESS,
 }
+
 const LaunchName:PackedStringArray = [
 	"EditorScript",
 	"Play Editor",
@@ -177,8 +178,8 @@ var _phase_code:int = OK
 
 # >================================< Prepare >=================================<
 
-## [code]editor[/code], [code]template_debug[/code], or [code]template_release[/code].
-var flavour:String = ""
+## Menu row that started this process. Feature tags choose the play row.
+var launch:Launch = Launch.EDITORSCRIPT
 
 ## [method Engine.is_editor_hint] at prepare time.
 var hint:bool = false
@@ -864,7 +865,7 @@ func _take_errors() -> void:
 func record() -> TR_Result:
 	_take_errors()
 	var row:TR_Result = TR_Result.from_run(
-			status, runcode, host, flavour, hint, case_path,
+			status, runcode, host, launch, hint, case_path,
 			output, sections, extra, reason )
 	row.phase = status_phase
 	row.phases = _phase_rows()
@@ -1180,8 +1181,10 @@ static func launch_host( id:Launch ) -> Host:
 
 
 ## True when [param id] may run [param scr].
-## [param flags] is the mask from static [method TR_Case.features]. The script is not constructed.
-## The editor runs any row. A strategy runs on every other host.
+## [param flags] is the mask from [method TR_Case.features] or [method TR_Strategy.features].
+## The script is not constructed.
+## The editor runs any row. A case and a strategy use the same mask on every other host.
+## [constant TR_Case.Flags.ASSERT] stays off [constant Launch.PLAY_RELEASE].
 ## [constant TR_Case.Flags.EDITOR_ONLY] stays on the editor.
 ## [constant TR_Case.Flags.PLAY_ONLY] stays on a play host.
 ## The script host also refuses [constant TR_Case.Flags.NEEDS_TREE], [constant TR_Case.Flags.NEEDS_WINDOW], and [constant TR_Case.Flags.NEEDS_MAIN_SCENE].
@@ -1190,13 +1193,67 @@ static func launch_allows( id:Launch, scr:Script, flags:int ) -> bool:
 	if which == Host.EDITOR:
 		return true
 
-	var is_case:bool = is_case_script( scr )
-	var is_strategy:bool = StrategySession.is_strategy_script( scr )
-	if not is_case and not is_strategy:
+	if not is_case_script( scr ) and not StrategySession.is_strategy_script( scr ):
 		return false
 
-	if is_strategy:
+	return running_allows( id, flags )
+
+
+## Paths from [param paths] that [method launch_allows] accepts.
+## A folder stays. The walk judges each file when it opens that folder.
+static func launch_paths( id:Launch, paths:PackedStringArray ) -> PackedStringArray:
+	var kept:Array[String] = []
+	for path:String in paths:
+		if path_runs( id, path ):
+			kept.append( path )
+
+	return PackedStringArray( kept )
+
+
+## True when [param path] may run for [param id].
+## A folder stays, and a script that is neither a case nor a strategy stays.
+static func path_runs( id:Launch, path:String ) -> bool:
+	if not path.ends_with( ".gd" ) or not ResourceLoader.exists( path ):
 		return true
+
+	var loaded:Resource = load( path )
+	if not loaded is Script:
+		return true
+
+	var scr:Script = loaded
+	if not is_case_script( scr ) and not StrategySession.is_strategy_script( scr ):
+		return true
+
+	return running_allows( id, script_features( scr ) )
+
+
+## Menu row for a process that has already started.
+## The child is not given [enum Launch]. Play rows come from the export feature tags.
+static func detect_launch( which:Host ) -> Launch:
+	if which == Host.SCRIPT:
+		return Launch.HEADLESS
+
+	if which == Host.EDITOR:
+		return Launch.EDITORSCRIPT
+
+	if OS.has_feature( "template_release" ):
+		return Launch.PLAY_RELEASE
+
+	if OS.has_feature( "template_debug" ):
+		return Launch.PLAY_DEBUG
+
+	return Launch.PLAY_EDITOR
+
+
+# One mask for a case and a strategy. The editor runs any mask.
+static func running_allows( id:Launch, flags:int ) -> bool:
+	var which:Host = launch_host( id )
+	if which == Host.EDITOR:
+		return true
+
+	if id == Launch.PLAY_RELEASE \
+	and (flags & TR_Case.Flags.ASSERT) != 0:
+		return false
 
 	if (flags & TR_Case.Flags.EDITOR_ONLY) != 0:
 		return false
@@ -1359,6 +1416,10 @@ func _open( case:TR_Case ) -> bool:
 	and DisplayServer.get_name() == "headless":
 		return _deny( "needs_window" )
 
+	if (mask & TR_Case.Flags.ASSERT) != 0 \
+	and launch == Launch.PLAY_RELEASE:
+		return _deny( "assert" )
+
 	budget_s = case.config.get(&"budget_s", 5.0)
 	return true
 
@@ -1371,12 +1432,11 @@ func _deny( why:String ) -> bool:
 
 # The report and the trace name need the path and the kind before the case changes the budget.
 func _prepare( script_path:String = "" ) -> void:
-	if flavour == "":
-		flavour = _read_flavour()
+	launch = detect_launch( host )
 	hint = Engine.is_editor_hint()
 	if script_path != "":
 		case_path = script_path
-	run_kind = _kind_name()
+	run_kind = LaunchName[launch]
 	_open_live_log()
 
 
@@ -1913,7 +1973,7 @@ func _fill_card() -> void:
 #endregion Hooks
 
 
-#region Record - Lines, flavour, and stopping the clock.
+#region Record - Lines, the launch, and stopping the clock.
 #MARK: Record
 func                        __Record_________________              ()->void:pass
 # │ ___                   _
@@ -2028,40 +2088,8 @@ static func scene_is_main( host_tree:SceneTree ) -> bool:
 
 	return host_tree.current_scene.scene_file_path == started
 
-
-# The trace name has to tell a template play from an editor play. Feature tags are the only split.
-func _read_flavour() -> String:
-	if OS.has_feature( "template_release" ):
-		return "template_release"
-
-	if OS.has_feature( "template_debug" ):
-		return "template_debug"
-
-	if OS.has_feature( "editor" ):
-		return "editor"
-
-	return "unknown"
-
-
-# Token stored in the trace filename. [member flavour] splits the three play rows.
-func _kind_name() -> String:
-	match host:
-		Host.SCRIPT:
-			return "headless"
-
-		Host.PLAY:
-			if flavour == "template_debug":
-				return "play_debug"
-
-			if flavour == "template_release":
-				return "play_release"
-
-			return "play_editor"
-
-		_:
-			return "editorscript"
-
 #endregion Record
+
 
 #region Paths - Paths from the command line or from CASE_PATHS.
 #MARK: Paths

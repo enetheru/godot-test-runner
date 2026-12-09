@@ -297,7 +297,8 @@ static func _mark_project() -> void:
 ## [param on_batch] is awaited with the id and the paths whose results are ready.
 ## [param should_stop] is checked between batches. True ends the walk and this returns true.
 static func walk( id: int, paths: PackedStringArray, start_batch: Callable, on_batch: Callable, should_stop: Callable ) -> bool:
-	var queue: Array[PackedStringArray] = CaseSession.launch_batches( paths )
+	var runnable: PackedStringArray = CaseSession.launch_paths( id, paths )
+	var queue: Array[PackedStringArray] = CaseSession.launch_batches( runnable )
 	var index: int = 0
 	while index < queue.size():
 		if _halted( should_stop ):

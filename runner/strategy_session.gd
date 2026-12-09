@@ -42,7 +42,8 @@ var _child_rows:Array[TR_Result] = []
 
 var case_path:String = ""
 
-var flavour:String = ""
+## Menu row that started this process.
+var launch:CaseSession.Launch = CaseSession.Launch.EDITORSCRIPT
 
 var hint:bool = false
 
@@ -149,7 +150,7 @@ static func run_recorded(
 ## Fields the hosts share.
 func record() -> TR_Result:
 	var row:TR_Result = TR_Result.from_run(
-			status, runcode, host, flavour, hint, case_path,
+			status, runcode, host, launch, hint, case_path,
 			output, sections, extra )
 	for child:TR_Result in _child_rows:
 		row.children.append( child )
@@ -165,7 +166,7 @@ func _begin( path:String ) -> void:
 	_child_rows = []
 	case_path = path
 	hint = Engine.is_editor_hint()
-	flavour = _flavour()
+	launch = CaseSession.detect_launch( host )
 
 
 func _case_file( path:String ) -> bool:
@@ -308,19 +309,6 @@ func _keep( text:String, live:bool = true ) -> void:
 	output.append( text )
 	if live and noted.is_valid():
 		noted.call( "", text )
-
-
-func _flavour() -> String:
-	if OS.has_feature( "template_release" ):
-		return "template_release"
-
-	if OS.has_feature( "template_debug" ):
-		return "template_debug"
-
-	if OS.has_feature( "editor" ):
-		return "editor"
-
-	return "unknown"
 
 
 # One queue for every host. Each case starts from [signal _turn] on the main
@@ -684,6 +672,10 @@ class _WalkFrame:
 
 		var child_path: String = path.path_join( names[ index ] )
 		index += 1
+		if StrategySession.is_strategy_path( child_path ) \
+		and not CaseSession.path_runs( walk.launch, child_path ):
+			return Op.CONT
+
 		var sub: StrategySession = walk._child_walk()
 		turn.push_walk( sub, child_path )
 		return Op.CONT

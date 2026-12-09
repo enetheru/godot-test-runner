@@ -18,6 +18,12 @@ const CaseSession = preload("uid://blrcpfnrs606p")
 const Status = CaseSession.Status
 
 
+## Bits from [enum TR_Case.Flags]. A subclass replaces the whole mask.
+## The base mask is empty, so every host can run the strategy.
+static func features() -> int:
+	return 0
+
+
 @abstract
 func _title() -> String
 
