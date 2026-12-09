@@ -20,6 +20,9 @@ const LAST_JSON_PATH:String = "user://test_runner_last.json"
 const RESULTS_DIR:String = "user://test_runner_results"
 const DEFAULT_CASE_PATH:String = TR_Opts.DEFAULT_CASES_DIR
 
+# Distinguishes runs that finish in the same second.
+static var _run_seq:int = 0
+
 const Status = CaseSession.Status
 
 
@@ -385,7 +388,8 @@ static func editor_service() -> Node:
 func store_editor_run( script_path:String, row:TR_Result ) -> void:
 	var stamp:String = Time.get_datetime_string_from_system( false, true )
 	stamp = stamp.replace( ":", "-" ).replace( " ", "_" )
-	var run_id:String = "run_%s" % stamp
+	_run_seq += 1
+	var run_id:String = "run_%s_%d" % [ stamp, _run_seq ]
 	var passed:bool = row.runcode == OK
 	var entry:Dictionary = {
 		&"path": script_path,
