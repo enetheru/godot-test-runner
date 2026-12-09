@@ -41,6 +41,12 @@ func                        ________PROPERTIES_______              ()->void:pass
 # Last loaded options resource.
 static var _shared:Self
 
+# True while a saved options file is being written.
+static var _writing:bool = false
+
+# Instance id → user:// file. Kept off the resource so the saved file does not carry it.
+static var _files:Dictionary = {}
+
 # False after [member hook_dirs] changes, until [method scan_hooks] runs.
 static var _hooks_ready:bool = false
 
@@ -165,6 +171,7 @@ static func shared() -> Self:
 ## Load [param file_name] from [code]user://addons/test-runner[/code].
 ## [param owner] is the script the file must use.
 ## [param current] is the cached resource. A missing file becomes [method GDScript.new].
+## The editor copy is written back, so play and headless load the same values.
 static func load_saved( current:Resource, file_name:String, owner:GDScript ) -> Resource:
 	if current != null \
 	and is_instance_valid( current ):
@@ -174,10 +181,56 @@ static func load_saved( current:Resource, file_name:String, owner:GDScript ) -> 
 	var loaded:Resource = load( path ) if FileAccess.file_exists( path ) else null
 	if loaded != null \
 	and loaded.get_script() == owner:
+		_remember( loaded, path )
 		return loaded
 
 	push_error( "opts missing %s" % path )
-	return owner.new()
+	var made:Resource = owner.new()
+	_remember( made, path )
+	return made
+
+
+# Play and headless are other processes. They read the file this process edits.
+static func _remember( res:Resource, path:String ) -> void:
+	var id:int = res.get_instance_id()
+	if _files.has( id ):
+		return
+
+	var err:Error = res.changed.connect( _store.bind( res ) )
+	if err != OK:
+		push_error( "TR_Opts._remember: connect failed (%s)" % error_string( err ) )
+		return
+
+	_files[ id ] = path
+	# The loaded object may already hold the editor values. Publish them now.
+	if Engine.is_editor_hint():
+		_store( res )
+
+
+# The file is the copy the next process loads.
+static func _store( res:Resource ) -> void:
+	var id:int = res.get_instance_id()
+	assert( _files.has( id ) )
+	if _writing:
+		return
+
+	var path:String = str( _files[ id ] )
+	_writing = true
+	var err:Error = _write_opts( res, path )
+	_writing = false
+	if err != OK:
+		push_warning( "TR_Opts._store: save failed %s (%s)" % [ path, error_string( err ) ] )
+
+
+# ResourceSaver does not create the user directory.
+static func _write_opts( res:Resource, path:String ) -> Error:
+	var folder:String = ProjectSettings.globalize_path( _OPTS_DIR )
+	var made:Error = DirAccess.make_dir_recursive_absolute( folder )
+	if made != OK \
+	and not DirAccess.dir_exists_absolute( folder ):
+		return made
+
+	return ResourceSaver.save( res, path, ResourceSaver.FLAG_CHANGE_PATH )
 
 #endregion Saved
 
