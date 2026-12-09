@@ -163,6 +163,9 @@ var _stopped:bool = false
 ## True when this run started the main scene and must stop it afterwards.
 var main_scene_started:bool = false
 
+## The player scene is this process. A pack names that scene as its main scene so the template boots.
+static var player_scene:bool = false
+
 # >=================================< Phase >==================================<
 
 # FIXME, add comment
@@ -2013,7 +2016,8 @@ func rec( text:String, level:int = Log.Level.NOTICE ) -> void:
 	if not Log.allows( mask, level ):
 		return
 
-	Log.lvl( level, text, self )
+	# The case keeps the line. Passing this session makes the logger append a second copy.
+	Log.lvl( level, text )
 	output.append( text )
 	_live_write( text )
 	_tell( "", text )
@@ -2086,7 +2090,11 @@ func _note_main_scene() -> void:
 
 
 ## True when [param host_tree] is showing the project main scene.
+## The player scene is the play host. A pack's main-scene setting points at it, and that does not count.
 static func scene_is_main( host_tree:SceneTree ) -> bool:
+	if player_scene:
+		return false
+
 	if host_tree == null \
 	or host_tree.current_scene == null:
 		return false

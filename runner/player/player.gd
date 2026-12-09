@@ -20,6 +20,8 @@ var _turn: StrategySession.Turn
 func                        ________OVERRIDES________              ()->void:pass
 
 func _ready() -> void:
+	# The pack lists this scene as the project main scene. It is still the play host.
+	CaseSession.player_scene = true
 	var paths: PackedStringArray = CaseSession.case_paths()
 	if paths.is_empty():
 		var session := CaseSession.new()

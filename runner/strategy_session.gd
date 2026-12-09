@@ -96,13 +96,26 @@ static func is_dir( path:String ) -> bool:
 	return DirAccess.open( path ) != null
 
 
+## Editor folders list [code].gd[/code]. An exported pack lists [code].gdc[/code] and [code].gd.remap[/code] for that script.
+static func script_file_name( file_name:String ) -> String:
+	if file_name.ends_with( ".gd.remap" ):
+		return file_name.trim_suffix( ".remap" )
+	if file_name.ends_with( ".gdc" ):
+		return file_name.trim_suffix( "c" )
+	if file_name.ends_with( ".gd" ):
+		return file_name
+	return ""
+
+
 ## True when [param file_name] in [param folder] is a case or a strategy.
 ## A [constant TR_Case.Flags.STRATEGY_CHILD] script is left out.
+## An exported name counts as its [code].gd[/code] script.
 static func is_row_name( folder:String, file_name:String ) -> bool:
-	if not file_name.ends_with( ".gd" ):
+	var script_name:String = script_file_name( file_name )
+	if script_name.is_empty():
 		return false
 
-	var path:String = folder.path_join( file_name )
+	var path:String = folder.path_join( script_name )
 	if CaseSession.is_strategy_child( path ):
 		return false
 
@@ -110,11 +123,18 @@ static func is_row_name( folder:String, file_name:String ) -> bool:
 
 
 ## Case scripts and strategy scripts in [param folder], sorted by name.
+## One [code].gd[/code] name per script. A pack lists the same script twice.
 static func row_files( folder:String ) -> Array[String]:
 	var names:Array[String] = []
+	var seen:Dictionary = {}
 	for file_name:String in DirAccess.get_files_at( folder ):
-		if is_row_name( folder, file_name ):
-			names.append( file_name )
+		var script_name:String = script_file_name( file_name )
+		if script_name.is_empty() or seen.has( script_name ):
+			continue
+		if not is_row_name( folder, script_name ):
+			continue
+		seen[ script_name ] = true
+		names.append( script_name )
 
 	names.sort()
 	return names
