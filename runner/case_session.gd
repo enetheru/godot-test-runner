@@ -1129,26 +1129,30 @@ static func launch_host( id:Launch ) -> Host:
 			return Host.PLAY
 
 
-## True when [param id] may run a row with these marks.
+## True when [param id] may run [param scr].
+## [param flags] is the mask from static [method TR_Case.features]. The script is not constructed.
 ## The editor runs any row. A strategy runs on every other host.
 ## [constant TR_Case.Flags.EDITOR_ONLY] stays on the editor.
 ## The script host also refuses [constant TR_Case.Flags.NEEDS_TREE] and [constant TR_Case.Flags.NEEDS_WINDOW].
-static func launch_allows( id:Launch, is_case:bool, is_strategy:bool, needs_tree:bool, editor_only:bool, needs_window:bool ) -> bool:
+static func launch_allows( id:Launch, scr:Script, flags:int ) -> bool:
 	var which:CaseSession.Host = launch_host( id )
 	if which == Host.EDITOR:
 		return true
 
+	var is_case:bool = is_case_script( scr )
+	var is_strategy:bool = StrategySession.is_strategy_script( scr )
 	if not is_case and not is_strategy:
 		return false
 
 	if is_strategy:
 		return true
 
-	if editor_only:
+	if (flags & TR_Case.Flags.EDITOR_ONLY) != 0:
 		return false
 
 	if which == Host.SCRIPT:
-		return not needs_tree and not needs_window
+		return (flags & TR_Case.Flags.NEEDS_TREE) == 0 \
+			and (flags & TR_Case.Flags.NEEDS_WINDOW) == 0
 
 	return true
 

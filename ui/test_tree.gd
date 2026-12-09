@@ -26,17 +26,6 @@ enum Column { TEST, STATUS }
 ## FIXME Missing docstrings
 enum RunKind { EDITORSCRIPT, PLAY, DEBUG, RELEASE, HEADLESS }
 
-## A row can hold more than one of these.
-enum RowKind {
-	CASE = 1,
-	TREE = 2,
-	EDITOR = 4,
-	STRATEGY = 8,
-	TOOL = 16,
-	PLAY = 32,
-	WINDOW = 64,
-}
-
 ## In [enum RunKind] order. [code]launch[/code] is a [enum CaseSession.Launch] id.
 const RUN:Array[Dictionary] = [
 	{
@@ -77,8 +66,8 @@ func                        ________PROPERTIES_______              ()->void:pass
 # text is the filter-row pattern. kinds is the checked run ids.
 var _filters:Dictionary = {}
 
-# Filled when the rows are built, and as results arrive.
-var _row_kind:Dictionary[String, int] = {}
+# path -> TR_Case.Flags. Dropped on rebuild and when a case saves a new features mask.
+var _row_flags:Dictionary[String, int] = {}
 
 # path -> kind -> Status. The run icon and the status column both read this.
 var _kind_status:Dictionary = {}
@@ -269,7 +258,7 @@ func                        __List___________________              ()->void:pass
 
 ## Replace the rows with [param defs]. Marks already stored stay.
 func rebuild( defs:Array ) -> void:
-	_row_kind.clear()
+	drop_kind_cache()
 	clear()
 
 	columns = Column.size() + RunKind.size()
@@ -383,25 +372,24 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 	if path.is_empty():
 		return false
 
-	var flags:int = _row_flags( path )
+	var scr:Script = _script_at( path )
+	var flags:int = 0
+	if CaseSession.is_case_script( scr ):
+		flags = _flags_of( path, scr )
+
 	if CaseSession.launch_host( kind_id ) == CaseSession.Host.EDITOR:
 		if not ResourceLoader.exists( path ):
 			return true
 
-		if ( flags & RowKind.TOOL ) == 0:
+		if scr == null \
+		or not scr.is_tool() \
+		or not scr.can_instantiate():
 			return false
 
 		# Play-only cases stand a region on the played panel.
-		return ( flags & RowKind.PLAY ) == 0
+		return (flags & TR_Case.Flags.PLAY_ONLY) == 0
 
-	return CaseSession.launch_allows(
-		kind_id,
-		( flags & RowKind.CASE ) != 0,
-		( flags & RowKind.STRATEGY ) != 0,
-		( flags & RowKind.TREE ) != 0,
-		( flags & RowKind.EDITOR ) != 0,
-		( flags & RowKind.WINDOW ) != 0,
-	)
+	return CaseSession.launch_allows( kind_id, scr, flags )
 
 
 ## FIXME Missing docstring
@@ -888,38 +876,25 @@ func _file_by_path_under( item:TreeItem, path:String ) -> TreeItem:
 
 ## Drop cached host marks so a saved [method TR_Case.features] mask is read again.
 func drop_kind_cache() -> void:
-	_row_kind.clear()
+	_row_flags.clear()
 
 
-# FIXME Missing docstring
-func _row_flags( path:String ) -> int:
-	if _row_kind.has( path ):
-		return _row_kind[path]
-
-	var flags:int = 0
+# The resource at [param path], when it is a script.
+func _script_at( path:String ) -> Script:
 	var loaded:Resource = load( path )
-	if loaded is GDScript:
-		var gd:GDScript = loaded
-		if gd.is_tool() and gd.can_instantiate():
-			flags |= RowKind.TOOL
+	if loaded is Script:
+		return loaded
 
-	if StrategySession.is_strategy_path( path ):
-		flags |= RowKind.STRATEGY
-	elif CaseSession.is_case_path( path ):
-		flags |= RowKind.CASE
-		if loaded is Script:
-			var scr:Script = loaded
-			var mask:int = CaseSession.script_features( scr )
-			if (mask & TR_Case.Flags.NEEDS_TREE) != 0:
-				flags |= RowKind.TREE
-			if (mask & TR_Case.Flags.EDITOR_ONLY) != 0:
-				flags |= RowKind.EDITOR
-			if (mask & TR_Case.Flags.PLAY_ONLY) != 0:
-				flags |= RowKind.PLAY
-			if (mask & TR_Case.Flags.NEEDS_WINDOW) != 0:
-				flags |= RowKind.WINDOW
+	return null
 
-	_row_kind[path] = flags
+
+# features() is static, so the mask is read without constructing the case.
+func _flags_of( path:String, scr:Script ) -> int:
+	if _row_flags.has( path ):
+		return _row_flags[path]
+
+	var flags:int = CaseSession.script_features( scr )
+	_row_flags[path] = flags
 	return flags
 
 #endregion Rows
