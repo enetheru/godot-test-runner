@@ -140,7 +140,7 @@ var _loop_host:bool = false
 # Absolute msec when the script-host budget fires. Zero while that budget is stopped.
 var _loop_deadline_msec:int = 0
 
-# The case the dock can stop. One editor case runs at a time.
+# The case the service stops from halt. One editor case runs at a time.
 static var _live_case:CaseSession
 
 # True once post has started. A late body resume must not finish the case twice.
@@ -728,15 +728,6 @@ static func _cap_output( lines:Array[String] ) -> Array[String]:
 		capped.append( lines[ i ] )
 
 	return capped
-
-
-## Stop the case the dock is waiting on. Cancel uses this so the button can leave Cancelling.
-static func stop_live() -> void:
-	var live:CaseSession = _live_case
-	if live == null or not is_instance_valid( live ):
-		return
-
-	live._stop()
 
 
 ## Starts the case. [signal finished] fires when the case has left, including an early return.
@@ -1540,8 +1531,9 @@ func _begin_phase( which:int ) -> int:
 	return _phase_code
 
 
-# Cancel, or the budget, while the body is still on a timer. [signal finished] fires once.
-func _stop() -> void:
+## Leave this run. The open phase ends as [constant Status.CANCELLED].
+## A pass in cleanup is replaced. A failure already stored stays.
+func cancel() -> void:
 	if _left:
 		return
 
@@ -1551,7 +1543,8 @@ func _stop() -> void:
 		return
 
 	_stopped = true
-	if status == Status.UNKNOWN:
+	# Cleanup runs after a pass. Cancel still replaces that pass.
+	if status == Status.UNKNOWN or status == Status.PASS:
 		status = Status.CANCELLED
 		status_phase = _open_phase
 		runcode = FAILED

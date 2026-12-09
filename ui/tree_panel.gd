@@ -489,8 +489,6 @@ func cancel() -> void:
 		return
 
 	_service.halt()
-	# The open case may be waiting out its own timer. Leave that case now.
-	CaseSession.stop_live()
 	# The command flag is cleared here. The walk may still be leaving.
 	_service.is_running = false
 

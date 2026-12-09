@@ -290,12 +290,15 @@ func end_selection( stopped:bool ) -> void:
 	selection_finished.emit( halted )
 
 
-## Stop the open run after the script already running. Panels show Cancelling.
+## Stop the open run. The case already running leaves, and later scripts are dropped.
 func halt() -> void:
 	if _selection_depth <= 0 or _halt_selection:
 		return
 	_halt_selection = true
 	selection_halted.emit()
+	var live:CaseSession = CaseSession._live_case
+	if is_instance_valid( live ):
+		live.cancel()
 
 
 ## Run one editor script. [signal test_started] and [signal test_finished] carry the UI.
