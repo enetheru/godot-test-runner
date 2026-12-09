@@ -135,6 +135,7 @@ func _on_help_pressed() -> void:
 
 # Turning Inspector on shows the run that is open. Turning it off leaves the Inspector.
 func _on_inspect_toggled( on:bool ) -> void:
+	_keep_checks()
 	if not on or not Engine.is_editor_hint():
 		return
 
@@ -147,6 +148,7 @@ func _on_inspect_toggled( on:bool ) -> void:
 
 # Turning autoscroll on jumps to the newest card. Turning it off leaves the view.
 func _on_autoscroll_toggled( on:bool ) -> void:
+	_keep_checks()
 	if on and is_instance_valid( _latest ):
 		_reveal_card( _latest )
 
@@ -295,6 +297,9 @@ func                        ________OVERRIDES________              ()->void:pass
 
 ## Connect Clear and Help before the first result arrives.
 func _ready() -> void:
+	# Before the toggled signals, so restoring a check does not write it back.
+	_apply_checks()
+
 	var clear_btn:Button = $Tools/ClearResults
 	_connect( clear_btn.pressed, _on_clear_pressed, "Clear" )
 
@@ -600,6 +605,32 @@ func _open_case( script_path:String ) -> Variant:
 #       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
+
+# The panel is rebuilt on reload. The options resource keeps the last checks.
+func _apply_checks() -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
+		return
+
+	if _autoscroll != null:
+		_autoscroll.button_pressed = opts.autoscroll
+
+	if _inspect != null:
+		_inspect.button_pressed = opts.inspector
+
+
+# A scroll that clears Autoscroll, and either toggle, land here.
+func _keep_checks() -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
+		return
+
+	if _autoscroll != null and opts.autoscroll != _autoscroll.button_pressed:
+		opts.autoscroll = _autoscroll.button_pressed
+
+	if _inspect != null and opts.inspector != _inspect.button_pressed:
+		opts.inspector = _inspect.button_pressed
+
 
 # Connect once. A second ready must not stack the same callback.
 func _connect( sig:Signal, method:Callable, what:String, flags:int = 0 ) -> void:

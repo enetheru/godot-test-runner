@@ -69,6 +69,24 @@ static var _hook_order:Array[String] = []
 		emit_changed()
 
 
+## Follow the newest result card. Stored, and kept out of the options inspector.
+@export_storage var autoscroll:bool = false:
+	set( value ):
+		if autoscroll == value:
+			return
+		autoscroll = value
+		emit_changed()
+
+
+## Open the run report in the Inspector when a run starts. Stored, and kept out of the options inspector.
+@export_storage var inspector:bool = false:
+	set( value ):
+		if inspector == value:
+			return
+		inspector = value
+		emit_changed()
+
+
 @export_category( "Logging" )
 ## Inclusive [constant Log.Level]. Notice is quiet. The numbers are that enum.
 @export_enum( "Notice:15", "Info:31", "Debug:63", "Trace:127" ) var lvl:int = Log.Level.DEFAULT:
