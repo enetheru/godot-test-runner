@@ -93,6 +93,16 @@ static var _hook_order:Array[String] = []
 		emit_changed()
 
 
+## Checked host-menu rows. EditorScript is the first launch id, and the menu starts there.
+## Stored, and kept out of the options inspector.
+@export_storage var run_kinds:PackedInt32Array = PackedInt32Array( [ 0 ] ):
+	set( value ):
+		if run_kinds == value:
+			return
+		run_kinds = value
+		emit_changed()
+
+
 @export_category( "Logging" )
 ## Inclusive [constant Log.Level]. Notice is quiet. The numbers are that enum.
 @export_enum( "Notice:15", "Info:31", "Debug:63", "Trace:127" ) var lvl:int = Log.Level.DEFAULT:

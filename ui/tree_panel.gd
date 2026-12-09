@@ -278,9 +278,22 @@ func _on_options_pressed() -> void:
 func _on_run_kind_index_pressed( index:int ) -> void:
 	var popup:PopupMenu = _run_kind.get_popup()
 	popup.toggle_item_checked( index )
+	_keep_run_kinds()
 	_refresh_run_kind_title()
 	_tree.set_filter( TestTree.FILTER_KINDS, _checked_run_ids() )
 	_apply_run_button()
+
+
+# The host menu is the options resource. The next editor open reads it back.
+func _keep_run_kinds() -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
+		return
+
+	var ids:PackedInt32Array = PackedInt32Array()
+	for launch_id:CaseSession.Launch in _checked_run_ids():
+		var _added:bool = ids.append( launch_id )
+	opts.run_kinds = ids
 
 #endregion Tool events
 
@@ -994,7 +1007,7 @@ func _bind_tools() -> void:
 	_connect( options_btn.pressed, _on_options_pressed, "Options" )
 
 
-# EditorScript starts checked. The other hosts stay off until they are checked.
+# The saved checks are restored. EditorScript is the default.
 func _build_run_kinds() -> void:
 	if _run_kind == null:
 		return
@@ -1003,6 +1016,11 @@ func _build_run_kinds() -> void:
 		_run_kind.visible = false
 		return
 
+	var checked:PackedInt32Array = PackedInt32Array( [ CaseSession.Launch.EDITORSCRIPT ] )
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts != null:
+		checked = opts.run_kinds
+
 	var popup:PopupMenu = _run_kind.get_popup()
 	popup.clear()
 	# The menu draws the mark. It does not change it.
@@ -1010,7 +1028,7 @@ func _build_run_kinds() -> void:
 	popup.hide_on_checkable_item_selection = false
 	for id:int in CaseSession.Launch.values():
 		var launch_name:String = CaseSession.launch_defs[ id ].name
-		_add_run_kind( popup, launch_name, id, id == CaseSession.Launch.EDITORSCRIPT )
+		_add_run_kind( popup, launch_name, id, checked.has( id ) )
 	_connect( popup.index_pressed, _on_run_kind_index_pressed, "run_kind" )
 
 	_refresh_run_kind_title()
