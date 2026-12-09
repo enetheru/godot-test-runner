@@ -95,6 +95,9 @@ signal case_picked( path:String, additive:bool )
 ## The run button on a launch type. The tree runs [param path] as [param kind_id].
 signal case_run( path:String, kind_id:int )
 
+## The replay button on a running row. The tree stops the open job.
+signal run_cancel
+
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
@@ -164,6 +167,11 @@ func _on_user_scroll( _value:float ) -> void:
 # The launch-type button asks the tree to run this case as that type.
 func _on_kind_run( path:String, kind_id:int ) -> void:
 	case_run.emit( path, kind_id )
+
+
+# The replay button on a running launch stops the open job.
+func _on_run_cancel() -> void:
+	run_cancel.emit()
 
 
 # The header click selects the case and makes this card active.
@@ -520,6 +528,7 @@ func _adopt( card:InfoBox ) -> void:
 	card.set_meta( &"adopted", true )
 	_connect( card.chosen, _on_card_chosen.bind( card ), "card click" )
 	_connect( card.kind_run, _on_kind_run, "kind run" )
+	_connect( card.run_cancel, _on_run_cancel, "run cancel" )
 	_paint_cards()
 
 

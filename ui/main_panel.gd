@@ -97,6 +97,7 @@ func _bind_panels() -> void:
 	_connect( _tree_panel.marks_held, _results_panel.hold_marks, "hold" )
 	_connect( _results_panel.case_picked, _tree_panel.select_case, "pick" )
 	_connect( _results_panel.case_run, _tree_panel.launch_case, "case run" )
+	_connect( _results_panel.run_cancel, _tree_panel.cancel, "run cancel" )
 	_connect( _tree_panel.run_inspect, _results_panel.open_run, "inspect" )
 
 

@@ -252,7 +252,7 @@ func                        __Tool_events____________              ()->void:pass
 # Play starts the checked hosts. A second press cancels the open walk.
 func _on_run_pressed() -> void:
 	if _run_active():
-		_cancel_run()
+		cancel()
 		return
 
 	await launch( _checked_run_ids() )
@@ -362,7 +362,7 @@ func _ready() -> void:
 		_bind_editor_service.call_deferred()
 	_connect( _filter.filter_changed, _on_filter_changed, "filter_changed" )
 	_connect( _tree.run_requested, _on_run_requested, "run_requested" )
-	_connect( _tree.cancel_requested, _cancel_run, "cancel_requested" )
+	_connect( _tree.cancel_requested, cancel, "cancel_requested" )
 	_connect( _tree.inspect_requested, run_inspect.emit, "inspect_requested" )
 	_connect( _tree.context_menu_requested, _on_context_menu_requested, "context_menu_requested" )
 	_connect( _tree.file_picked, _on_file_picked, "file_picked" )
@@ -482,8 +482,8 @@ func _run_halting() -> bool:
 	return is_instance_valid( _service ) and _service.is_halting()
 
 
-# The run cell and Play share this. The open case stops, and later scripts are dropped.
-func _cancel_run() -> void:
+## Stop the open run. The current script finishes, and later scripts are dropped.
+func cancel() -> void:
 	if not _run_active() \
 	or _service.is_halting():
 		return

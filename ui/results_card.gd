@@ -186,6 +186,9 @@ signal chosen( additive:bool )
 ## The run button on a launch type. [param kind_id] is the launch to repeat for this case.
 signal kind_run( path:String, kind_id:int )
 
+## The run button while that launch is still going. The open job stops.
+signal run_cancel
+
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
@@ -694,12 +697,14 @@ func _launch_cell( kind_id:int ) -> HBoxContainer:
 	var name_err:int = name_button.pressed.connect( _open_launch.bind( kind_id ) )
 	if name_err != OK:
 		push_error( "results_card: launch connect failed (%s)" % error_string( name_err ) )
+	var running:bool = _kind_running( kind_id )
 	var rerun:Button = Button.new()
 	rerun.custom_minimum_size = Vector2( ICON_SIZE )
 	rerun.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	rerun.focus_mode = Control.FOCUS_NONE
-	rerun.tooltip_text = "Run this type again."
-	rerun.icon = Icons.at_size( Icons.get_tex( &"DEBUG_RERUN" ), ICON_SIZE )
+	rerun.tooltip_text = "Cancel the run that is open." if running else "Run this type again."
+	var icon_name:StringName = &"CLOSE" if running else &"DEBUG_RERUN"
+	rerun.icon = Icons.at_size( Icons.get_tex( icon_name ), ICON_SIZE )
 	var rerun_err:int = rerun.pressed.connect( _on_kind_run.bind( kind_id ) )
 	if rerun_err != OK:
 		push_error( "results_card: rerun connect failed (%s)" % error_string( rerun_err ) )
@@ -720,8 +725,12 @@ func _run_cell( kind_id:int, run:Run ) -> Button:
 	return cell
 
 
-# The run button on a launch type asks for that launch again.
+# A running launch cancels the open job. An idle one asks to run again.
 func _on_kind_run( kind_id:int ) -> void:
+	if _kind_running( kind_id ):
+		run_cancel.emit()
+		return
+
 	kind_run.emit( _script_path, kind_id )
 
 
@@ -762,6 +771,15 @@ func _open_launch( kind_id:int ) -> void:
 				report.other += 1
 	report.resource_name = report.launch
 	EditorInterface.inspect_object( report, "", true )
+
+
+# True while a run of this launch is still open. The button then shows close.
+func _kind_running( kind_id:int ) -> bool:
+	for run:Run in _runs_for( kind_id ):
+		if run.running:
+			return true
+
+	return false
 
 
 func _runs_for( kind_id:int ) -> Array[Run]:
