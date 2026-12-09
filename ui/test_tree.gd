@@ -34,6 +34,7 @@ enum RowKind {
 	STRATEGY = 8,
 	TOOL = 16,
 	PLAY = 32,
+	WINDOW = 64,
 }
 
 ## In [enum RunKind] order. [code]launch[/code] is a [enum CaseSession.Launch] id.
@@ -399,6 +400,7 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 		( flags & RowKind.STRATEGY ) != 0,
 		( flags & RowKind.TREE ) != 0,
 		( flags & RowKind.EDITOR ) != 0,
+		( flags & RowKind.WINDOW ) != 0,
 	)
 
 
@@ -914,6 +916,8 @@ func _row_flags( path:String ) -> int:
 				flags |= RowKind.EDITOR
 			if (mask & TR_Case.Flags.PLAY_ONLY) != 0:
 				flags |= RowKind.PLAY
+			if (mask & TR_Case.Flags.NEEDS_WINDOW) != 0:
+				flags |= RowKind.WINDOW
 
 	_row_kind[path] = flags
 	return flags

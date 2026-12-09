@@ -17,6 +17,8 @@ extends RefCounted
 ##[br][br]
 ## A case that needs a different host overrides [method features] and
 ## returns bits from [enum Flags]. No bits means every host can run it.
+## A player executable starts with [code]--headless[/code] unless the mask
+## includes [constant Flags.NEEDS_WINDOW].
 ## [code]NATIVE[/code] names a native class to instantiate instead of
 ## this script. [code]config[/code] carries [code]budget_s[/code]. Absent
 ## means five seconds. [code]OWN_PROCESS[/code] asks the launcher for a
@@ -58,6 +60,11 @@ enum Flags {
 	## The body assumes the project main scene is the current scene.
 	## Any other scene, and the script host, refuse the case.
 	NEEDS_MAIN_SCENE = 1 << 3,
+
+	## The body reads the game window.
+	## A player launch without this bit starts the executable with [code]--headless[/code].
+	## The script host, and a headless player, refuse the case.
+	NEEDS_WINDOW = 1 << 4,
 }
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #

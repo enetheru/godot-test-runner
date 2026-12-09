@@ -4,7 +4,9 @@ extends RefCounted
 ## Start one play or headless batch.
 ##
 ## Play Editor starts this executable on the player scene. A template row launches
-## the configured binary with the reused pack. Headless starts this executable
+## the configured binary with the reused pack. Either player starts with
+## [code]--headless[/code] unless a case in the batch sets
+## [constant TR_Case.Flags.NEEDS_WINDOW]. Headless starts this executable
 ## with [code]-s[/code]. The editor keeps processing while that child runs.
 ## The report file is cleared first. [code]CASE_REPORT[/code]
 ## is set for the child and cleared before this returns.
@@ -88,13 +90,15 @@ static func _play(
 		on_row: Callable,
 		on_text: Callable ) -> int:
 	_mark_project()
-	var args: Array[String] = [
-		"--path",
-		ProjectSettings.globalize_path( "res://" ),
-		"--scene",
-		PLAYER_SCENE,
-		"--",
-	]
+	var args: Array[String] = []
+	if not CaseSession.batch_needs_window( paths ):
+		args.append( "--headless" )
+
+	args.append( "--path" )
+	args.append( ProjectSettings.globalize_path( "res://" ) )
+	args.append( "--scene" )
+	args.append( PLAYER_SCENE )
+	args.append( "--" )
 	for path: String in paths:
 		args.append( path )
 
@@ -128,7 +132,13 @@ static func _template(
 		return -1
 
 	_mark_project()
-	var args: Array[String] = [ "--main-pack", pack, "--" ]
+	var args: Array[String] = []
+	if not CaseSession.batch_needs_window( paths ):
+		args.append( "--headless" )
+
+	args.append( "--main-pack" )
+	args.append( pack )
+	args.append( "--" )
 	for path: String in paths:
 		args.append( path )
 

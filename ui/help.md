@@ -8,7 +8,7 @@ The button reads Play while the list is idle. It starts every run checked in the
 
 EditorScript runs those rows in this editor, one script at a time, and writes each result into the list. During that walk the button reads Cancel. The script already running finishes, and Cancel drops the later scripts. Once pressed, the button reads Cancelling and stays inactive until the walk ends, then it reads Play again.
 
-Play and Headless share one executable across the cases in that run. Each case still runs its own hooks, then its setup, body, and cleanup. A case that sets OWN_PROCESS starts a fresh executable, and the next launch waits until that executable quits. A folder stays in the executable that opened it. Cancel stops the executable that is running and leaves later launches unstarted. Each of those runs adds a card on the right. The card names the run and the case title. An empty title uses the script path without its extension. The list keeps the file name. The header opens to the script path and the description. A hook may add a control under the log. Tracy adds a button that opens the trace. A failed check is an error line, location then message, in the error color. Checked runs start one after another. Outside the editor, the same button starts the editor walk directly.
+Play and Headless share one executable across the cases in that run. A play launch of that executable is headless unless a case sets NEEDS_WINDOW. That case opens a window and stays out of a headless launch. Each case still runs its own hooks, then its setup, body, and cleanup. A case that sets OWN_PROCESS starts a fresh executable, and the next launch waits until that executable quits. A folder stays in the executable that opened it. Cancel stops the executable that is running and leaves later launches unstarted. Each of those runs adds a card on the right. The card names the run and the case title. An empty title uses the script path without its extension. The list keeps the file name. The header opens to the script path and the description. A hook may add a control under the log. Tracy adds a button that opens the trace. A failed check is an error line, location then message, in the error color. Checked runs start one after another. Outside the editor, the same button starts the editor walk directly.
 
 ## Reload Tests
 
@@ -16,7 +16,7 @@ Scans the folders again and rebuilds the list.
 
 ## Filter
 
-Matches row names, and it ignores case. A word matches anywhere in the name. `*` matches any stretch of text, and `?` matches one character. A matching folder name shows that folder's rows. The run menu after Reload also filters the list: a row stays when one checked run can start it. Test scripts stay while EditorScript is checked. Case scripts stay for EditorScript and for Play. A case that needs a scene tree stays off the list when Headless is the only checked run. Run uses the rows still on screen.
+Matches row names, and it ignores case. A word matches anywhere in the name. `*` matches any stretch of text, and `?` matches one character. A matching folder name shows that folder's rows. The run menu after Reload also filters the list: a row stays when one checked run can start it. Test scripts stay while EditorScript is checked. Case scripts stay for EditorScript and for Play. A case that needs a scene tree, or a window, stays off the list when Headless is the only checked run. Run uses the rows still on screen.
 
 ## Level
 

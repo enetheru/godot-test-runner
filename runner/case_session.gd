@@ -960,11 +960,24 @@ static func owns_process( path:String ) -> bool:
 	return script_flag( scr, "OWN_PROCESS" )
 
 
+## True when a player launch of [param paths] must open a window.
+static func batch_needs_window( paths:PackedStringArray ) -> bool:
+	var cache:Dictionary = {}
+	for path:String in paths:
+		if _needs_window( path, cache ):
+			return true
+
+	return false
+
+
 ## Groups [param paths] into executable launches.
 ## Consecutive cases share one launch. [code]OWN_PROCESS[/code] is its own launch.
+## A window case does not share a launch with a case that can run headless.
 static func launch_batches( paths:PackedStringArray ) -> Array[PackedStringArray]:
 	var batches:Array[PackedStringArray] = []
 	var shared:Array[String] = []
+	var shared_window:bool = false
+	var cache:Dictionary = {}
 	for path:String in paths:
 		if owns_process( path ):
 			if not shared.is_empty():
@@ -974,12 +987,109 @@ static func launch_batches( paths:PackedStringArray ) -> Array[PackedStringArray
 			batches.append( PackedStringArray( [ path ] ) )
 			continue
 
+		var window:bool = _needs_window( path, cache )
+		if not shared.is_empty() and window != shared_window:
+			batches.append( PackedStringArray( shared ) )
+			shared = []
+
 		shared.append( path )
+		shared_window = window
 
 	if not shared.is_empty():
 		batches.append( PackedStringArray( shared ) )
 
 	return batches
+
+
+# The executable is chosen before the body runs, so the bit has to be visible on the path.
+static func _needs_window( path:String, cache:Dictionary ) -> bool:
+	var key:String = path.trim_suffix( "/" )
+	if cache.has( key ):
+		var cached:Variant = cache[ key ]
+		if cached is bool:
+			var flag:bool = cached
+			return flag
+
+	cache[ key ] = false
+	var window:bool = _read_window( key, cache )
+	cache[ key ] = window
+	return window
+
+
+# A folder is one executable, so one child that needs a window opens it for that launch.
+static func _read_window( path:String, cache:Dictionary ) -> bool:
+	if path.ends_with( ".gd" ):
+		return _script_window( path, cache )
+
+	if not StrategySession.is_dir( path ):
+		return false
+
+	for file_name:String in StrategySession.row_files( path ):
+		if _needs_window( path.path_join( file_name ), cache ):
+			return true
+
+	for dir_name:String in DirAccess.get_directories_at( path ):
+		if dir_name.begins_with( "." ):
+			continue
+
+		if _needs_window( path.path_join( dir_name ), cache ):
+			return true
+
+	return false
+
+
+# The bit lives on the case. A strategy keeps it on a child, so the child has to be read too.
+static func _script_window( path:String, cache:Dictionary ) -> bool:
+	if not ResourceLoader.exists( path ):
+		return false
+
+	var loaded:Resource = load( path )
+	if not loaded is Script:
+		return false
+
+	var scr:Script = loaded
+	if is_case_script( scr ):
+		return (script_features( scr ) & TR_Case.Flags.NEEDS_WINDOW) != 0
+
+	if StrategySession.is_strategy_script( scr ):
+		return _strategy_window( loaded, cache )
+
+	return false
+
+
+# A strategy this process cannot construct may still hold a window case. Open a window rather than refuse that case later.
+static func _strategy_window( loaded:Resource, cache:Dictionary ) -> bool:
+	if not loaded is GDScript:
+		return false
+
+	var scr:GDScript = loaded
+	if not scr.can_instantiate():
+		return true
+
+	var made:Variant = scr.new()
+	if not made is TR_Strategy:
+		return false
+
+	var body:TR_Strategy = made
+	for item:Variant in body._children():
+		if not item is Dictionary:
+			continue
+
+		var child:Dictionary = item
+		var body_case:Variant = child.get( &"case" )
+		if body_case is TR_Case:
+			var case_body:TR_Case = body_case
+			var case_scr:Script = case_body.get_script()
+			if case_scr != null and (script_features( case_scr ) & TR_Case.Flags.NEEDS_WINDOW) != 0:
+				return true
+
+		var child_path:Variant = child.get( &"path" )
+		if child_path is String:
+			var next:String = child_path
+			if _needs_window( next, cache ):
+				return true
+
+	return false
 
 
 ## [code]BUDGET_S[/code] may be written as an int. The clock needs seconds.
@@ -1022,8 +1132,8 @@ static func launch_host( id:Launch ) -> Host:
 ## True when [param id] may run a row with these marks.
 ## The editor runs any row. A strategy runs on every other host.
 ## [constant TR_Case.Flags.EDITOR_ONLY] stays on the editor.
-## The script host also refuses [constant TR_Case.Flags.NEEDS_TREE].
-static func launch_allows( id:Launch, is_case:bool, is_strategy:bool, needs_tree:bool, editor_only:bool ) -> bool:
+## The script host also refuses [constant TR_Case.Flags.NEEDS_TREE] and [constant TR_Case.Flags.NEEDS_WINDOW].
+static func launch_allows( id:Launch, is_case:bool, is_strategy:bool, needs_tree:bool, editor_only:bool, needs_window:bool ) -> bool:
 	var which:CaseSession.Host = launch_host( id )
 	if which == Host.EDITOR:
 		return true
@@ -1038,7 +1148,7 @@ static func launch_allows( id:Launch, is_case:bool, is_strategy:bool, needs_tree
 		return false
 
 	if which == Host.SCRIPT:
-		return not needs_tree
+		return not needs_tree and not needs_window
 
 	return true
 
@@ -1179,6 +1289,10 @@ func _open( case:TR_Case ) -> bool:
 	if (mask & TR_Case.Flags.NEEDS_TREE) != 0 \
 	and scene_tree == null:
 		return _deny( "needs_tree" )
+
+	if (mask & TR_Case.Flags.NEEDS_WINDOW) != 0 \
+	and DisplayServer.get_name() == "headless":
+		return _deny( "needs_window" )
 
 	budget_s = case.config.get(&"budget_s", 5.0)
 	return true
