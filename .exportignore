@@ -1,4 +1,8 @@
 # Command-server bridge. The rest of this addon stays out of this list.
 command_server/
-export_plugin.gd
-export_plugin.gd.uid
+scripts/export_plugin.gd
+scripts/export_plugin.gd.uid
+
+# Editor controls for hook options. A player has no EditorProperty.
+hooks/Tracy/tracy_opts_inspector.gd
+hooks/Tracy/tracy_opts_inspector.gd.uid

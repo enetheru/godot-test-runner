@@ -39,7 +39,7 @@ func _add_hook_scripts() -> void:
 	if root.is_empty():
 		return
 
-	var hooks:String = root.path_join( "../runner/hooks" ).simplify_path()
+	var hooks:String = root.path_join( "runner/hooks" ).simplify_path()
 	var dir:DirAccess = DirAccess.open( hooks )
 	if dir == null:
 		return
@@ -65,7 +65,12 @@ func _addon_root() -> String:
 	var base := script.resource_path.get_base_dir()
 	if base.is_empty():
 		return ""
-	return base + "/"
+
+	# This script sits in scripts/. The ignore file is on the addon.
+	var addon:String = base.get_base_dir()
+	if addon.is_empty() or addon == base:
+		return ""
+	return addon + "/"
 
 
 func _load_ignore_file() -> void:
@@ -96,7 +101,7 @@ func _export_file(
 	if root.is_empty() or not path.begins_with(root):
 		return
 	var relative := path.trim_prefix(root)
-	if relative == "export_plugin.gd" or relative == "export_plugin.gd.uid":
+	if relative == "scripts/export_plugin.gd" or relative == "scripts/export_plugin.gd.uid":
 		skip()
 		return
 	for raw:String in _ignore_patterns:

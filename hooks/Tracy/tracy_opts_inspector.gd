@@ -2,8 +2,8 @@
 extends RefCounted
 
 ## Controls for the Tracy options resource.
-## [method TR_HookOpts.property_editor] loads this because the file is
-## [code]ui/tracy_opts_inspector.gd[/code], beside [code]tracy_opts.gd[/code].
+## [method TR_HookOpts.property_editor] loads this from the same folder as
+## [code]tracy_opts.gd[/code], and only in the editor.
 
 const _Capture = preload( "uid://c38qii7m273x0" )
 

@@ -25,10 +25,11 @@ func settings_prefix() -> String:
 
 ## Editor for [param prop_name]. Null keeps the default control.
 ##
-## The companion script is optional. It lives in the addon's [code]ui[/code]
-## folder and is named from this script: [code]tracy_opts.gd[/code] looks for
-## [code]ui/tracy_opts_inspector.gd[/code]. That file is loaded only in the
-## editor, and only once, so a nested inspector does not load it again.
+## The companion script is optional. It sits beside this script:
+## [code]tracy_opts.gd[/code] looks for [code]tracy_opts_inspector.gd[/code]
+## in the same folder. When that file is absent, the addon's [code]ui[/code]
+## folder is used. The file is loaded only in the editor, and only once,
+## so a nested inspector does not load it again.
 func property_editor( prop_name:String ) -> Object:
 	if not OS.has_feature( "editor" ):
 		return null
@@ -79,13 +80,25 @@ func _inspector_script() -> GDScript:
 
 
 func _inspector_companion( opts_path:String ) -> String:
-	var dir:String = opts_path.get_base_dir()
-	while dir.get_file() != "runner" and not dir.is_empty():
-		var parent:String = dir.get_base_dir()
-		if parent == dir:
-			break
-		dir = parent
-
-	var addon:String = dir.get_base_dir()
 	var leaf:String = opts_path.get_file().get_basename() + "_inspector.gd"
+	var beside:String = opts_path.get_base_dir().path_join( leaf )
+	if ResourceLoader.exists( beside ):
+		return beside
+
+	var addon:String = _addon_of( opts_path )
+	if addon.is_empty():
+		return ""
 	return addon.path_join( "ui" ).path_join( leaf )
+
+
+# Addon folder for a script that lives under addons/.
+func _addon_of( script_path:String ) -> String:
+	var dir:String = script_path.get_base_dir()
+	while not dir.is_empty():
+		var parent:String = dir.get_base_dir()
+		if parent.get_file() == "addons":
+			return dir
+		if parent == dir:
+			return ""
+		dir = parent
+	return ""

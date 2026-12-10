@@ -429,13 +429,18 @@ static func _scan_hook_dir( folder_path:String, depth:int, visited:Dictionary ) 
 
 ## Editor folders list [code].gd[/code]. An exported pack lists [code].gdc[/code] and [code].gd.remap[/code].
 static func _hook_script_name( file_name:String ) -> String:
+	var script_name:String = ""
 	if file_name.ends_with( ".gd.remap" ):
-		return file_name.trim_suffix( ".remap" )
-	if file_name.ends_with( ".gdc" ):
-		return file_name.trim_suffix( "c" )
-	if file_name.ends_with( ".gd" ):
-		return file_name
-	return ""
+		script_name = file_name.trim_suffix( ".remap" )
+	elif file_name.ends_with( ".gdc" ):
+		script_name = file_name.trim_suffix( "c" )
+	elif file_name.ends_with( ".gd" ):
+		script_name = file_name
+
+	# Editor companions are not hooks. A player has no EditorProperty, so loading one fails the parse.
+	if script_name.ends_with( "_inspector.gd" ):
+		return ""
+	return script_name
 
 
 static func _consider_hook( script_path:String ) -> void:
