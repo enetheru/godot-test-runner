@@ -24,6 +24,9 @@ const StrategySession = preload("uid://yfn2jm4gvf36")
 ## Level names and the output gate. [method log] and the checks both use it.
 const Log = preload( "uid://br7jtx5cntuan" )
 
+# Script errors go to the engine log. The case keeps a copy for the result.
+const _ErrorCapture = preload( "res://addons/enetheru.test-runner/runner/error_capture.gd" )
+
 # Lines kept from one case. The dock and the batch share this cap.
 const MAX_OUTPUT_LINES:int = 200
 
@@ -284,7 +287,7 @@ var used_hooks:PackedStringArray = PackedStringArray()
 ## Hook failures. [code]hook_pre[/code] and [code]hook_post[/code].
 var extra:Dictionary = {}
 
-## Result-card slot. [method _fill_card] lets each hook add controls. Null when this run has no card.
+## Result-card slot. Each hook may add controls here. Null when this run has no card.
 var card:Control
 
 ## Editor results. Called as [code](phase, line)[/code] when a phase starts or a line is stored. Empty when unused.
@@ -426,7 +429,8 @@ func attach_tree( host_tree:SceneTree ) -> void:
 	scene_tree = host_tree
 	_loop_host = false
 	_budget_timer = _bind_budget_timer( host_tree )
-	_note_main_scene()
+	# Flags.NEEDS_MAIN_SCENE can only be judged once the tree's current scene is known.
+	main_scene_started = scene_is_main( scene_tree )
 
 
 ## The script host has no tree. Its budget is the main loop's [signal iterated].
@@ -435,7 +439,19 @@ func attach_loop() -> void:
 	main_scene_started = false
 	_loop_host = true
 	_budget_timer = null
-	_listen_loop()
+	# The script host counts [signal iterated] instead of a [Timer]. A second connection would time out twice.
+	var loop:MainLoop = Engine.get_main_loop()
+	if loop == null \
+	or not loop.has_signal( &'iterated' ):
+		return
+
+	var sig:Signal = Signal( loop, &'iterated' )
+	if sig.is_connected( _on_loop_tick ):
+		return
+
+	var err:int = sig.connect( _on_loop_tick )
+	if err != OK:
+		push_error( "CaseSession.attach_loop: connect failed (%s)" % error_string( err ) )
 
 
 ## A case is either a named native class or a script that extends [TR_Case].
@@ -589,7 +605,18 @@ func TEST_OP( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> void:
 func _note_fail( msg:String ) -> void:
 	var lines:PackedStringArray = msg.split( "\n", false )
 	var head:String = lines[0] if not lines.is_empty() else msg
-	var site:String = _fail_site()
+	# First frame outside this session. [code]res://file.gd:line[/code].
+	var site:String = ""
+	var stack:Array = get_stack()
+	for frame:Dictionary in stack:
+		var source:String = str( frame.source )
+		if source.is_empty() or source.ends_with( "/case_session.gd" ) or source.ends_with( "/logging.gd" ):
+			continue
+
+		var line_no:int = frame.line
+		site = "%s:%d" % [ source, line_no ]
+		break
+
 	var shown:String = head if site.is_empty() else "%s - %s" % [ site, head ]
 	if lines.size() > 1:
 		var rest:Array[String] = []
@@ -603,20 +630,6 @@ func _note_fail( msg:String ) -> void:
 		printerr( shown )
 	else:
 		push_error( shown )
-
-
-# First frame outside this session. [code]res://file.gd:line[/code].
-func _fail_site() -> String:
-	var stack:Array = get_stack()
-	for frame:Dictionary in stack:
-		var source:String = str( frame.source )
-		if source.is_empty() or source.ends_with( "/case_session.gd" ) or source.ends_with( "/logging.gd" ):
-			continue
-
-		var line_no:int = frame.line
-		return "%s:%d" % [ source, line_no ]
-
-	return ""
 
 
 # [method TEST_EQ] must return a code and also store the miss. This writes the miss.
@@ -751,47 +764,69 @@ static func run_editor(
 	turn.arm()
 	await turn.idle
 	var row:TR_Result = session.record()
-	row.output = _cap_output( row.output )
+	# The dock and a batch share one line cap. The end of a failure has to stay visible.
+	if row.output.size() <= MAX_OUTPUT_LINES:
+		row.output = row.output.duplicate()
+	else:
+		var skip:int = row.output.size() - MAX_OUTPUT_LINES
+		var capped:Array[String] = []
+		capped.append( "… (%d earlier lines omitted)" % skip )
+		for i:int in range( skip, row.output.size() ):
+			capped.append( row.output[ i ] )
+		row.output = capped
+
 	return row
-
-
-# The dock and a batch share one line cap. The end of a failure has to stay visible.
-static func _cap_output( lines:Array[String] ) -> Array[String]:
-	if lines.size() <= MAX_OUTPUT_LINES:
-		return lines.duplicate()
-
-	var skip:int = lines.size() - MAX_OUTPUT_LINES
-	var capped:Array[String] = []
-	capped.append( "… (%d earlier lines omitted)" % skip )
-	for i:int in range( skip, lines.size() ):
-		capped.append( lines[ i ] )
-
-	return capped
 
 
 ## Starts the case. [signal finished] fires when the case has left, including an early return.
 ## This call does not await the hooks or the body.
 func run( case:TR_Case ) -> void:
-	_run_case( case )
-
-
-# This function returns before any hook suspends, so a hook is not its child. The body is a later call.
-func _run_case( case:TR_Case ) -> void:
+	# This function returns before any hook suspends, so a hook is not its child. The body is a later call.
 	_live_case = self
 	_body = case
 	if not _open( case ):
 		_emit_finished()
 		return
 
-	if not _install_hooks():
+	# A missing hook the case asked for fails the run. An optional hook that declines does not.
+	var forced:PackedStringArray = hook_paths.duplicate()
+	var optional:PackedStringArray = PackedStringArray()
+	if load_listed_hooks:
+		optional = TR_Opts.hook_paths()
+	var seen:Dictionary = {}
+	for hook:TR_Hook in hooks:
+		var scr:Script = hook.get_script()
+		if scr != null and not scr.resource_path.is_empty():
+			seen[ scr.resource_path ] = true
+
+	var err:String = _load_hook_paths( seen, forced, true )
+	if err.is_empty():
+		err = _load_hook_paths( seen, optional, false )
+	if not err.is_empty():
+		status = Status.FAIL
+		runcode = FAILED
+		_note( "hook failed to load %s" % err )
+		_close()
+		_release_hooks()
 		_emit_finished()
 		return
 
-	_configure_case( case )
+	# The case sets its budget and may append hooks. That step must finish before any hook runs.
+	# Void, and not awaited. An override that awaits is outside this step.
+	case._configure()
 	for hook:TR_Hook in hooks:
 		hook._bind_host( self )
-	_prepare_budget()
-	_arm_errors()
+
+	# The timer exists before pre. Each phase starts its own wait.
+	budget_s = maxf( budget_s, 0.001 )
+	_pause_budget()
+	if _budget_timer != null:
+		_budget_timer.wait_time = budget_s
+		_budget_timer.start()
+
+	# Script errors go to the engine log. Keep a copy on this case.
+	_errors = _ErrorCapture.new()
+	OS.add_logger( _errors )
 	rec( "begin %s" % case_path )
 	_process_phases.call_deferred()
 
@@ -866,45 +901,24 @@ static func read_expect_phase( child:Dictionary ) -> int:
 	return -1
 
 
-const _ErrorCapture = preload( "res://addons/enetheru.test-runner/runner/error_capture.gd" )
-
-
-func _arm_errors() -> void:
-	# Script errors go to the engine log. Keep a copy on this case.
-	_errors = _ErrorCapture.new()
-	OS.add_logger( _errors )
-
-
-func _take_errors() -> void:
-	if _errors == null:
-		return
-
-	OS.remove_logger( _errors )
-	var capture:Object = _errors
-	_errors = null
-	var stored:Variant = capture.get( &"lines" )
-	if not stored is Array:
-		return
-
-	for line:Variant in stored:
-		output.append( str( line ) )
-
-
 ## Fields the hosts share.
 func record() -> TR_Result:
-	_take_errors()
+	# Captured script errors belong on the result. The logger does not outlive the case.
+	if _errors != null:
+		OS.remove_logger( _errors )
+		var capture:Object = _errors
+		_errors = null
+		var stored:Variant = capture.get( &"lines" )
+		if stored is Array:
+			for line:Variant in stored:
+				output.append( str( line ) )
+
 	var row:TR_Result = TR_Result.from_run(
 			status, runcode, host, launch, hint, case_path,
 			output, sections, extra, reason )
 	row.phase = status_phase
-	row.phases = _phase_rows()
-	row.hooks = used_hooks.duplicate()
-	return row
-
-
-# One row per phase that started. Order is [enum Phase].
-func _phase_rows() -> Array:
-	var rows:Array = []
+	# One row per phase that started. Order is [enum Phase].
+	var phases:Array = []
 	for phase:int in Phase.values():
 		if phase >= _phase_started.size() or not _phase_started[ phase ]:
 			continue
@@ -916,12 +930,14 @@ func _phase_rows() -> Array:
 		var code:int = OK
 		if phase < _phase_err.size():
 			code = _phase_err[ phase ]
-		rows.append( {
+		phases.append( {
 			&"name": name,
 			&"duration": duration,
 			&"code": code,
 		} )
-	return rows
+	row.phases = phases
+	row.hooks = used_hooks.duplicate()
+	return row
 
 #endregion Run
 
@@ -1091,85 +1107,62 @@ static func _needs_window( path:String, cache:Dictionary ) -> bool:
 			return flag
 
 	cache[ key ] = false
-	var window:bool = _read_window( key, cache )
+	# A folder is one executable, so one child that needs a window opens it for that launch.
+	var window:bool = false
+	if key.ends_with( ".gd" ):
+		# The bit lives on the case. A strategy keeps it on a child, so the child has to be read too.
+		if ResourceLoader.exists( key ):
+			var loaded:Resource = load( key )
+			if loaded is Script:
+				var scr:Script = loaded
+				if is_case_script( scr ):
+					window = (script_features( scr ) & TR_Case.Flags.NEEDS_WINDOW) != 0
+				elif StrategySession.is_strategy_script( scr ):
+					# A strategy this process cannot construct may still hold a window case. Open a window rather than refuse that case later.
+					if loaded is GDScript:
+						var gd:GDScript = loaded
+						if not gd.can_instantiate():
+							window = true
+						else:
+							var made:Variant = gd.new()
+							if made is TR_Strategy:
+								var body:TR_Strategy = made
+								for item:Variant in body._children():
+									if not item is Dictionary:
+										continue
+
+									var child:Dictionary = item
+									var body_case:Variant = child.get( &"case" )
+									if body_case is TR_Case:
+										var case_body:TR_Case = body_case
+										var case_scr:Script = case_body.get_script()
+										if case_scr != null and (script_features( case_scr ) & TR_Case.Flags.NEEDS_WINDOW) != 0:
+											window = true
+											break
+
+									var child_path:Variant = child.get( &"path" )
+									if child_path is String:
+										var next:String = child_path
+										if _needs_window( next, cache ):
+											window = true
+											break
+	elif StrategySession.is_dir( key ):
+		for file_name:String in StrategySession.row_files( key ):
+			if _needs_window( key.path_join( file_name ), cache ):
+				window = true
+				break
+
+		if not window:
+			for dir_name:String in DirAccess.get_directories_at( key ):
+				if dir_name.begins_with( "." ):
+					continue
+
+				if _needs_window( key.path_join( dir_name ), cache ):
+					window = true
+					break
+
 	cache[ key ] = window
 	return window
-
-
-# A folder is one executable, so one child that needs a window opens it for that launch.
-static func _read_window( path:String, cache:Dictionary ) -> bool:
-	if path.ends_with( ".gd" ):
-		return _script_window( path, cache )
-
-	if not StrategySession.is_dir( path ):
-		return false
-
-	for file_name:String in StrategySession.row_files( path ):
-		if _needs_window( path.path_join( file_name ), cache ):
-			return true
-
-	for dir_name:String in DirAccess.get_directories_at( path ):
-		if dir_name.begins_with( "." ):
-			continue
-
-		if _needs_window( path.path_join( dir_name ), cache ):
-			return true
-
-	return false
-
-
-# The bit lives on the case. A strategy keeps it on a child, so the child has to be read too.
-static func _script_window( path:String, cache:Dictionary ) -> bool:
-	if not ResourceLoader.exists( path ):
-		return false
-
-	var loaded:Resource = load( path )
-	if not loaded is Script:
-		return false
-
-	var scr:Script = loaded
-	if is_case_script( scr ):
-		return (script_features( scr ) & TR_Case.Flags.NEEDS_WINDOW) != 0
-
-	if StrategySession.is_strategy_script( scr ):
-		return _strategy_window( loaded, cache )
-
-	return false
-
-
-# A strategy this process cannot construct may still hold a window case. Open a window rather than refuse that case later.
-static func _strategy_window( loaded:Resource, cache:Dictionary ) -> bool:
-	if not loaded is GDScript:
-		return false
-
-	var scr:GDScript = loaded
-	if not scr.can_instantiate():
-		return true
-
-	var made:Variant = scr.new()
-	if not made is TR_Strategy:
-		return false
-
-	var body:TR_Strategy = made
-	for item:Variant in body._children():
-		if not item is Dictionary:
-			continue
-
-		var child:Dictionary = item
-		var body_case:Variant = child.get( &"case" )
-		if body_case is TR_Case:
-			var case_body:TR_Case = body_case
-			var case_scr:Script = case_body.get_script()
-			if case_scr != null and (script_features( case_scr ) & TR_Case.Flags.NEEDS_WINDOW) != 0:
-				return true
-
-		var child_path:Variant = child.get( &"path" )
-		if child_path is String:
-			var next:String = child_path
-			if _needs_window( next, cache ):
-				return true
-
-	return false
 
 
 ## [code]BUDGET_S[/code] may be written as an int. The clock needs seconds.
@@ -1453,64 +1446,17 @@ func _prepare( script_path:String = "" ) -> void:
 	if script_path != "":
 		case_path = script_path
 	run_kind = launch_defs[ launch ].trace
-	_open_live_log()
+	# Truncate the live log at the start of this case and keep it open.
+	if _live_log != null:
+		return
 
+	var folder:String = ProjectSettings.globalize_path( "user://test_runner_results" )
+	var mk:Error = DirAccess.make_dir_recursive_absolute( folder )
+	if mk != OK and not DirAccess.dir_exists_absolute( folder ):
+		return
 
-# The case sets its budget and may append hooks. That step must finish before any hook runs.
-func _configure_case( case:TR_Case ) -> void:
-	# Void, and not awaited. An override that awaits is outside this step.
-	case._configure()
-
-
-# A missing hook the case asked for fails the run. An optional hook that declines does not.
-func _install_hooks() -> bool:
-	var forced:PackedStringArray = hook_paths.duplicate()
-	var optional:PackedStringArray = PackedStringArray()
-	if load_listed_hooks:
-		optional = TR_Opts.hook_paths()
-	var seen:Dictionary = {}
-	for hook:TR_Hook in hooks:
-		var scr:Script = hook.get_script()
-		if scr != null and not scr.resource_path.is_empty():
-			seen[ scr.resource_path ] = true
-
-	var err:String = _load_hook_paths( seen, forced, true )
-	if err.is_empty():
-		err = _load_hook_paths( seen, optional, false )
-	if not err.is_empty():
-		status = Status.FAIL
-		runcode = FAILED
-		_note( "hook failed to load %s" % err )
-		_close()
-		_release_hooks()
-		return false
-
-	return true
-
-
-# Load [param script_path]. An empty string means the hook declined.
-# Any other string is why it failed. A [TR_Hook] is the instance.
-func _spawn_hook( script_path:String, forced:bool ) -> Variant:
-	var gd:GDScript = TR_Opts.script_for( script_path )
-	if gd != null:
-		return _hook_from_script( gd, forced )
-	if not forced:
-		return "missing"
-	if not ResourceLoader.exists( script_path ):
-		return "missing"
-	return _spawn_outside( script_path )
-
-
-# A case constant names a script the scan did not keep.
-func _spawn_outside( script_path:String ) -> Variant:
-	var loaded:Resource = load( script_path )
-	if not loaded is GDScript:
-		return "not a script"
-
-	var gd:GDScript = loaded
-	if not gd.can_instantiate():
-		return "cannot instantiate"
-	return _hook_from_script( gd, true )
+	_live_log = FileAccess.open( live_log_file(), FileAccess.WRITE )
+	_live_write( "open %s" % case_path )
 
 
 # Only a [TR_Hook] belongs on the list. An optional hook may decline without failing the run.
@@ -1536,7 +1482,28 @@ func _load_hook_paths( seen:Dictionary, paths:PackedStringArray, forced:bool ) -
 		and hook_skip.has( path ):
 			continue
 
-		var made:Variant = _spawn_hook( path, forced )
+		# Load [param path]. An empty string means the hook declined.
+		# Any other string is why it failed. A [TR_Hook] is the instance.
+		var gd:GDScript = TR_Opts.script_for( path )
+		var made:Variant = null
+		if gd != null:
+			made = _hook_from_script( gd, forced )
+		elif not forced:
+			made = "missing"
+		elif not ResourceLoader.exists( path ):
+			made = "missing"
+		else:
+			# A case constant names a script the scan did not keep.
+			var loaded:Resource = load( path )
+			if not loaded is GDScript:
+				made = "not a script"
+			else:
+				var outside:GDScript = loaded
+				if not outside.can_instantiate():
+					made = "cannot instantiate"
+				else:
+					made = _hook_from_script( outside, true )
+
 		if made is String:
 			var why:String = made
 			if why.is_empty():
@@ -1583,55 +1550,6 @@ func _bind_budget_timer( host_tree:SceneTree ) -> Timer:
 		push_error( "CaseSession._bind_budget_timer: connect failed (%s)" % error_string( err ) )
 	host_tree.root.add_child( made )
 	return made
-
-
-# The script host counts [signal iterated] instead of a [Timer]. A second connection would time out twice.
-func _listen_loop() -> void:
-	var loop:MainLoop = Engine.get_main_loop()
-	if loop == null \
-	or not loop.has_signal( &'iterated' ):
-		return
-
-	var sig:Signal = Signal( loop, &'iterated' )
-	if sig.is_connected( _on_loop_tick ):
-		return
-
-	var err:int = sig.connect( _on_loop_tick )
-	if err != OK:
-		push_error( "CaseSession._listen_loop: connect failed (%s)" % error_string( err ) )
-
-
-# The timer exists before pre. Each phase starts its own wait.
-func _prepare_budget() -> void:
-	budget_s = maxf( budget_s, 0.001 )
-	_pause_budget()
-	if _budget_timer == null:
-		return
-
-	_budget_timer.wait_time = budget_s
-	_budget_timer.start()
-
-
-# One full budget for this phase. The previous phase does not spend it.
-func _arm_phase_budget( phase:int, phase_name:String ) -> void:
-	var seconds:float = budget_s
-	if phase_budget.has( phase ):
-		var found:Variant = phase_budget[ phase ]
-		if found is int:
-			var whole:int = found
-			seconds = float( whole )
-		elif found is float:
-			seconds = found
-
-	seconds = maxf( seconds, 0.001 )
-	rec_dbg( "budget %s %.3f" % [ phase_name, seconds ] )
-	if is_instance_valid( _budget_timer ):
-		_budget_timer.paused = false
-		_budget_timer.wait_time = seconds
-		_budget_timer.start()
-		return
-
-	_loop_deadline_msec = Time.get_ticks_msec() + int( seconds * 1000.0 )
 
 
 func _pause_budget() -> void:
@@ -1685,7 +1603,25 @@ func _process_phases() -> void:
 			harness_mark_msec = Time.get_ticks_msec()
 
 		_open_phase = phase
-		_arm_phase_budget( phase, phase_name )
+		# One full budget for this phase. The previous phase does not spend it.
+		var seconds:float = budget_s
+		if phase_budget.has( phase ):
+			var found:Variant = phase_budget[ phase ]
+			if found is int:
+				var whole:int = found
+				seconds = float( whole )
+			elif found is float:
+				seconds = found
+
+		seconds = maxf( seconds, 0.001 )
+		rec_dbg( "budget %s %.3f" % [ phase_name, seconds ] )
+		if is_instance_valid( _budget_timer ):
+			_budget_timer.paused = false
+			_budget_timer.wait_time = seconds
+			_budget_timer.start()
+		else:
+			_loop_deadline_msec = Time.get_ticks_msec() + int( seconds * 1000.0 )
+
 		# The body starts as a pass. A check can fail it, and that fail outranks the return.
 		if phase == Phase.RUN and status == Status.UNKNOWN:
 			runcode = OK
@@ -1694,7 +1630,25 @@ func _process_phases() -> void:
 		# call_deferred would run the body inside the message-queue flush.
 		# The editor progress dialog refuses to open there.
 		if Engine.is_editor_hint() and not OS.has_feature( "headless" ):
-			_phase_err[ phase ] = await _run_phase( phase )
+			# Start the phase on this stack. Cancel still releases the wait through [signal _phase_ended].
+			var got:Array[int] = []
+			var take := func( code:int ) -> void:
+				got.append( code )
+			var bind_err:int = _phase_ended.connect( take, CONNECT_ONE_SHOT )
+			if bind_err != OK:
+				push_error( "CaseSession._process_phases: connect failed (%s)" % error_string( bind_err ) )
+
+			# Not awaited: cancel emits [signal _phase_ended] while the body is still suspended.
+			@warning_ignore( "missing_await" )
+			@warning_ignore( "return_value_discarded" )
+			_begin_phase( phase )
+			if got.is_empty():
+				await _phase_ended
+
+			if got.is_empty():
+				_phase_err[ phase ] = _phase_code
+			else:
+				_phase_err[ phase ] = got[ 0 ]
 		else:
 			_begin_phase.call_deferred( phase )
 			_phase_err[ phase ] = await _phase_ended
@@ -1740,28 +1694,6 @@ func _process_phases() -> void:
 
 	# Post finishes itself when its hooks return. A timeout ends the phase and still has to finish the case.
 	_emit_finished()
-
-
-# Start the phase on this stack. Cancel still releases the wait through [signal _phase_ended].
-func _run_phase( which:int ) -> int:
-	var got:Array[int] = []
-	var take := func( code:int ) -> void:
-		got.append( code )
-	var bind_err:int = _phase_ended.connect( take, CONNECT_ONE_SHOT )
-	if bind_err != OK:
-		push_error( "CaseSession._run_phase: connect failed (%s)" % error_string( bind_err ) )
-
-	# Not awaited: cancel emits [signal _phase_ended] while the body is still suspended.
-	@warning_ignore( "missing_await" )
-	@warning_ignore( "return_value_discarded" )
-	_begin_phase( which )
-	if got.is_empty():
-		await _phase_ended
-
-	if got.is_empty():
-		return _phase_code
-
-	return got[ 0 ]
 
 
 func _begin_phase( which:int ) -> int:
@@ -1822,7 +1754,16 @@ func _emit_finished() -> void:
 	if _left:
 		return
 
-	_fail_for_assert()
+	# The captured assertion is the failure. A pass return from the aborted function is 0.
+	if _errors != null:
+		var capture:Object = _errors
+		var hit:Variant = capture.get( &"asserted" )
+		if hit is bool and hit:
+			if runcode == OK:
+				runcode = FAILED
+			if status == Status.PASS or status == Status.UNKNOWN:
+				status = Status.FAIL
+
 	_close_live_log()
 	_left = true
 	if _live_case == self:
@@ -1831,22 +1772,6 @@ func _emit_finished() -> void:
 	_close()
 	_release_hooks()
 	finished.emit()
-
-
-# The captured assertion is the failure. A pass return from the aborted function is 0.
-func _fail_for_assert() -> void:
-	if _errors == null:
-		return
-
-	var capture:Object = _errors
-	var hit:Variant = capture.get( &"asserted" )
-	if not hit is bool or not hit:
-		return
-
-	if runcode == OK:
-		runcode = FAILED
-	if status == Status.PASS or status == Status.UNKNOWN:
-		status = Status.FAIL
 
 #endregion Phases
 
@@ -1919,23 +1844,7 @@ func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> int:
 
 # A hook may hold this session. Sections and the card are taken first, then both sides of that link are dropped.
 func _release_hooks() -> void:
-	_collect_sections()
-	used_hooks = PackedStringArray()
-	for hook:TR_Hook in hooks:
-		var scr:Script = hook.get_script()
-		if scr != null and scr.resource_path != "":
-			var _added:bool = used_hooks.append( scr.resource_path )
-	_fill_card()
-	# A hook may hold this session. Dropping both sides breaks that cycle.
-	for hook:TR_Hook in hooks:
-		hook.release()
-	hooks = []
-	_live_hooks = []
-	card = null
-
-
-# Copy each hook block before [method TR_Hook.release] drops the owner.
-func _collect_sections() -> void:
+	# Copy each hook block before [method TR_Hook.release] drops the owner.
 	for hook:TR_Hook in hooks:
 		var got:Variant = hook._section()
 		if not got is Dictionary:
@@ -1951,17 +1860,26 @@ func _collect_sections() -> void:
 			block[ &"trace" ] = trace
 		sections.append( block )
 
-
-# Each hook may add controls to [member card]. An empty slot stays hidden.
-func _fill_card() -> void:
-	if card == null \
-	or not is_instance_valid( card ):
-		return
-
+	used_hooks = PackedStringArray()
 	for hook:TR_Hook in hooks:
-		hook._card( card )
+		var scr:Script = hook.get_script()
+		if scr != null and scr.resource_path != "":
+			var _added:bool = used_hooks.append( scr.resource_path )
 
-	card.visible = card.get_child_count() > 0
+	# Each hook may add controls to [member card]. An empty slot stays hidden.
+	if card != null \
+	and is_instance_valid( card ):
+		for hook:TR_Hook in hooks:
+			hook._card( card )
+
+		card.visible = card.get_child_count() > 0
+
+	# A hook may hold this session. Dropping both sides breaks that cycle.
+	for hook:TR_Hook in hooks:
+		hook.release()
+	hooks = []
+	_live_hooks = []
+	card = null
 
 #endregion Hooks
 
@@ -2030,20 +1948,6 @@ func _close() -> void:
 	_close_live_log()
 
 
-# Truncate the live log at the start of this case and keep it open.
-func _open_live_log() -> void:
-	if _live_log != null:
-		return
-
-	var folder:String = ProjectSettings.globalize_path( "user://test_runner_results" )
-	var mk:Error = DirAccess.make_dir_recursive_absolute( folder )
-	if mk != OK and not DirAccess.dir_exists_absolute( folder ):
-		return
-
-	_live_log = FileAccess.open( live_log_file(), FileAccess.WRITE )
-	_live_write( "open %s" % case_path )
-
-
 func _live_write( text:String ) -> void:
 	if _live_log == null:
 		return
@@ -2061,11 +1965,6 @@ func _close_live_log() -> void:
 
 	_live_log.close()
 	_live_log = null
-
-
-# Flags.NEEDS_MAIN_SCENE can only be judged once the tree's current scene is known.
-func _note_main_scene() -> void:
-	main_scene_started = scene_is_main( scene_tree )
 
 
 ## True when [param host_tree] is showing the project main scene.
