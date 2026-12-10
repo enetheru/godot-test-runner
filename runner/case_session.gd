@@ -1650,21 +1650,6 @@ func                        __Phases_________________              ()->void:pass
 # │|_| |_||_\__,_/__/\___/__/
 # ╰───────────────────────────
 
-# The open result draws this phase before the body, and the lines after it.
-# The budget clock is paused so the frame is not part of the timeout.
-func _paint_progress() -> void:
-	if not noted.is_valid() or OS.has_feature( "headless" ) or scene_tree == null:
-		return
-
-	var clock:bool = is_instance_valid( _budget_timer ) and not _budget_timer.paused
-	if clock:
-		_budget_timer.paused = true
-
-	await scene_tree.process_frame
-	if clock and is_instance_valid( _budget_timer ):
-		_budget_timer.paused = false
-
-
 # [member noted] fills the open result. An empty phase is a log line. An empty line is a phase name.
 func _tell( phase_name:String, line:String ) -> void:
 	if noted.is_valid():
@@ -1695,7 +1680,6 @@ func _process_phases() -> void:
 		var phase_name:String = str( phase_key ) if phase_key != null else ""
 		rec( "Phase: %s" % phase_name )
 		_tell( phase_name, "" )
-		await _paint_progress()
 
 		if phase == Phase.SETUP:
 			harness_mark_msec = Time.get_ticks_msec()
@@ -1721,7 +1705,6 @@ func _process_phases() -> void:
 			str( Status.find_key( _phase_err[ phase ] ) ),
 		] ) )
 		_pause_budget()
-		await _paint_progress()
 
 		match phase:
 			Phase.SETUP:
