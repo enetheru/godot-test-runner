@@ -151,6 +151,12 @@ var _loop_deadline_msec:int = 0
 # Open from the first line of the case. A crash leaves this file on disk.
 var _live_log:FileAccess
 
+# Ceiling taken at run().
+var _log_mask:int = Log.Level.NOTICE
+
+# Level rec() writes. Zero skips the line. Assign this before a line that is not the current level.
+var _lvl:int = 0
+
 # The case the service stops from halt. One editor case runs at a time.
 static var _live_case:CaseSession
 
@@ -322,8 +328,10 @@ func _on_clock() -> void:
 	if _left or not _phase_open:
 		return
 
-	var phase_name:String = str( Phase.find_key( _open_phase ) )
-	rec_dbg( "clock %s" % phase_name )
+	_lvl = Log.Level.DEBUG if (_log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0 else 0
+	if _lvl != 0:
+		var phase_name:String = str( Phase.find_key( _open_phase ) )
+		rec( "clock %s" % phase_name )
 	if status == Status.UNKNOWN or status == Status.PASS:
 		status = Status.TIMEOUT
 		status_phase = _open_phase
@@ -368,7 +376,6 @@ func _on_pre_done( code:Error, hook:TR_Hook ) -> void:
 		_note( "hooks._pre() failed" )
 
 	_hooks_ended.emit( _hooks_code )
-
 
 
 # The session must not drop a hook that is still in post. A failed post fails a run that was passing.
@@ -482,6 +489,7 @@ func instantiate( scr:Script ) -> TR_Case:
 
 #endregion Host
 
+
 #region Checks - A miss fails the run and stores a line.
 #MARK: Checks
 func                        __Checks_________________              ()->void:pass
@@ -503,7 +511,9 @@ func check( ok:bool, label:String ) -> void:
 ## True when [param want_v] and [param got_v] match. A miss fails the run.
 ## Returns [constant OK] or [constant FAILED].
 func TEST_EQ_RET( want_v:Variant, got_v:Variant, desc:String = "" ) -> int:
-	rec_dbg( "TEST_EQ_RET(want:'%s' == got:'%s'): %s" % [want_v, got_v, desc] )
+	_lvl = Log.Level.DEBUG if (_log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0 else 0
+	if _lvl != 0:
+		rec( "TEST_EQ_RET(want:'%s' == got:'%s'): %s" % [want_v, got_v, desc] )
 	if _test_eq( want_v, got_v, desc ):
 		return OK
 
@@ -513,7 +523,9 @@ func TEST_EQ_RET( want_v:Variant, got_v:Variant, desc:String = "" ) -> int:
 
 ## True when [param want_v] and [param got_v] match. A miss fails the run.
 func TEST_EQ( want_v:Variant, got_v:Variant, desc:String = "" ) -> void:
-	rec_dbg( "TEST_EQ(want:'%s' == got:'%s'): %s" % [want_v, got_v, desc] )
+	_lvl = Log.Level.DEBUG if (_log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0 else 0
+	if _lvl != 0:
+		rec( "TEST_EQ(want:'%s' == got:'%s'): %s" % [want_v, got_v, desc] )
 	if _test_eq( want_v, got_v, desc ):
 		return
 
@@ -523,7 +535,9 @@ func TEST_EQ( want_v:Variant, got_v:Variant, desc:String = "" ) -> void:
 ## True when [param want_v] and [param got_v] are approximately equal.
 ## Returns [constant OK] or [constant FAILED].
 func TEST_APPROX_RET( want_v:float, got_v:float, desc:String = "" ) -> int:
-	rec_dbg( "TEST_APPROX_RET(want:'%s' ~= got:'%s'): %s" % [want_v, got_v, desc] )
+	_lvl = Log.Level.DEBUG if (_log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0 else 0
+	if _lvl != 0:
+		rec( "TEST_APPROX_RET(want:'%s' ~= got:'%s'): %s" % [want_v, got_v, desc] )
 	if _test_approx( want_v, got_v, desc ):
 		return OK
 
@@ -533,7 +547,9 @@ func TEST_APPROX_RET( want_v:float, got_v:float, desc:String = "" ) -> int:
 
 ## True when [param want_v] and [param got_v] are approximately equal.
 func TEST_APPROX( want_v:float, got_v:float, desc:String = "" ) -> void:
-	rec_dbg( "TEST_APPROX(want:'%s' ~= got:'%s'): %s" % [want_v, got_v, desc] )
+	_lvl = Log.Level.DEBUG if (_log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0 else 0
+	if _lvl != 0:
+		rec( "TEST_APPROX(want:'%s' ~= got:'%s'): %s" % [want_v, got_v, desc] )
 	if _test_approx( want_v, got_v, desc ):
 		return
 
@@ -543,7 +559,9 @@ func TEST_APPROX( want_v:float, got_v:float, desc:String = "" ) -> void:
 ## True when [param value] is truthy. A miss fails the run.
 ## Returns [constant OK] or [constant FAILED].
 func TEST_TRUE_RET( value:Variant, desc:String = "" ) -> int:
-	rec_dbg( "TEST_TRUE_RET('%s'): %s" % [value, desc] )
+	_lvl = Log.Level.DEBUG if (_log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0 else 0
+	if _lvl != 0:
+		rec( "TEST_TRUE_RET('%s'): %s" % [value, desc] )
 	if _test_true( value, desc ):
 		return OK
 
@@ -553,7 +571,9 @@ func TEST_TRUE_RET( value:Variant, desc:String = "" ) -> int:
 
 ## True when [param value] is truthy. A miss fails the run.
 func TEST_TRUE( value:Variant, desc:String = "" ) -> void:
-	rec_dbg( "TEST_TRUE('%s'): %s" % [value, desc] )
+	_lvl = Log.Level.DEBUG if (_log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0 else 0
+	if _lvl != 0:
+		rec( "TEST_TRUE('%s'): %s" % [value, desc] )
 	if _test_true( value, desc ):
 		return
 
@@ -563,7 +583,9 @@ func TEST_TRUE( value:Variant, desc:String = "" ) -> void:
 ## True when [param value] is falsy. A miss fails the run.
 ## Returns [constant OK] or [constant FAILED].
 func TEST_FALSE_RET( value:Variant, desc:String = "" ) -> int:
-	rec_dbg( "TEST_FALSE_RET('%s'): %s" % [value, desc] )
+	_lvl = Log.Level.DEBUG if (_log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0 else 0
+	if _lvl != 0:
+		rec( "TEST_FALSE_RET('%s'): %s" % [value, desc] )
 	if _test_false( value, desc ):
 		return OK
 
@@ -573,7 +595,9 @@ func TEST_FALSE_RET( value:Variant, desc:String = "" ) -> int:
 
 ## True when [param value] is falsy. A miss fails the run.
 func TEST_FALSE( value:Variant, desc:String = "" ) -> void:
-	rec_dbg( "TEST_FALSE('%s'): %s" % [value, desc] )
+	_lvl = Log.Level.DEBUG if (_log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0 else 0
+	if _lvl != 0:
+		rec( "TEST_FALSE('%s'): %s" % [value, desc] )
 	if _test_false( value, desc ):
 		return
 
@@ -583,7 +607,9 @@ func TEST_FALSE( value:Variant, desc:String = "" ) -> void:
 ## True when [param val1] [param op] [param val2] holds. [param op] is a [enum Variant.Operator].
 ## Returns [constant OK] or [constant FAILED].
 func TEST_OP_RET( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> int:
-	rec_dbg( "TEST_OP_RET('%s', %s, '%s'): %s" % [val1, op_string[op], val2, desc] )
+	_lvl = Log.Level.DEBUG if (_log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0 else 0
+	if _lvl != 0:
+		rec( "TEST_OP_RET('%s', %s, '%s'): %s" % [val1, op_string[op], val2, desc] )
 	if _test_op( val1, op, val2, desc ):
 		return OK
 
@@ -593,7 +619,9 @@ func TEST_OP_RET( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> int:
 
 ## True when [param val1] [param op] [param val2] holds. [param op] is a [enum Variant.Operator].
 func TEST_OP( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> void:
-	rec_dbg( "TEST_OP('%s', %s, '%s'): %s" % [val1, op_string[op], val2, desc] )
+	_lvl = Log.Level.DEBUG if (_log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0 else 0
+	if _lvl != 0:
+		rec( "TEST_OP('%s', %s, '%s'): %s" % [val1, op_string[op], val2, desc] )
 	if _test_op( val1, op, val2, desc ):
 		return
 
@@ -710,6 +738,7 @@ func _test_op( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> bool:
 
 #endregion Checks
 
+
 #region Run - Run the case. A sync host refuses an await.
 #MARK: Run
 func                        __Run____________________              ()->void:pass
@@ -781,6 +810,10 @@ static func run_editor(
 ## Starts the case. [signal finished] fires when the case has left, including an early return.
 ## This call does not await the hooks or the body.
 func run( case:TR_Case ) -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	_log_mask = opts.lvl if opts != null else Log.Level.NOTICE
+	_lvl = Log.Level.NOTICE if (_log_mask & Log.Level.EXCLUSIVE_NOTICE) != 0 else 0
+
 	# This function returns before any hook suspends, so a hook is not its child. The body is a later call.
 	_live_case = self
 	_body = case
@@ -827,7 +860,8 @@ func run( case:TR_Case ) -> void:
 	# Script errors go to the engine log. Keep a copy on this case.
 	_errors = _ErrorCapture.new()
 	OS.add_logger( _errors )
-	rec( "begin %s" % case_path )
+	if _lvl != 0:
+		rec( "begin %s" % case_path )
 	_process_phases.call_deferred()
 
 
@@ -1559,6 +1593,7 @@ func _pause_budget() -> void:
 
 #endregion Open
 
+
 #region Phases
 #MARK: Phases
 func                        __Phases_________________              ()->void:pass
@@ -1588,6 +1623,10 @@ func _process_phases() -> void:
 	_phase_msec.fill(0.0)
 	_phase_err.fill(OK)
 
+	# The exclusive bit is the one allows() would test. A miss skips the format and the call.
+	var note_phase:bool = (_log_mask & Log.Level.EXCLUSIVE_NOTICE) != 0
+	var note_debug:bool = (_log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0
+
 	# Each phase starts a fresh budget, including pre and post.
 	for phase:Phase in Phase.values():
 		if _left:
@@ -1596,7 +1635,8 @@ func _process_phases() -> void:
 		_phase_started[phase] = true
 		var phase_key:Variant = Phase.find_key( phase )
 		var phase_name:String = str( phase_key ) if phase_key != null else ""
-		rec( "Phase: %s" % phase_name )
+		if note_phase:
+			rec( "Phase: %s" % phase_name )
 		_tell( phase_name, "" )
 
 		if phase == Phase.SETUP:
@@ -1614,7 +1654,8 @@ func _process_phases() -> void:
 				seconds = found
 
 		seconds = maxf( seconds, 0.001 )
-		rec_dbg( "budget %s %.3f" % [ phase_name, seconds ] )
+		if note_debug:
+			rec( "budget %s %.3f" % [ phase_name, seconds ], Log.Level.DEBUG )
 		if is_instance_valid( _budget_timer ):
 			_budget_timer.paused = false
 			_budget_timer.wait_time = seconds
@@ -1653,11 +1694,12 @@ func _process_phases() -> void:
 			_begin_phase.call_deferred( phase )
 			_phase_err[ phase ] = await _phase_ended
 		_phase_msec[phase] = ( Time.get_ticks_msec() - phase_ms ) / 1000.0
-		rec( "".join( [
-			phase_name,
-			": ",
-			str( Status.find_key( _phase_err[ phase ] ) ),
-		] ) )
+		if note_phase:
+			rec( "".join( [
+				phase_name,
+				": ",
+				str( Status.find_key( _phase_err[ phase ] ) ),
+			] ) )
 		_pause_budget()
 
 		match phase:
@@ -1788,6 +1830,7 @@ func                        __Hooks__________________              ()->void:pass
 # The hook is not awaited, so its work is not joined under the case.
 # [signal TR_Hook.done] is connected first so a hook that returns immediately is still counted.
 func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> int:
+	var note_debug:bool = (_log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0
 	var on_done:Callable
 	match phase:
 		Phase.PRE:
@@ -1795,7 +1838,8 @@ func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> int:
 			_hook_failed = false
 			_hooks_code = OK
 			if hooks.is_empty():
-				rec_dbg( "hooks PRE 0" )
+				if note_debug:
+					rec( "hooks PRE 0", Log.Level.DEBUG )
 				return OK
 			on_done = _on_pre_done
 		Phase.SETUP: pass
@@ -1810,13 +1854,15 @@ func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> int:
 			if _stopped \
 			or status == Status.TIMEOUT \
 			or _live_hooks.is_empty():
-				rec_dbg( "hooks post skip" )
+				if note_debug:
+					rec( "hooks post skip", Log.Level.DEBUG )
 				_emit_finished()
 				return OK
 			on_done = _on_post_done
 
 	_hooks_left = pending.size()
-	rec_dbg( "hooks %s %d" % [ str( Phase.find_key( phase ) ), _hooks_left ] )
+	if note_debug:
+		rec( "hooks %s %d" % [ str( Phase.find_key( phase ) ), _hooks_left ], Log.Level.DEBUG )
 	var started:Array[TR_Hook] = []
 	for hook:TR_Hook in pending:
 		var err:int = hook.done.connect( on_done.bind( hook ), CONNECT_ONE_SHOT )
@@ -1893,43 +1939,14 @@ func                        __Record_________________              ()->void:pass
 # │|_|_\___\__\___/_| \__,_|
 # ╰──────────────────────────
 
-func rec_crt( msg:String ) -> void:
-	rec( msg, Log.Level.CRITICAL )
-
-
-func rec_err( msg:String ) -> void:
-	rec( msg, Log.Level.ERROR )
-
-
-func rec_wrn( msg:String ) -> void:
-	rec( msg, Log.Level.WARNING )
-
-
-## Write [param text] when [param level] is inside the options ceiling.
-## That line is collected on [member output]. A quieter line is dropped.
+## Store [param text] at [param level]. The caller already tested the ceiling taken at [method run].
+## That line is collected on [member output].
 func rec( text:String, level:int = Log.Level.NOTICE ) -> void:
-	var opts:TR_Opts = TR_Opts.shared() # FIXME, cache this value
-	var mask:int = opts.lvl if opts != null else Log.Level.NOTICE
-	if not Log.allows( mask, level ):
-		return
-
 	# The case keeps the line. Passing this session makes the logger append a second copy.
 	Log.lvl( level, text )
 	output.append( text )
 	_live_write( text )
 	_tell( "", text )
-
-
-func rec_inf( msg:String ) -> void:
-	rec( msg, Log.Level.INFO )
-
-
-func rec_dbg( msg:String ) -> void:
-	rec( msg, Log.Level.DEBUG )
-
-
-func rec_trc( msg:String ) -> void:
-	rec( msg, Log.Level.TRACE )
 
 
 # A stored line has to reach the report and the hooks. A capture hook may be tracing it.

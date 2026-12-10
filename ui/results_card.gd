@@ -442,8 +442,6 @@ func _paint_header() -> void:
 		_label.mouse_default_cursor_shape = Control.CURSOR_ARROW
 
 
-
-
 # Wrapping is on and fit_content is off, so a long line is not a minimum width.
 # The height is measured from the width the card was actually given.
 # The block itself does not scroll. The result list scrolls the whole card.
@@ -534,37 +532,59 @@ func _latest_run() -> Run:
 
 
 # Status text and the rerun icon already have controls. A new row or a new child builds the grid.
+# One read of each launch fills the shape check and the buttons.
 func _paint_sheet() -> void:
-	if not _same_shape():
+	var count:int = _kind_order.size()
+	var shown:Array[Run] = []
+	var running:Array[bool] = []
+	@warning_ignore("return_value_discarded")
+	shown.resize( count )
+	@warning_ignore("return_value_discarded")
+	running.resize( count )
+	for row_index:int in count:
+		var runs:Array[Run] = _runs_for( _kind_order[ row_index ] )
+		var current:Run = null
+		var open:bool = false
+		for run:Run in runs:
+			current = run
+			if run.running:
+				open = true
+		shown[ row_index ] = current
+		running[ row_index ] = open
+
+	if not _same_shape( shown ):
 		_rebuild()
 		return
 
-	for row_index:int in _kind_order.size():
-		var kind_id:int = _kind_order[ row_index ]
+	for row_index:int in count:
 		var launch_row:Control = _launch_rows[ row_index ]
-		var run:Run = _current_run( kind_id )
+		var run:Run = shown[ row_index ]
 		var status_button:Button = launch_row.get_node_or_null( "Status" ) as Button
 		if status_button != null and run != null:
 			status_button.text = run.cell_text()
 		var rerun:Button = launch_row.get_node_or_null( "Rerun" ) as Button
 		if rerun != null:
-			_set_rerun( rerun, kind_id )
+			_set_rerun( rerun, running[ row_index ] )
 
 	_match_widths()
 	_layout_sheet()
 
 
 # The buttons on screen are the launch rows and the child cells for these runs.
-func _same_shape() -> bool:
-	if not _sheet_built or _launch_rows.size() != _kind_order.size() or _cell_rows.size() != _kind_order.size():
+func _same_shape( shown:Array[Run] ) -> bool:
+	if not _sheet_built or _launch_rows.size() != shown.size() or _cell_rows.size() != shown.size():
 		return false
 
-	var width:int = _column_count()
-	for row_index:int in _kind_order.size():
+	var width:int = 0
+	for run:Run in shown:
+		if run != null:
+			width = maxi( width, run.children.size() )
+
+	for row_index:int in shown.size():
 		var cells:Array = _cell_rows[ row_index ]
 		if cells.size() != width:
 			return false
-		var run:Run = _current_run( _kind_order[ row_index ] )
+		var run:Run = shown[ row_index ]
 		var expect:int = 0 if run == null else run.children.size()
 		var buttons:int = 0
 		for cell:Control in cells:
@@ -765,8 +785,7 @@ func _clear( box:Node ) -> void:
 
 
 # A running launch cancels. An idle one asks to run again.
-func _set_rerun( rerun:Button, kind_id:int ) -> void:
-	var running:bool = _kind_running( kind_id )
+func _set_rerun( rerun:Button, running:bool ) -> void:
 	rerun.tooltip_text = "Cancel the run that is open." if running else "Run this type again."
 	rerun.icon = _icons[&"CLOSE"] if running else _icons[&"DEBUG_RERUN"]
 
@@ -800,7 +819,7 @@ func _launch_cell( kind_id:int ) -> HBoxContainer:
 	rerun.custom_minimum_size = Vector2( ICON_SIZE )
 	rerun.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	rerun.focus_mode = Control.FOCUS_NONE
-	_set_rerun( rerun, kind_id )
+	_set_rerun( rerun, _kind_running( kind_id ) )
 	var rerun_err:int = rerun.pressed.connect( _on_kind_run.bind( kind_id ) )
 	if rerun_err != OK:
 		push_error( "results_card: rerun connect failed (%s)" % error_string( rerun_err ) )
