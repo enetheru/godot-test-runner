@@ -34,6 +34,7 @@ const _SIGINT_CODE:String = "import ctypes,time;k=ctypes.windll.kernel32;u=ctype
 # One read from a capture pipe whose write end has already closed.
 const _PIPE_READ:int = 65536
 
+
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
 # ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
@@ -245,18 +246,21 @@ func _pre() -> Error:
 			_arm_recording()
 			return OK
 
-	var exe:String = _capture_exe()
+	var exe:String = _saved_or_env( opts.capture_exe, "TRACY_CAPTURE", false )
 	if exe.is_empty():
 		session.rec_err( "tracy-capture was not found")
 		_restore_profiler()
 		return ERR_FILE_NOT_FOUND
 
 	var script_path:String = _script_path()
-	var capture_file:String = _capture_res_path( script_path )
+	var kind:String = "editorscript"
+	if session != null and not session.run_kind.is_empty():
+		kind = session.run_kind
+	var capture_file:String = "%s.%s.tracy" % [ script_path.get_basename(), kind ]
 	_trace_path = _absolute_trace( capture_file )
 	session.rec( "script %s" % script_path)
 
-	var window_sec:int = _capture_window_sec()
+	var window_sec:int = maxi( 1, ceili( _budget_s() + opts.pad_s ) )
 	_window_sec = window_sec
 	var _capture_cmd := PackedStringArray([
 		"-o", _trace_path,
@@ -311,7 +315,7 @@ func _post() -> Error:
 	# Python is optional here. Without it, [code]-s[/code] still closes the file.
 	if _capture_pid >= 0 \
 	and OS.is_process_running( _capture_pid ):
-		if _python_exe().is_empty():
+		if _saved_or_env( opts.python_exe, "TRACY_PYTHON", false ).is_empty():
 			session.rec_wrn( "python was not found. capture left until -s ends" )
 		else:
 			_signal_capture()
@@ -385,9 +389,6 @@ func _bind_opts() -> void:
 	opts = loaded
 
 
-func _owner() -> Object:
-	return session
-
 func _scene_tree() -> SceneTree:
 	if session == null:
 		return null
@@ -407,22 +408,11 @@ func _remember_host() -> void:
 
 ## TR_Case script path when the owner has one. Otherwise the owner's own script.
 func _script_path() -> String:
-	if session == null or not session.case_path.ends_with( ".gd" ):
+	if session == null \
+	or not session.case_path.ends_with( ".gd" ):
 		return ""
 
 	return session.case_path
-
-## editorscript when the owner does not name a launch.
-func _run_kind() -> String:
-	if session == null or session.run_kind.is_empty():
-		return "editorscript"
-
-	return session.run_kind
-
-
-## [code]res://[/code] trace path. The run kind keeps each launch's file.
-func _capture_res_path( script_path:String ) -> String:
-	return "%s.%s.tracy" % [ script_path.get_basename(), _run_kind() ]
 
 
 ## Native path beside the script. A pack has no project directory, so [code]CASE_PROJECT[/code] supplies it.
@@ -438,11 +428,11 @@ func _absolute_trace( res_path:String ) -> String:
 	return root.path_join( native )
 
 
-
 func _budget_s() -> float:
 	if session == null:
 		return 1.0
 	return maxf( session.budget_s, 0.0 )
+
 
 ## Put [param why] and the capture text on the case. The result line prints both.
 func _keep_capture( why:String ) -> void:
@@ -878,7 +868,8 @@ func                        __Signal_________________              ()->void:pass
 ## The helper attaches to that process's console and sends Ctrl+C.
 ## A shared console is refused: the signal would hit every process on it.
 func _signal_capture() -> void:
-	var python:String = _python_exe()
+	# [method OS.execute] starts the path itself. A bare python on PATH is not enough.
+	var python:String = _saved_or_env( opts.python_exe, "TRACY_PYTHON", false )
 	assert( not python.is_empty() )
 
 	var captured:Array = []
@@ -1071,7 +1062,7 @@ func _report_early( where:String, early_ms:int ) -> void:
 
 ## The capture stayed open after the procedure. Slack within [member TracyOpts.late_allowance_s] is allowed.
 func _report_late( where:String, slack_ms:int ) -> void:
-	if slack_ms <= 0 or _owner() == null or _window_sec <= 0 or _capture_started_msec <= 0:
+	if slack_ms <= 0 or session == null or _window_sec <= 0 or _capture_started_msec <= 0:
 		return
 
 	var slack_s:float = slack_ms / 1000.0
@@ -1086,14 +1077,14 @@ func _report_late( where:String, slack_ms:int ) -> void:
 
 	var pad:float = opts.pad_s
 	var suggested:float = _harness_for_window(needed, pad, _observed_procedure_s())
-	if _window_for(suggested, pad) >= _window_sec:
+	if maxi( 1, ceili( suggested + pad ) ) >= _window_sec:
 		return
 
 	if suggested >= _budget_s() - 0.0005:
 		return
 
 	session.rec_wrn( "Tracy capture stayed open %.3fs after the test finished: %s. Lower %s from %.3f to %.3f." % [
-		slack_s, where, _budget_label(), _budget_s(), suggested,
+		slack_s, where, "budget_s", _budget_s(), suggested,
 	])
 
 #endregion Report
@@ -1111,12 +1102,12 @@ func                        __Suggest________________              ()->void:pass
 
 ## Raise the budget far enough that [code]-s[/code] still covers the procedure.
 func _early_suggestion() -> String:
-	if _owner() == null or _window_sec <= 0 or _capture_started_msec <= 0:
+	if session == null or _window_sec <= 0 or _capture_started_msec <= 0:
 		return ""
 	var used_s:float = (_procedure_end_msec - _capture_started_msec) / 1000.0
 	var needed:int = maxi(_window_sec + 1, ceili(used_s))
 	var suggested:float = _harness_for_window(needed, opts.pad_s, _observed_procedure_s())
-	return "Raise %s from %.3f to %.3f." % [_budget_label(), _budget_s(), suggested]
+	return "Raise %s from %.3f to %.3f." % [ "budget_s", _budget_s(), suggested ]
 
 
 ## Setup, the body, and cleanup, or the span from the harness mark when a phase did not finish.
@@ -1142,16 +1133,6 @@ func _harness_for_window( needed_window:int, pad:float, floor_s:float ) -> float
 		suggested = maxf(floor_s, float(needed_window - 1) + 0.001 - pad)
 	return suggested
 
-
-## Whole-second capture window for one budget and pad.
-func _window_for( harness:float, pad:float ) -> int:
-	return maxi(1, ceili(harness + pad))
-
-
-## [member CaseSession.budget_s].
-func _budget_label() -> String:
-	return "budget_s"
-
 #endregion Suggest
 
 
@@ -1163,11 +1144,6 @@ func                        __Window_________________              ()->void:pass
 # │ \ \/\/ /| | ' \/ _` / _ \ V  V /
 # │  \_/\_/ |_|_||_\__,_\___/\_/\_/
 # ╰──────────────────────────────────
-
-## [code]-s[/code] is the declared harness time plus the stored pad, in whole seconds.
-func _capture_window_sec() -> int:
-	return maxi(1, ceili(_budget_s() + opts.pad_s))
-
 
 ## Fold one measured pad into the setting. The mean keeps the last 32 samples.
 func _store_pad( sample:float ) -> void:
@@ -1239,23 +1215,8 @@ static func is_configured( source:Object = null ) -> bool:
 		and not _saved_or_env( scripts, "TRACY_SCRIPTS", true ).is_empty()
 
 
-## Saved file, or [code]TRACY_CAPTURE[/code] when the saved path is empty.
-func _capture_exe() -> String:
-	return _saved_or_env( opts.capture_exe, "TRACY_CAPTURE", false )
-
-
-## Saved [code]python.exe[/code], or [code]TRACY_PYTHON[/code] when the saved path is empty.
-func _python_exe() -> String:
-	# [method OS.execute] starts the path itself. A bare [code]python[/code] on [code]PATH[/code] is not enough.
-	return _saved_or_env( opts.python_exe, "TRACY_PYTHON", false )
-
-
-## Folder of both crop scripts, or [code]TRACY_SCRIPTS[/code] when the saved path is empty.
-func _tracy_script_dir() -> String:
-	return _saved_or_env( opts.capture_scripts, "TRACY_SCRIPTS", true )
-
-
 ## A non-empty [param configured] path does not fall through to [param env_name].
+## [method OS.execute] starts the path itself. A bare name on PATH is not enough.
 static func _saved_or_env( configured:String, env_name:String, directory:bool ) -> String:
 	if not configured.is_empty():
 		if _path_ok( configured, directory ):
@@ -1312,13 +1273,13 @@ func _crop_trace() -> Error:
 		session.rec( "crop off. raw capture left at " + _trace_path )
 		return OK
 
-	var python:String = _python_exe()
+	var python:String = _saved_or_env( opts.python_exe, "TRACY_PYTHON", false )
 	if python.is_empty():
 		# Trimming is optional. The raw capture is still a successful result.
 		session.rec_wrn( "python was not found. Raw capture left at " + _trace_path)
 		return OK
 
-	var scripts:String = _tracy_script_dir()
+	var scripts:String = _saved_or_env( opts.capture_scripts, "TRACY_SCRIPTS", true )
 	if scripts.is_empty():
 		session.rec_wrn( "tracy python scripts were not found. Raw capture left at " + _trace_path )
 		return OK
