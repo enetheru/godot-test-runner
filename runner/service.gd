@@ -67,6 +67,12 @@ var _halt_selection:bool = false
 # Open runs. The first and the last emit the selection signals.
 var _selection_depth:int = 0
 
+# Notes from the open editor run. One flush paints the card.
+var _progress_path:String = ""
+var _progress_phase:String = ""
+var _progress_lines:PackedStringArray = PackedStringArray()
+var _progress_queued:bool = false
+
 ## Log written beside [member last_results]. Empty until a run finishes.
 var last_log_path:String = ""
 
@@ -644,8 +650,7 @@ func _run_path( script_path:String, slot:Control ) -> TR_Result:
 
 	var ran:TR_Result
 	var host:CaseSession.Host = CaseSession.Host.EDITOR if Engine.is_editor_hint() else CaseSession.Host.PLAY
-	var tell:Callable = func( phase:String, line:String ) -> void:
-		test_progress.emit( script_path, phase, line )
+	var tell:Callable = _queue_progress.bind( script_path )
 	if CaseSession.is_case_path( script_path ):
 		ran = await CaseSession.run_editor( script, get_tree(), host, script_path, slot, tell )
 	elif StrategySession.is_strategy_path( script_path ):
@@ -659,6 +664,36 @@ func _run_path( script_path:String, slot:Control ) -> TR_Result:
 		ran.output = [ _failure_text( ran ) ]
 
 	return ran
+
+
+# A phase start sends the line and the name as two notes. The card reads the burst once.
+func _queue_progress( phase:String, line:String, path:String ) -> void:
+	if phase == "" and line == "":
+		return
+
+	_progress_path = path
+	if phase != "":
+		_progress_phase = phase
+	if line != "":
+		var _added:bool = _progress_lines.append( line )
+	if _progress_queued:
+		return
+
+	_progress_queued = true
+	_flush_progress.call_deferred()
+
+
+func _flush_progress() -> void:
+	var path:String = _progress_path
+	var phase:String = _progress_phase
+	var text:String = "\n".join( _progress_lines )
+	_progress_phase = ""
+	_progress_lines.clear()
+	_progress_queued = false
+	if phase == "" and text == "":
+		return
+
+	test_progress.emit( path, phase, text )
 
 
 func _refused( script_path:String, why:String ) -> TR_Result:

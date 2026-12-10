@@ -322,7 +322,8 @@ func add_run( kind_id:int ) -> Run:
 	run.hooks = VBoxContainer.new()
 	run.hooks.visible = false
 	add_child( run.hooks )
-	run.refresh = _rebuild
+	# Words and the rerun icon update in place. A new row still builds the grid.
+	run.refresh = _paint_sheet
 	if not _kind_order.has( kind_id ):
 		_kind_order.append( kind_id )
 	for old:Run in _runs_for( kind_id ):
@@ -532,6 +533,88 @@ func _latest_run() -> Run:
 	return _last_run
 
 
+# Status text and the rerun icon already have controls. A new row or a new child builds the grid.
+func _paint_sheet() -> void:
+	if not _same_shape():
+		_rebuild()
+		return
+
+	for row_index:int in _kind_order.size():
+		var kind_id:int = _kind_order[ row_index ]
+		var launch_row:Control = _launch_rows[ row_index ]
+		var run:Run = _current_run( kind_id )
+		var status_button:Button = launch_row.get_node_or_null( "Status" ) as Button
+		if status_button != null and run != null:
+			status_button.text = run.cell_text()
+		var rerun:Button = launch_row.get_node_or_null( "Rerun" ) as Button
+		if rerun != null:
+			_set_rerun( rerun, kind_id )
+
+	_match_widths()
+	_layout_sheet()
+
+
+# The buttons on screen are the launch rows and the child cells for these runs.
+func _same_shape() -> bool:
+	if not _sheet_built or _launch_rows.size() != _kind_order.size() or _cell_rows.size() != _kind_order.size():
+		return false
+
+	var width:int = _column_count()
+	for row_index:int in _kind_order.size():
+		var cells:Array = _cell_rows[ row_index ]
+		if cells.size() != width:
+			return false
+		var run:Run = _current_run( _kind_order[ row_index ] )
+		var expect:int = 0 if run == null else run.children.size()
+		var buttons:int = 0
+		for cell:Control in cells:
+			if cell is Button:
+				buttons += 1
+		if buttons != expect:
+			return false
+
+	return true
+
+
+func _column_count() -> int:
+	var width:int = 0
+	for kind_id:int in _kind_order:
+		var current:Run = _current_run( kind_id )
+		if current != null:
+			width = maxi( width, current.children.size() )
+
+	return width
+
+
+# Names share one width. Status words share another, measured from the text they show now.
+func _match_widths() -> void:
+	for launch_row:Control in _launch_rows:
+		var name_button:Button = launch_row.get_node_or_null( "Name" ) as Button
+		if name_button != null:
+			name_button.custom_minimum_size = Vector2( 0.0, name_button.custom_minimum_size.y )
+		var status_button:Button = launch_row.get_node_or_null( "Status" ) as Button
+		if status_button != null:
+			status_button.custom_minimum_size = Vector2( 0.0, status_button.custom_minimum_size.y )
+
+	var name_w:float = 0.0
+	var status_w:float = 0.0
+	for launch_row:Control in _launch_rows:
+		var name_button:Button = launch_row.get_node_or_null( "Name" ) as Button
+		if name_button != null:
+			name_w = maxf( name_w, name_button.get_combined_minimum_size().x )
+		var status_button:Button = launch_row.get_node_or_null( "Status" ) as Button
+		if status_button != null:
+			status_w = maxf( status_w, status_button.get_combined_minimum_size().x )
+
+	for launch_row:Control in _launch_rows:
+		var wide_name:Button = launch_row.get_node_or_null( "Name" ) as Button
+		if wide_name != null:
+			wide_name.custom_minimum_size = Vector2( name_w, wide_name.custom_minimum_size.y )
+		var wide_status:Button = launch_row.get_node_or_null( "Status" ) as Button
+		if wide_status != null:
+			wide_status.custom_minimum_size = Vector2( status_w, wide_status.custom_minimum_size.y )
+
+
 # One set of row heights places the launch names and the child buttons.
 func _rebuild() -> void:
 	_clear( _launch )
@@ -540,24 +623,11 @@ func _rebuild() -> void:
 	_launch_rows = []
 	_cell_rows = []
 
-	var width:int = 0
-	for kind_id:int in _kind_order:
-		var current:Run = _current_run( kind_id )
-		if current != null:
-			width = maxi( width, current.children.size() )
-
-	var name_w:float = 0.0
-	var status_w:float = 0.0
+	var width:int = _column_count()
 	for kind_id:int in _kind_order:
 		var launch_row:Control = _launch_cell( kind_id )
 		_launch.add_child( launch_row )
 		_launch_rows.append( launch_row )
-		var name_button:Button = launch_row.get_node_or_null( "Name" ) as Button
-		if name_button != null:
-			name_w = maxf( name_w, name_button.get_combined_minimum_size().x )
-		var status_button:Button = launch_row.get_node_or_null( "Status" ) as Button
-		if status_button != null:
-			status_w = maxf( status_w, status_button.get_combined_minimum_size().x )
 		var cells:Array[Control] = []
 		var shown:Run = _current_run( kind_id )
 		var count:int = 0
@@ -574,14 +644,7 @@ func _rebuild() -> void:
 			cells.append( blank )
 		_cell_rows.append( cells )
 
-	for launch_row:Control in _launch_rows:
-		var wide_name:Button = launch_row.get_node_or_null( "Name" ) as Button
-		if wide_name != null:
-			wide_name.custom_minimum_size = Vector2( name_w, wide_name.custom_minimum_size.y )
-		var wide_status:Button = launch_row.get_node_or_null( "Status" ) as Button
-		if wide_status != null:
-			wide_status.custom_minimum_size = Vector2( status_w, wide_status.custom_minimum_size.y )
-
+	_match_widths()
 	_layout_sheet()
 
 
@@ -701,6 +764,13 @@ func _clear( box:Node ) -> void:
 		child.free()
 
 
+# A running launch cancels. An idle one asks to run again.
+func _set_rerun( rerun:Button, kind_id:int ) -> void:
+	var running:bool = _kind_running( kind_id )
+	rerun.tooltip_text = "Cancel the run that is open." if running else "Run this type again."
+	rerun.icon = _icons[&"CLOSE"] if running else _icons[&"DEBUG_RERUN"]
+
+
 func _launch_cell( kind_id:int ) -> HBoxContainer:
 	var row:HBoxContainer = HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -725,13 +795,12 @@ func _launch_cell( kind_id:int ) -> HBoxContainer:
 	var name_err:int = name_button.pressed.connect( _open_launch.bind( kind_id ) )
 	if name_err != OK:
 		push_error( "results_card: launch connect failed (%s)" % error_string( name_err ) )
-	var running:bool = _kind_running( kind_id )
 	var rerun:Button = Button.new()
+	rerun.name = "Rerun"
 	rerun.custom_minimum_size = Vector2( ICON_SIZE )
 	rerun.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	rerun.focus_mode = Control.FOCUS_NONE
-	rerun.tooltip_text = "Cancel the run that is open." if running else "Run this type again."
-	rerun.icon = _icons[&"CLOSE"] if running else _icons[&"DEBUG_RERUN"]
+	_set_rerun( rerun, kind_id )
 	var rerun_err:int = rerun.pressed.connect( _on_kind_run.bind( kind_id ) )
 	if rerun_err != OK:
 		push_error( "results_card: rerun connect failed (%s)" % error_string( rerun_err ) )

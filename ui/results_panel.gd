@@ -348,7 +348,8 @@ func bind_service( svc:Service ) -> void:
 		return
 
 	_connect( svc.test_started, _on_test_started, "test_started" )
-	_connect( svc.test_progress, _on_test_progress, "test_progress" )
+	# EditorScript runs the body on this stack. The card updates after that body returns.
+	_connect( svc.test_progress, _on_test_progress, "test_progress", CONNECT_DEFERRED )
 	_connect( svc.test_finished, _on_test_finished, "test_finished" )
 	_connect( svc.host_started, _on_host_started, "host_started" )
 	_connect( svc.host_row, _on_host_row, "host_row" )
