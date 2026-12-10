@@ -253,6 +253,7 @@ func _pre() -> Error:
 		return ERR_FILE_NOT_FOUND
 
 	var script_path:String = _script_path()
+	# Trace file name. The run kind keeps each launch's file.
 	var kind:String = "editorscript"
 	if session != null and not session.run_kind.is_empty():
 		kind = session.run_kind
@@ -260,6 +261,7 @@ func _pre() -> Error:
 	_trace_path = _absolute_trace( capture_file )
 	session.rec( "script %s" % script_path)
 
+	# Capture window. Declared harness time plus the stored pad, in whole seconds.
 	var window_sec:int = maxi( 1, ceili( _budget_s() + opts.pad_s ) )
 	_window_sec = window_sec
 	var _capture_cmd := PackedStringArray([
@@ -387,13 +389,6 @@ func _bind_opts() -> void:
 		return
 
 	opts = loaded
-
-
-func _scene_tree() -> SceneTree:
-	if session == null:
-		return null
-
-	return session.scene_tree
 
 
 ## Read the host loop once. A script host has [signal iterated]. An editor tree does not.
@@ -582,7 +577,10 @@ func _arm_deadline( wait_s:float, fire:Callable ) -> void:
 	_deadline_fire = fire
 	_deadline_msec = Time.get_ticks_msec() + wait_s * 1000.0
 
-	var tree:SceneTree = _scene_tree()
+	# Scene tree. The editor reuses one timer. A script host has no tree.
+	var tree:SceneTree = null
+	if session != null:
+		tree = session.scene_tree
 	if tree != null:
 		_ensure_deadline_timer( tree )
 		# The name-idle leaves this shared node paused. start() does not clear that.
@@ -977,16 +975,13 @@ func _report_capture_output() -> void:
 	_pull_capture_output()
 	_capture_output = _plain_capture( _capture_log )
 	_capture_log = ""
-	_close_capture_pipe( _capture_out )
-	_close_capture_pipe( _capture_err )
+	# Close both capture pipes.
+	if _capture_out != null and _capture_out.is_open():
+		_capture_out.close()
+	if _capture_err != null and _capture_err.is_open():
+		_capture_err.close()
 	_capture_out = null
 	_capture_err = null
-
-
-func _close_capture_pipe( pipe:FileAccess ) -> void:
-	if pipe != null \
-	and pipe.is_open():
-		pipe.close()
 
 
 func _plain_capture( text:String ) -> String:
@@ -1077,6 +1072,7 @@ func _report_late( where:String, slack_ms:int ) -> void:
 
 	var pad:float = opts.pad_s
 	var suggested:float = _harness_for_window(needed, pad, _observed_procedure_s())
+	# Whole-second window for this budget and pad.
 	if maxi( 1, ceili( suggested + pad ) ) >= _window_sec:
 		return
 
@@ -1236,19 +1232,11 @@ static func _path_ok( path:String, directory:bool ) -> bool:
 		return false
 
 	if directory:
-		return _tracy_scripts_present( path )
+		# Crop scripts. An env override that names the wrong folder must miss.
+		return FileAccess.file_exists( path.path_join( "trim_tracy_tail.py" ) ) \
+			and FileAccess.file_exists( path.path_join( "shift_tracy_start.py" ) )
 
 	return FileAccess.file_exists( path )
-
-
-## Both crop scripts are in [param folder].
-static func _tracy_scripts_present(folder:String) -> bool:
-	# An env override that names the wrong folder must miss, same as a missing install.
-	if folder.is_empty():
-		return false
-
-	return FileAccess.file_exists(folder.path_join("trim_tracy_tail.py")) \
-		and FileAccess.file_exists(folder.path_join("shift_tracy_start.py"))
 
 #endregion Tools
 
@@ -1368,21 +1356,15 @@ func _crop_note(text:String) -> String:
 			line = line.replace(root + "/", "")
 		if not note.is_empty():
 			note += "\n"
-		note += _wrote_file(line)
+		# Wrote line. Keep the file name and drop the directory.
+		var mark:String = "wrote "
+		if line.begins_with( mark ):
+			var rest:String = line.substr( mark.length() )
+			var colon:int = rest.find( ": " )
+			if colon >= 0:
+				line = mark + rest.substr( 0, colon ).get_file() + rest.substr( colon )
+		note += line
 	return note
-
-
-func _wrote_file(line:String) -> String:
-	var mark:String = "wrote "
-	if not line.begins_with(mark):
-		return line
-
-	var rest:String = line.substr(mark.length())
-	var colon:int = rest.find(": ")
-	if colon < 0:
-		return line
-
-	return mark + rest.substr(0, colon).get_file() + rest.substr(colon)
 
 
 ## Move [param tight] onto [member _trace_path].
