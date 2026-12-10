@@ -192,6 +192,9 @@ var _phase_open:bool = false
 # Result of the wait that just returned. Unused when the budget wins.
 var _phase_code:int = OK
 
+# Msec when the open phase's wait started.
+var _phase_mark_msec:int = 0
+
 # >================================< Prepare >=================================<
 
 ## Rows for [enum Launch]. Filled once, because a [LaunchDef] cannot be a const.
@@ -1611,145 +1614,309 @@ func _process_phases() -> void:
 	_phase_msec.fill(0.0)
 	_phase_err.fill(OK)
 
-	# The exclusive bit is the one allows() would test. A miss skips the format and the call.
-	var note_phase:bool = (_log_mask & Log.Level.EXCLUSIVE_NOTICE) != 0
-	var note_debug:bool = (_log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0
+	# Pre starts after this returns, so this walk is not the parent of the phases.
+	# The queue runs it in this same flush. Nothing waits for another frame.
+	_phase_pre.call_deferred()
 
-	# Each phase starts a fresh budget, including pre and post.
-	for phase:Phase in Phase.values():
-		if _left:
-			return
 
-		_phase_started[phase] = true
-		var phase_key:Variant = Phase.find_key( phase )
-		var phase_name:String = str( phase_key ) if phase_key != null else ""
-		if note_phase:
-			rec( "Phase: %s" % phase_name )
-		_tell( phase_name, "" )
+# Hooks before setup. A failure or a timeout ends the case.
+func _phase_pre() -> void:
+	if _left:
+		return
 
-		if phase == Phase.SETUP:
-			harness_mark_msec = Time.get_ticks_msec()
+	var phase_name:String = _open_phase_clock( Phase.PRE )
+	var started_msec:int = _phase_mark_msec
+	# call_deferred would run the body inside the message-queue flush.
+	# The editor progress dialog refuses to open there.
+	var code:int = OK
+	if Engine.is_editor_hint() \
+	and not OS.has_feature( "headless" ):
+		code = await _wait_on_stack( Phase.PRE )
+	else:
+		code = await _wait_deferred( Phase.PRE )
+	_phase_err[ Phase.PRE ] = code
+	_close_phase_clock( Phase.PRE, phase_name, started_msec )
 
-		_open_phase = phase
-		# One full budget for this phase. The previous phase does not spend it.
-		var seconds:float = budget_s
-		if phase_budget.has( phase ):
-			var found:Variant = phase_budget[ phase ]
-			if found is int:
-				var whole:int = found
-				seconds = float( whole )
-			elif found is float:
-				seconds = found
+	# A failed or timed-out pre is an abort. Setup must not start.
+	if _hook_failed or status == Status.TIMEOUT:
+		_emit_finished()
 
-		seconds = maxf( seconds, 0.001 )
-		if note_debug:
-			rec( "budget %s %.3f" % [ phase_name, seconds ], Log.Level.DEBUG )
-		if is_instance_valid( _budget_timer ):
-			_budget_timer.paused = false
-			_budget_timer.wait_time = seconds
-			_budget_timer.start()
-		else:
-			_loop_deadline_msec = Time.get_ticks_msec() + int( seconds * 1000.0 )
+	# Deferred so this function returns first and is not setup's parent. Still this flush.
+	if not _left:
+		_phase_setup.call_deferred()
 
-		# The body starts as a pass. A check can fail it, and that fail outranks the return.
-		if phase == Phase.RUN and status == Status.UNKNOWN:
-			runcode = OK
 
-		var phase_ms:int = Time.get_ticks_msec()
-		# call_deferred would run the body inside the message-queue flush.
-		# The editor progress dialog refuses to open there.
-		if Engine.is_editor_hint() and not OS.has_feature( "headless" ):
-			# Start the phase on this stack. Cancel still releases the wait through [signal _phase_ended].
-			var got:Array[int] = []
-			var take := func( code:int ) -> void:
-				got.append( code )
-			var bind_err:int = _phase_ended.connect( take, CONNECT_ONE_SHOT )
-			if bind_err != OK:
-				push_error( "CaseSession._process_phases: connect failed (%s)" % error_string( bind_err ) )
+# The case setup. A failure ends the case before the body.
+func _phase_setup() -> void:
+	if _left:
+		return
 
-			# Not awaited: cancel emits [signal _phase_ended] while the body is still suspended.
+	var phase_name:String = _open_phase_clock( Phase.SETUP )
+	var started_msec:int = _phase_mark_msec
+	# call_deferred would run the body inside the message-queue flush.
+	# The editor progress dialog refuses to open there.
+	var code:int = OK
+	if Engine.is_editor_hint() \
+	and not OS.has_feature( "headless" ):
+		code = await _wait_on_stack( Phase.SETUP )
+	else:
+		code = await _wait_deferred( Phase.SETUP )
+	_phase_err[ Phase.SETUP ] = code
+	_close_phase_clock( Phase.SETUP, phase_name, started_msec )
+	setup_s = _phase_msec[ Phase.SETUP ]
+	if status == Status.UNKNOWN and code != OK:
+		status = Status.FAIL
+		status_phase = Phase.SETUP
+		runcode = FAILED
+
+	# A failed setup must not start the body or cleanup.
+	if status_phase == Phase.SETUP:
+		_emit_finished()
+
+	if not _left:
+		_phase_run.call_deferred()
+
+
+# The case body. A pass stands until a check fails it.
+func _phase_run() -> void:
+	if _left:
+		return
+
+	var phase_name:String = _open_phase_clock( Phase.RUN )
+	# The body starts as a pass. A check can fail it, and that fail outranks the return.
+	if status == Status.UNKNOWN:
+		runcode = OK
+
+	var started_msec:int = _phase_mark_msec
+	# call_deferred would run the body inside the message-queue flush.
+	# The editor progress dialog refuses to open there.
+	var code:int = OK
+	if Engine.is_editor_hint() \
+	and not OS.has_feature( "headless" ):
+		code = await _wait_on_stack( Phase.RUN )
+	else:
+		code = await _wait_deferred( Phase.RUN )
+	_phase_err[ Phase.RUN ] = code
+	_close_phase_clock( Phase.RUN, phase_name, started_msec )
+	run_s = _phase_msec[ Phase.RUN ]
+	if status == Status.UNKNOWN:
+		if runcode == OK:
+			runcode = _phase_err[ Phase.RUN ]
+		status = Status.PASS if runcode == OK else Status.FAIL
+		status_phase = Phase.RUN
+
+	if not _left:
+		_phase_cleanup.call_deferred()
+
+
+# The case cleanup. A failure fails a run that was passing.
+func _phase_cleanup() -> void:
+	if _left:
+		return
+
+	var phase_name:String = _open_phase_clock( Phase.CLEANUP )
+	var started_msec:int = _phase_mark_msec
+	# call_deferred would run the body inside the message-queue flush.
+	# The editor progress dialog refuses to open there.
+	var code:int = OK
+	if Engine.is_editor_hint() \
+	and not OS.has_feature( "headless" ):
+		code = await _wait_on_stack( Phase.CLEANUP )
+	else:
+		code = await _wait_deferred( Phase.CLEANUP )
+	_phase_err[ Phase.CLEANUP ] = code
+	_close_phase_clock( Phase.CLEANUP, phase_name, started_msec )
+	cleanup_s = _phase_msec[ Phase.CLEANUP ]
+	if code != OK \
+	and ( status == Status.PASS or status == Status.UNKNOWN ):
+		status = Status.FAIL
+		status_phase = Phase.CLEANUP
+		runcode = FAILED
+
+	if not _left:
+		_phase_post.call_deferred()
+
+
+# Hooks after the procedure. A timeout still has to finish the case.
+func _phase_post() -> void:
+	if _left:
+		return
+
+	var phase_name:String = _open_phase_clock( Phase.POST )
+	var started_msec:int = _phase_mark_msec
+	# call_deferred would run the body inside the message-queue flush.
+	# The editor progress dialog refuses to open there.
+	var code:int = OK
+	if Engine.is_editor_hint() \
+	and not OS.has_feature( "headless" ):
+		code = await _wait_on_stack( Phase.POST )
+	else:
+		code = await _wait_deferred( Phase.POST )
+	_phase_err[ Phase.POST ] = code
+	_close_phase_clock( Phase.POST, phase_name, started_msec )
+
+	# Post's own hooks finish the case when they return. A timeout does not.
+	if not _left:
+		_emit_finished()
+
+
+# Name, budget, and the start msec for [param phase].
+func _open_phase_clock( phase:Phase ) -> String:
+	_phase_started[ phase ] = true
+	var phase_key:Variant = Phase.find_key( phase )
+	var phase_name:String = str( phase_key ) if phase_key != null else ""
+	var note_phase:bool = ( _log_mask & Log.Level.EXCLUSIVE_NOTICE ) != 0
+	var note_debug:bool = ( _log_mask & Log.Level.EXCLUSIVE_DEBUG ) != 0
+	if note_phase:
+		rec( "Phase: %s" % phase_name )
+	_tell( phase_name, "" )
+
+	if phase == Phase.SETUP:
+		harness_mark_msec = Time.get_ticks_msec()
+
+	_open_phase = phase
+	# One full budget for this phase. The previous phase does not spend it.
+	var seconds:float = budget_s
+	if phase_budget.has( phase ):
+		var found:Variant = phase_budget[ phase ]
+		if found is int:
+			var whole:int = found
+			seconds = float( whole )
+		elif found is float:
+			seconds = found
+
+	seconds = maxf( seconds, 0.001 )
+	if note_debug:
+		rec( "budget %s %.3f" % [ phase_name, seconds ], Log.Level.DEBUG )
+	if is_instance_valid( _budget_timer ):
+		_budget_timer.paused = false
+		_budget_timer.wait_time = seconds
+		_budget_timer.start()
+	else:
+		_loop_deadline_msec = Time.get_ticks_msec() + int( seconds * 1000.0 )
+
+	_phase_mark_msec = Time.get_ticks_msec()
+	return phase_name
+
+
+# Duration and the phase line. [member _phase_err] is already stored.
+func _close_phase_clock( phase:Phase, phase_name:String, started_msec:int ) -> void:
+	_phase_msec[ phase ] = ( Time.get_ticks_msec() - started_msec ) / 1000.0
+	if ( _log_mask & Log.Level.EXCLUSIVE_NOTICE ) != 0:
+		rec( "".join( [
+			phase_name,
+			": ",
+			str( Status.find_key( _phase_err[ phase ] ) ),
+		] ) )
+	_pause_budget()
+
+
+# Start [param phase] on this stack and return its code.
+# The one-shot is connected first, so a body that finishes immediately is still counted.
+func _wait_on_stack( phase:Phase ) -> int:
+	# Start the phase on this stack. Cancel still releases the wait through [signal _phase_ended].
+	var got:Array[int] = []
+	var take := func( code:int ) -> void:
+		got.append( code )
+	var bind_err:int = _phase_ended.connect( take, CONNECT_ONE_SHOT )
+	if bind_err != OK:
+		push_error( "CaseSession._wait_on_stack: connect failed (%s)" % error_string( bind_err ) )
+
+	# Not awaited: cancel emits [signal _phase_ended] while the body is still suspended.
+	match phase:
+		Phase.PRE:
 			@warning_ignore( "missing_await" )
-			@warning_ignore( "return_value_discarded" )
-			_begin_phase( phase )
-			if got.is_empty():
-				await _phase_ended
+			_body_pre()
+		Phase.SETUP:
+			@warning_ignore( "missing_await" )
+			_body_setup()
+		Phase.RUN:
+			@warning_ignore( "missing_await" )
+			_body_run()
+		Phase.CLEANUP:
+			@warning_ignore( "missing_await" )
+			_body_cleanup()
+		Phase.POST:
+			@warning_ignore( "missing_await" )
+			_body_post()
 
-			if got.is_empty():
-				_phase_err[ phase ] = _phase_code
-			else:
-				_phase_err[ phase ] = got[ 0 ]
-		else:
-			_begin_phase.call_deferred( phase )
-			_phase_err[ phase ] = await _phase_ended
-		_phase_msec[phase] = ( Time.get_ticks_msec() - phase_ms ) / 1000.0
-		if note_phase:
-			rec( "".join( [
-				phase_name,
-				": ",
-				str( Status.find_key( _phase_err[ phase ] ) ),
-			] ) )
-		_pause_budget()
+	if got.is_empty():
+		await _phase_ended
 
-		match phase:
-			Phase.SETUP:
-				setup_s = _phase_msec[phase]
-				if status == Status.UNKNOWN and _phase_err[phase] != OK:
-					status = Status.FAIL
-					status_phase = Phase.SETUP
-					runcode = FAILED
-			Phase.RUN:
-				run_s = _phase_msec[phase]
-				if status == Status.UNKNOWN:
-					if runcode == OK:
-						runcode = _phase_err[phase]
-					status = Status.PASS if runcode == OK else Status.FAIL
-					status_phase = Phase.RUN
-			Phase.CLEANUP:
-				cleanup_s = _phase_msec[phase]
-				if _phase_err[phase] != OK \
-				and ( status == Status.PASS or status == Status.UNKNOWN ):
-					status = Status.FAIL
-					status_phase = Phase.CLEANUP
-					runcode = FAILED
+	if got.is_empty():
+		return _phase_code
 
-		# A failed or timed-out pre is an abort. Setup must not start.
-		if phase == Phase.PRE and ( _hook_failed or status == Status.TIMEOUT ):
-			_emit_finished()
-			return
-
-		# A failed setup must not start the body or cleanup.
-		if phase == Phase.SETUP and status_phase == Phase.SETUP:
-			_emit_finished()
-			return
-
-	# Post finishes itself when its hooks return. A timeout ends the phase and still has to finish the case.
-	_emit_finished()
+	return got[ 0 ]
 
 
-func _begin_phase( which:int ) -> int:
+# Queue [param phase] and return its code. The body runs after this wait is armed.
+func _wait_deferred( phase:Phase ) -> int:
+	match phase:
+		Phase.PRE:
+			_body_pre.call_deferred()
+		Phase.SETUP:
+			_body_setup.call_deferred()
+		Phase.RUN:
+			_body_run.call_deferred()
+		Phase.CLEANUP:
+			_body_cleanup.call_deferred()
+		Phase.POST:
+			_body_post.call_deferred()
+
+	return await _phase_ended
+
+
+# Run the pre hooks and end the phase wait.
+func _body_pre() -> void:
 	_phase_code = OK
 	_phase_open = true
-
-	match which:
-		Phase.PRE:
-			_phase_code = await _process_hooks( hooks, Phase.PRE )
-		Phase.SETUP:
-			@warning_ignore("redundant_await")
-			_phase_code = await _body._setup()
-		Phase.RUN:
-			@warning_ignore("redundant_await")
-			_phase_code = await _body._run_test()
-		Phase.CLEANUP:
-			@warning_ignore("redundant_await")
-			_phase_code = await _body._cleanup()
-		Phase.POST:
-			_phase_code = await _process_hooks( _live_hooks, Phase.POST )
-
+	_phase_code = await _process_hooks( hooks, Phase.PRE )
 	if _phase_open:
 		_phase_open = false
 		_phase_ended.emit( _phase_code )
 
-	return _phase_code
+
+# Run setup and end the phase wait.
+func _body_setup() -> void:
+	_phase_code = OK
+	_phase_open = true
+	@warning_ignore( "redundant_await" )
+	_phase_code = await _body._setup()
+	if _phase_open:
+		_phase_open = false
+		_phase_ended.emit( _phase_code )
+
+
+# Run the case body and end the phase wait.
+func _body_run() -> void:
+	_phase_code = OK
+	_phase_open = true
+	@warning_ignore( "redundant_await" )
+	_phase_code = await _body._run_test()
+	if _phase_open:
+		_phase_open = false
+		_phase_ended.emit( _phase_code )
+
+
+# Run cleanup and end the phase wait.
+func _body_cleanup() -> void:
+	_phase_code = OK
+	_phase_open = true
+	@warning_ignore( "redundant_await" )
+	_phase_code = await _body._cleanup()
+	if _phase_open:
+		_phase_open = false
+		_phase_ended.emit( _phase_code )
+
+
+# Run the post hooks and end the phase wait.
+func _body_post() -> void:
+	_phase_code = OK
+	_phase_open = true
+	_phase_code = await _process_hooks( _live_hooks, Phase.POST )
+	if _phase_open:
+		_phase_open = false
+		_phase_ended.emit( _phase_code )
 
 
 ## Leave this run. The open phase ends as [constant Status.CANCELLED].
