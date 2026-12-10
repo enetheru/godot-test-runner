@@ -94,6 +94,7 @@ enum Phase {
 }
 
 ## Result of one run. A miss in setup or cleanup is [constant FAIL] plus [enum Phase].
+## [constant OK] is [constant Error.OK]. [constant FAIL] is [constant Error.FAILED].
 enum Status {
 	OK,
 	FAIL,
@@ -101,11 +102,10 @@ enum Status {
 	TIMEOUT,
 	CANCELLED,
 	REFUSED,
-	# FIXME 6 and 7 stay unused so older report numbers still match.
-	PENDING = 8,
-	COMPLETED,
-	INPROGRESS,
 	UNKNOWN,
+	PENDING,
+	INPROGRESS,
+	COMPLETED,
 }
 
 

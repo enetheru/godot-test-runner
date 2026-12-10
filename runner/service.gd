@@ -14,8 +14,8 @@ const StrategySession = preload("uid://yfn2jm4gvf36")
 const TestScan = preload( "uid://dk7mscanwalk1" )
 const Log = preload( "uid://br7jtx5cntuan" )
 const HostLaunch = preload( "uid://beiudomeovuew" )
+const Batch = preload( "batch.gd" )
 
-const _BATCH_UID:String = "uid://bsx0nrerfipri"
 const LAST_JSON_PATH:String = "user://test_runner_last.json"
 const RESULTS_DIR:String = "user://test_runner_results"
 const DEFAULT_CASE_PATH:String = TR_Opts.DEFAULT_CASES_DIR
@@ -595,8 +595,7 @@ func _runner() -> Node:
 	if found != null:
 		return found
 
-	var batch_scr:GDScript = load( _BATCH_UID ) as GDScript
-	var created:Node = batch_scr.new()
+	var created:Node = Batch.new()
 	created.name = "Runner"
 	created.set( &"service", self )
 	add_child( created )
