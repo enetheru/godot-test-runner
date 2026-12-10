@@ -43,6 +43,12 @@ func                        ________PROPERTIES_______              ()->void:pass
 
 static var _local_opts:TracyOpts
 
+## Saved options for this capture. Filled when the session owner is bound.
+var opts:TracyOpts
+
+## True when [member opts] is the empty stand-in, not the saved resource.
+var _opts_fallback:bool = false
+
 # tracy-capture process id. -1 until launch.
 var _capture_pid:int = -1
 
@@ -175,17 +181,18 @@ static func _hook_opts() -> GDScript:
 ## A phase the case already stored stays as the case wrote it.
 func _bind_host( owner:Object ) -> void:
 	super._bind_host( owner )
+	_bind_opts()
 	if session == null:
 		return
 
-	var connect_s:float = _connect_wait_s()
+	var connect_s:float = opts.connect_wait_s
 	var pre_s:float = connect_s + connect_s + _LAUNCH_SLACK_S
 	var tools:int = 1
-	if _capture_crop():
+	if opts.capture_crop:
 		tools += 2
 
 	var post_s:float = float( _NAME_IDLE_MSEC ) / 1000.0 \
-		+ _capture_timeout_s() \
+		+ opts.capture_timeout_s \
 		+ _PYTHON_STEP_S * float( tools )
 	if not session.phase_budget.has( CaseSession.Phase.PRE ):
 		session.phase_budget[ CaseSession.Phase.PRE ] = maxf( session.budget_s, pre_s )
@@ -196,9 +203,8 @@ func _bind_host( owner:Object ) -> void:
 
 ## Options-list gate. [member CaseSession.hook_paths] still runs this script. A case may also append an instance in [method TR_Case._configure].
 func _accept() -> bool:
-	var opts:TracyOpts = _opts()
-	var on:bool = opts != null and opts.enabled
-	return on and is_configured() and Engine.has_singleton( &"Profiler" )
+	_bind_opts()
+	return opts.enabled and is_configured( opts ) and Engine.has_singleton( &"Profiler" )
 
 
 ## Launch the capture and wait until this process accepts it.
@@ -225,15 +231,14 @@ func _pre() -> Error:
 	_listen_server_disconnected()
 
 	# Masks land before the arm, so the connect flush only queues the enable.
-	var opts:TracyOpts = _opts()
-	if opts != _local_opts:
-		_apply_masks( opts )
+	if not _opts_fallback:
+		_apply_masks()
 
 	# A capture still attached from the previous case shares this console, and
 	# the stopper then refuses Ctrl+C. Wait for it to drop. A server that
 	# stays is someone else's profiler.
 	if Profiler.is_server_connected():
-		var quiet:bool = await _await_server_quiet( _connect_wait_s() )
+		var quiet:bool = await _await_server_quiet( opts.connect_wait_s )
 		if not quiet:
 			session.rec_wrn( "Tracy server is already connected" )
 			_server_already_connected = true
@@ -330,6 +335,7 @@ func _message( text:String ) -> void:
 	# [method Profiler.message] is dropped while recording is silenced.
 	if _profiler == null:
 		return
+
 	_profiler.call( &'message', text )
 
 
@@ -337,6 +343,7 @@ func _message( text:String ) -> void:
 func _section() -> Dictionary:
 	if _trace_path.is_empty() and _capture_output == "":
 		return {}
+
 	return {
 		&"name": "tracy-capture",
 		&"text": _capture_output,
@@ -360,13 +367,23 @@ func                        __Paths__________________              ()->void:pass
 # │|_| \__,_|\__|_||_/__/
 # ╰───────────────────────
 
-static func _opts() -> TracyOpts:
-	var opts:TracyOpts = TracyOpts.shared()
-	if opts == null:
+## Resolve [member opts] once. A missing saved resource uses one empty stand-in.
+func _bind_opts() -> void:
+	if opts != null:
+		return
+
+	var loaded:TracyOpts = TracyOpts.shared() as TracyOpts
+	if loaded == null:
 		if _local_opts == null:
 			_local_opts = TracyOpts.new()
-		return _local_opts
-	return opts
+			# A missing saved file has no measured pad. The resource default is one second.
+			_local_opts.pad_s = 0.0
+		opts = _local_opts
+		_opts_fallback = true
+		return
+
+	opts = loaded
+
 
 func _owner() -> Object:
 	return session
@@ -374,6 +391,7 @@ func _owner() -> Object:
 func _scene_tree() -> SceneTree:
 	if session == null:
 		return null
+
 	return session.scene_tree
 
 
@@ -391,12 +409,14 @@ func _remember_host() -> void:
 func _script_path() -> String:
 	if session == null or not session.case_path.ends_with( ".gd" ):
 		return ""
+
 	return session.case_path
 
 ## editorscript when the owner does not name a launch.
 func _run_kind() -> String:
 	if session == null or session.run_kind.is_empty():
 		return "editorscript"
+
 	return session.run_kind
 
 
@@ -410,9 +430,11 @@ func _absolute_trace( res_path:String ) -> String:
 	var native:String = ProjectSettings.globalize_path( res_path )
 	if native.is_absolute_path():
 		return native
+
 	var root:String = OS.get_environment( "CASE_PROJECT" )
 	if root.is_empty():
 		return native
+
 	return root.path_join( native )
 
 
@@ -456,9 +478,11 @@ func                        __Listen_________________              ()->void:pass
 func _listen_server_connected() -> void:
 	if _profiler == null:
 		return
+
 	var connected_sig:Signal = Signal( _profiler, &'server_connected' )
 	if connected_sig.is_connected( _on_server_connected ):
 		return
+
 	var err:int = connected_sig.connect( _on_server_connected )
 	if err != OK:
 		push_error( "TracyCapture connect listen failed (%s)" % error_string( err ) )
@@ -468,9 +492,11 @@ func _listen_server_connected() -> void:
 func _listen_server_disconnected() -> void:
 	if _profiler == null:
 		return
+
 	var disconnected_sig:Signal = Signal(_profiler, &'server_disconnected')
 	if disconnected_sig.is_connected(_on_server_disconnected):
 		return
+
 	@warning_ignore("return_value_discarded")
 	disconnected_sig.connect(_on_server_disconnected)
 
@@ -479,6 +505,7 @@ func _listen_server_disconnected() -> void:
 func _drop_server_disconnected() -> void:
 	if _profiler == null:
 		return
+
 	var disconnected_sig:Signal = Signal(_profiler, &'server_disconnected')
 	if disconnected_sig.is_connected(_on_server_disconnected):
 		disconnected_sig.disconnect(_on_server_disconnected)
@@ -494,10 +521,10 @@ func                        __Handshake______________              ()->void:pass
 # │|_||_\__,_|_||_\__,_/__/_||_\__,_|_\_\___|
 # ╰───────────────────────────────────────────
 
-## True when [signal Profiler.server_connected] arrives before [method _connect_wait_s] elapses.
+## True when [signal Profiler.server_connected] arrives before [member TracyOpts.connect_wait_s] elapses.
 ## The resume is deferred until the frame flush has applied the queued enable.
 func _await_handshake() -> bool:
-	var wait_s:float = _connect_wait_s()
+	var wait_s:float = opts.connect_wait_s
 	if wait_s <= 0.0:
 		return false
 
@@ -715,7 +742,7 @@ func                        __Masks__________________              ()->void:pass
 
 ## Snapshot the live mask, then write the selected categories and features.
 ## A second call keeps the first snapshot.
-func _apply_masks( opts:TracyOpts ) -> void:
+func _apply_masks() -> void:
 	if _masks_saved:
 		return
 
@@ -794,7 +821,7 @@ func _arm_recording() -> void:
 	or _profiler == null:
 		return
 
-	if _opts() == _local_opts:
+	if _opts_fallback:
 		return
 
 	_profiler.call( &'set_enabled', true )
@@ -892,7 +919,7 @@ func _stop_capture() -> void:
 	_restore_profiler()
 
 
-## Block until [signal Profiler.server_disconnected], or until [method _capture_timeout_s] elapses.
+## Block until [signal Profiler.server_disconnected], or until [member TracyOpts.capture_timeout_s] elapses.
 ## A server that stays does not hold the case. [method _close_recording] still runs.
 func _await_server_left() -> void:
 	if _profiler == null \
@@ -900,7 +927,7 @@ func _await_server_left() -> void:
 		_close_recording()
 		return
 
-	var dropped:bool = await _await_server_quiet( _capture_timeout_s() )
+	var dropped:bool = await _await_server_quiet( opts.capture_timeout_s )
 	if not dropped:
 		session.rec_wrn( "Tracy server stayed connected" )
 
@@ -1019,6 +1046,7 @@ func _estimate_disconnect_msec() -> int:
 func _report_gap() -> void:
 	if _gap_reported or _procedure_end_msec <= 0 or _disconnect_msec <= 0:
 		return
+
 	_gap_reported = true
 	var where:String = _script_path()
 	if where.is_empty():
@@ -1027,6 +1055,7 @@ func _report_gap() -> void:
 	if early_ms > 0:
 		_report_early(where, early_ms)
 		return
+
 	_report_late(where, -early_ms)
 
 
@@ -1044,20 +1073,25 @@ func _report_early( where:String, early_ms:int ) -> void:
 func _report_late( where:String, slack_ms:int ) -> void:
 	if slack_ms <= 0 or _owner() == null or _window_sec <= 0 or _capture_started_msec <= 0:
 		return
+
 	var slack_s:float = slack_ms / 1000.0
-	var allowance:float = _late_allowance_s()
+	var allowance:float = opts.late_allowance_s
 	if slack_s <= allowance:
 		return
+
 	var used_s:float = (_procedure_end_msec - _capture_started_msec) / 1000.0
 	var needed:int = maxi( 1, ceili( used_s + allowance ) )
 	if needed >= _window_sec:
 		return
-	var pad:float = _pad_s()
+
+	var pad:float = opts.pad_s
 	var suggested:float = _harness_for_window(needed, pad, _observed_procedure_s())
 	if _window_for(suggested, pad) >= _window_sec:
 		return
+
 	if suggested >= _budget_s() - 0.0005:
 		return
+
 	session.rec_wrn( "Tracy capture stayed open %.3fs after the test finished: %s. Lower %s from %.3f to %.3f." % [
 		slack_s, where, _budget_label(), _budget_s(), suggested,
 	])
@@ -1081,7 +1115,7 @@ func _early_suggestion() -> String:
 		return ""
 	var used_s:float = (_procedure_end_msec - _capture_started_msec) / 1000.0
 	var needed:int = maxi(_window_sec + 1, ceili(used_s))
-	var suggested:float = _harness_for_window(needed, _pad_s(), _observed_procedure_s())
+	var suggested:float = _harness_for_window(needed, opts.pad_s, _observed_procedure_s())
 	return "Raise %s from %.3f to %.3f." % [_budget_label(), _budget_s(), suggested]
 
 
@@ -1132,58 +1166,19 @@ func                        __Window_________________              ()->void:pass
 
 ## [code]-s[/code] is the declared harness time plus the stored pad, in whole seconds.
 func _capture_window_sec() -> int:
-	return maxi(1, ceili(_budget_s() + _pad_s()))
-
-
-static func _connect_wait_s() -> float:
-	var opts:TracyOpts = _opts()
-	if opts == null:
-		return 3.0
-	return maxf( opts.connect_wait_s, 0.0 )
-
-
-static func _capture_timeout_s() -> float:
-	var opts:TracyOpts = _opts()
-	if opts == null:
-		return 3.0
-	return maxf( opts.capture_timeout_s, 0.0 )
-
-
-static func _late_allowance_s() -> float:
-	var opts:TracyOpts = _opts()
-	if opts == null:
-		return 1.0
-	return maxf( opts.late_allowance_s, 0.0 )
-
-
-## Stored pad. One second until a measured run replaces it.
-static func _pad_s() -> float:
-	var opts:TracyOpts = _opts()
-	if opts == null:
-		return 0.0
-	return maxf( opts.pad_s, 0.0 )
-
-
-static func _pad_samples() -> int:
-	var opts:TracyOpts = _opts()
-	if opts == null:
-		return 0
-	return maxi( opts.pad_samples, 0 )
+	return maxi(1, ceili(_budget_s() + opts.pad_s))
 
 
 ## Fold one measured pad into the setting. The mean keeps the last 32 samples.
-static func _store_pad(sample:float) -> void:
-	var n:int = _pad_samples()
-	var avg:float = _pad_s()
+func _store_pad( sample:float ) -> void:
+	var n:int = opts.pad_samples
+	var avg:float = opts.pad_s
 	var next:float = maxf(sample, 0.0)
 	var next_n:int = 1
 	if n > 0:
 		var weight:int = mini(n, 31)
 		next = (avg * float(weight) + sample) / float(weight + 1)
 		next_n = mini(n + 1, 32)
-	var opts:TracyOpts = _opts()
-	if opts == null:
-		return
 	opts.pad_s = next
 	opts.pad_samples = next_n
 
@@ -1229,49 +1224,35 @@ func                        __Tools__________________              ()->void:pass
 # ╰─────────────────────
 
 ## Capture executable, Python, and both crop scripts all resolve to files.
-static func is_configured() -> bool:
-	return not _capture_exe().is_empty() \
-		and not _python_exe().is_empty() \
-		and not _tracy_script_dir().is_empty()
+## [param source] is the resource already in hand. The inspector passes the edited object.
+static func is_configured( source:Object = null ) -> bool:
+	var configured:TracyOpts = source as TracyOpts
+	var capture:String = ""
+	var python:String = ""
+	var scripts:String = ""
+	if configured != null:
+		capture = configured.capture_exe
+		python = configured.python_exe
+		scripts = configured.capture_scripts
+	return not _saved_or_env( capture, "TRACY_CAPTURE", false ).is_empty() \
+		and not _saved_or_env( python, "TRACY_PYTHON", false ).is_empty() \
+		and not _saved_or_env( scripts, "TRACY_SCRIPTS", true ).is_empty()
 
 
 ## Saved file, or [code]TRACY_CAPTURE[/code] when the saved path is empty.
-static func _capture_exe() -> String:
-	var opts:TracyOpts = _opts()
-	var configured:String = ""
-	if opts != null:
-		configured = opts.capture_exe
-
-	return _saved_or_env( configured, "TRACY_CAPTURE", false )
+func _capture_exe() -> String:
+	return _saved_or_env( opts.capture_exe, "TRACY_CAPTURE", false )
 
 
 ## Saved [code]python.exe[/code], or [code]TRACY_PYTHON[/code] when the saved path is empty.
-static func _python_exe() -> String:
+func _python_exe() -> String:
 	# [method OS.execute] starts the path itself. A bare [code]python[/code] on [code]PATH[/code] is not enough.
-	var opts:TracyOpts = _opts()
-	var configured:String = ""
-	if opts != null:
-		configured = opts.python_exe
-
-	return _saved_or_env( configured, "TRACY_PYTHON", false )
-
-
-## True when the strip scripts should rewrite the saved capture.
-static func _capture_crop() -> bool:
-	var opts:TracyOpts = _opts()
-	if opts == null:
-		return true
-	return opts.capture_crop
+	return _saved_or_env( opts.python_exe, "TRACY_PYTHON", false )
 
 
 ## Folder of both crop scripts, or [code]TRACY_SCRIPTS[/code] when the saved path is empty.
-static func _tracy_script_dir() -> String:
-	var opts:TracyOpts = _opts()
-	var configured:String = ""
-	if opts != null:
-		configured = opts.capture_scripts
-
-	return _saved_or_env( configured, "TRACY_SCRIPTS", true )
+func _tracy_script_dir() -> String:
+	return _saved_or_env( opts.capture_scripts, "TRACY_SCRIPTS", true )
 
 
 ## A non-empty [param configured] path does not fall through to [param env_name].
@@ -1304,6 +1285,7 @@ static func _tracy_scripts_present(folder:String) -> bool:
 	# An env override that names the wrong folder must miss, same as a missing install.
 	if folder.is_empty():
 		return false
+
 	return FileAccess.file_exists(folder.path_join("trim_tracy_tail.py")) \
 		and FileAccess.file_exists(folder.path_join("shift_tracy_start.py"))
 
@@ -1325,14 +1307,17 @@ func _crop_trace() -> Error:
 	if _trace_path.is_empty() or not FileAccess.file_exists(_trace_path):
 		_keep_capture( "tracy capture was not saved" )
 		return ERR_FILE_NOT_FOUND
-	if not _capture_crop():
+
+	if not opts.capture_crop:
 		session.rec( "crop off. raw capture left at " + _trace_path )
 		return OK
+
 	var python:String = _python_exe()
 	if python.is_empty():
 		# Trimming is optional. The raw capture is still a successful result.
 		session.rec_wrn( "python was not found. Raw capture left at " + _trace_path)
 		return OK
+
 	var scripts:String = _tracy_script_dir()
 	if scripts.is_empty():
 		session.rec_wrn( "tracy python scripts were not found. Raw capture left at " + _trace_path )
@@ -1344,6 +1329,7 @@ func _crop_trace() -> Error:
 	if work.is_empty():
 		session.rec_wrn( "could not create the crop folder. Raw capture left at " + _trace_path )
 		return OK
+
 	var trimmed:String = work.path_join( _trace_path.get_file() + ".tail" )
 	var tight:String = work.path_join( _trace_path.get_file() + ".tight" )
 	var trim_code:Error = _run_tracy_script(python, scripts.path_join("trim_tracy_tail.py"), PackedStringArray([
@@ -1369,6 +1355,7 @@ func _crop_trace() -> Error:
 		_drop_file(tight)
 		session.rec_wrn( "cropped capture was not installed. Raw file left at " + _trace_path )
 		return OK
+
 	return OK
 
 
@@ -1377,9 +1364,11 @@ func _crop_dir() -> String:
 	var folder:String = ProjectSettings.globalize_path( "user://case_crop" )
 	if DirAccess.dir_exists_absolute( folder ):
 		return folder
+
 	var made:Error = DirAccess.make_dir_recursive_absolute( folder )
 	if made != OK and not DirAccess.dir_exists_absolute( folder ):
 		return ""
+
 	return folder
 
 
@@ -1402,6 +1391,7 @@ func _run_tracy_script(python:String, script:String, args:PackedStringArray) -> 
 			detail += "\n" + note
 		session.rec_wrn( detail )
 		return ERR_SCRIPT_FAILED
+
 	if not text.is_empty():
 		session.rec( _crop_note(text))
 	return OK
@@ -1425,10 +1415,12 @@ func _wrote_file(line:String) -> String:
 	var mark:String = "wrote "
 	if not line.begins_with(mark):
 		return line
+
 	var rest:String = line.substr(mark.length())
 	var colon:int = rest.find(": ")
 	if colon < 0:
 		return line
+
 	return mark + rest.substr(0, colon).get_file() + rest.substr(colon)
 
 
@@ -1441,6 +1433,7 @@ func _install_cropped(tight:String) -> Error:
 		if cleared != OK:
 			session.rec_wrn( "could not clear " + parked)
 			return cleared
+
 	var moved:Error = DirAccess.rename_absolute(_trace_path, parked)
 	if moved != OK:
 		session.rec_wrn( "could not park the raw capture")
@@ -1466,6 +1459,7 @@ func _drop_file(path:String) -> void:
 	# A crop step can fail before the temp is written.
 	if not FileAccess.file_exists(path):
 		return
+
 	var removed:Error = DirAccess.remove_absolute(path)
 	if removed != OK:
 		session.rec_wrn( "could not remove " + path)

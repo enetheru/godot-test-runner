@@ -68,7 +68,7 @@ class Enabled extends EditorProperty:
 		if opts == null:
 			return
 		var supported:bool = Engine.has_singleton( &"Profiler" )
-		var capture_ready:bool = supported and _Capture.is_configured()
+		var capture_ready:bool = supported and _Capture.is_configured( opts )
 		var enabled:Variant = opts.get( &"enabled" )
 		var on:bool = enabled if enabled is bool else false
 		_check.visible = supported
@@ -149,7 +149,7 @@ class Pad extends EditorProperty:
 		var opts:Object = get_edited_object()
 		if opts == null:
 			return
-		var capture_ready:bool = Engine.has_singleton( &"Profiler" ) and _Capture.is_configured()
+		var capture_ready:bool = Engine.has_singleton( &"Profiler" ) and _Capture.is_configured( opts )
 		var raw:Variant = opts.get( &"pad_s" )
 		var pad:float = raw if raw is float else 0.0
 		_slider.read_only = not capture_ready
