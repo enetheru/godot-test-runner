@@ -148,7 +148,13 @@ func _on_server_connected() -> void:
 
 	_handshake_open = false
 	_disarm_deadline()
-	_prepare_idle()
+	# The name-idle timer starts paused, before recording. Post only unpauses it.
+	if _deadline_timer != null \
+	and _NAME_IDLE_MSEC > 0:
+		_deadline_timer.paused = true
+		_deadline_timer.wait_time = maxf( float( _NAME_IDLE_MSEC ) / 1000.0, 0.001 )
+		_deadline_timer.start()
+		_idle_ready = true
 	_capture_started_msec = Time.get_ticks_msec()
 	_arm_recording()
 	_handshake_settled.emit.call_deferred( true )
@@ -221,7 +227,11 @@ func _pre() -> Error:
 		return ERR_UNAVAILABLE
 
 	_profiler_was_enabled = _profiler.call(&'is_enabled')
-	_remember_host()
+	# Read the host loop once. A script host has [signal iterated]. An editor tree does not.
+	if not _host_ready:
+		_host_ready = true
+		_host_loop = Engine.get_main_loop()
+		_use_iterated = _host_loop != null and _host_loop.has_signal( &'iterated' )
 
 	# A fresh process is already silent. A queued silence lands on the next
 	# frame mark, before a later connect signal arms this capture.
@@ -229,12 +239,28 @@ func _pre() -> Error:
 	if _profiler_was_enabled:
 		_profiler.call( &'set_enabled', false )
 
-	_listen_server_connected()
-	_listen_server_disconnected()
+	# Listen for [signal Profiler.server_connected] for this capture's handshake.
+	var connected_sig:Signal = Signal( _profiler, &'server_connected' )
+	if not connected_sig.is_connected( _on_server_connected ):
+		var connect_err:int = connected_sig.connect( _on_server_connected )
+		if connect_err != OK:
+			push_error( "TracyCapture connect listen failed (%s)" % error_string( connect_err ) )
+
+	# Listen for [signal Profiler.server_disconnected] until the capture wait ends.
+	var disconnected_sig:Signal = Signal( _profiler, &'server_disconnected' )
+	if not disconnected_sig.is_connected( _on_server_disconnected ):
+		@warning_ignore("return_value_discarded")
+		disconnected_sig.connect( _on_server_disconnected )
 
 	# Masks land before the arm, so the connect flush only queues the enable.
-	if not _opts_fallback:
-		_apply_masks()
+	# Snapshot the live mask, then write the selected categories and features.
+	# A second call keeps the first snapshot.
+	if not _opts_fallback and not _masks_saved:
+		_saved_category_mask = _read_mask( TracyOpts.CATEGORY_BITS )
+		_saved_feature_mask = _read_mask( TracyOpts.FEATURE_BITS )
+		_masks_saved = true
+		_write_mask( TracyOpts.CATEGORY_BITS, _flags_to_mask( opts.categories, TracyOpts.CATEGORY_BITS ) )
+		_write_mask( TracyOpts.FEATURE_BITS, _flags_to_mask( opts.features, TracyOpts.FEATURE_BITS ) )
 
 	# A capture still attached from the previous case shares this console, and
 	# the stopper then refuses Ctrl+C. Wait for it to drop. A server that
@@ -263,7 +289,16 @@ func _pre() -> Error:
 	if session != null and not session.run_kind.is_empty():
 		kind = session.run_kind
 	var capture_file:String = "%s.%s.tracy" % [ script_path.get_basename(), kind ]
-	_trace_path = _absolute_trace( capture_file )
+	# Native path beside the script. A pack has no project directory, so [code]CASE_PROJECT[/code] supplies it.
+	var native:String = ProjectSettings.globalize_path( capture_file )
+	if native.is_absolute_path():
+		_trace_path = native
+	else:
+		var project_root:String = OS.get_environment( "CASE_PROJECT" )
+		if project_root.is_empty():
+			_trace_path = native
+		else:
+			_trace_path = project_root.path_join( native )
 	session._lvl = Log.Level.NOTICE
 	if (session._log_mask & Log.Level.EXCLUSIVE_NOTICE) != 0:
 		session.rec( "script %s" % script_path )
@@ -303,9 +338,31 @@ func _pre() -> Error:
 
 	# The connect signal queues the enable. The resolve runs after that flush
 	# applies it. The deadline is only the path where the signal does not come.
-	var connected:bool = await _await_handshake()
+	# True when [signal Profiler.server_connected] arrives before [member TracyOpts.connect_wait_s] elapses.
+	# The resume is deferred until the frame flush has applied the queued enable.
+	var connected:bool = false
+	var wait_s:float = opts.connect_wait_s
+	if wait_s > 0.0:
+		_handshake_open = true
+		_arm_deadline( wait_s, _resolve_handshake.bind( false ) )
+		connected = await _handshake_settled
 	if not connected:
-		await _stop_capture()
+		# End a capture that will not save. Returns once that server is gone.
+		# [method OS.kill] does not flush the trace. Use it only when the process failed to connect.
+		_pull_capture_output()
+		var pid:int = _capture_pid
+		if pid >= 0 \
+		and OS.is_process_running( pid ):
+			var killed:Error = OS.kill( pid )
+			if killed != OK:
+				session._lvl = Log.Level.ERROR
+				if (session._log_mask & Log.Level.EXCLUSIVE_ERROR) != 0:
+					session.rec( "tracy-capture did not die" )
+
+		await _await_server_left()
+		_report_capture_output()
+		_capture_pid = -1
+		_restore_profiler()
 		_keep_capture( "timed out waiting for tracy-capture to connect on port %d" % Profiler.get_port() )
 		return ERR_CANT_CONNECT
 
@@ -316,7 +373,22 @@ func _pre() -> Error:
 func _post() -> Error:
 	# The procedure has returned. Silence, let the client commit names, then stop.
 	# [signal Profiler.server_disconnected] restores the profiler. The file is done then.
-	_mark_procedure_end()
+	# Record the procedure end. A server that has already left is stamped from the handshake.
+	_procedure_end_msec = Time.get_ticks_msec()
+	if _disconnect_msec <= 0 \
+	and _profiler != null \
+	and not _profiler.call( &'is_server_connected' ):
+		# [code]-s[/code] deadline when the frame mark has not emitted the signal yet.
+		var now:int = Time.get_ticks_msec()
+		if _capture_started_msec <= 0 or _window_sec <= 0:
+			_disconnect_msec = now
+		else:
+			var deadline:int = _capture_started_msec + _window_sec * 1000
+			if deadline > 0 and deadline < now:
+				_disconnect_msec = deadline
+			else:
+				_disconnect_msec = now
+
 	if _server_already_connected:
 		_profiler.call( &'set_enabled', _profiler_was_enabled )
 		_report_gap()
@@ -324,7 +396,19 @@ func _post() -> Error:
 
 	_arm_profiler = false
 	_profiler.call( &'set_enabled', false )
-	await _await_idle()
+	# One wake of the deadline. The client uses it to commit names before the stop signal.
+	# The timer was started and paused before recording. This only unpauses it.
+	if _NAME_IDLE_MSEC > 0:
+		if _idle_ready \
+		and _deadline_timer != null:
+			_deadline_fire = _resolve_idle
+			_deadline_msec = Time.get_ticks_msec() + _NAME_IDLE_MSEC
+			_deadline_timer.paused = false
+			await _idle_settled
+			_idle_ready = false
+		else:
+			_arm_deadline( float( _NAME_IDLE_MSEC ) / 1000.0, _resolve_idle )
+			await _idle_settled
 
 	# [code]SIGINT[/code] is the stop [code]-s[/code] uses. The process writes the file, then exits.
 	# Python is optional here. Without it, [code]-s[/code] still closes the file.
@@ -335,7 +419,30 @@ func _post() -> Error:
 			if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
 				session.rec( "python was not found. capture left until -s ends" )
 		else:
-			_signal_capture()
+			# Stop a connected capture so [code]-s[/code] does not have to run out.
+			# The helper attaches to that process's console and sends Ctrl+C.
+			# A shared console is refused: the signal would hit every process on it.
+			# [method OS.execute] starts the path itself. A bare python on PATH is not enough.
+			var stop_python:String = _saved_or_env( opts.python_exe, "TRACY_PYTHON", false )
+			assert( not stop_python.is_empty() )
+
+			var captured:Array = []
+			var exit_code:int = OS.execute(
+					stop_python,
+					PackedStringArray([ "-c", _SIGINT_CODE % _capture_pid ]),
+					captured, true )
+			if exit_code != 0:
+				session._lvl = Log.Level.WARNING
+				if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
+					var detail:String = ""
+					for chunk:Variant in captured:
+						detail += str( chunk )
+
+					detail = detail.strip_edges()
+					if detail.is_empty():
+						session.rec( "tracy-capture stop signal failed (%d)" % exit_code )
+					else:
+						session.rec( "tracy-capture stop signal failed (%d) %s" % [ exit_code, detail ] )
 
 	await _await_server_left()
 	_capture_ended_msec = Time.get_ticks_msec()
@@ -344,11 +451,160 @@ func _post() -> Error:
 	_pull_capture_output()
 	_report_capture_output()
 	_report_gap()
-	_remember_pad()
+	# The pad is the launch-to-setup gap. Incomplete phases stay out of that sample.
+	if session != null \
+	and _capture_launched_msec > 0 \
+	and _capture_ended_msec > 0:
+		var setup_s:float = session.setup_s
+		var run_s:float = session.run_s
+		var cleanup_s:float = session.cleanup_s
+		if setup_s < 0.0 \
+		or run_s < 0.0 \
+		or cleanup_s < 0.0:
+			session._lvl = Log.Level.NOTICE
+			if (session._log_mask & Log.Level.EXCLUSIVE_NOTICE) != 0:
+				session.rec( "capture ended with phases incomplete" )
+			session._lvl = Log.Level.DEBUG
+			if (session._log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0:
+				session.rec( "capture start=%d end=%d" % [
+					_capture_launched_msec, _capture_ended_msec,
+				] )
+
+		var wall:float = ( _capture_ended_msec - _capture_launched_msec ) / 1000.0
+		var harness:float = setup_s + run_s + cleanup_s
+		# Time from launch until setup. Folding wall-minus-harness would grow every run,
+		# because [code]-s[/code] holds the process open for the whole window.
+		var sample:float = 0.0
+		var mark:int = session.harness_mark_msec
+		if mark > _capture_launched_msec:
+			sample = ( mark - _capture_launched_msec ) / 1000.0
+		session._lvl = Log.Level.NOTICE
+		if (session._log_mask & Log.Level.EXCLUSIVE_NOTICE) != 0:
+			session.rec( "capture wall=%.3f harness=%.3f pad=%.3f start=%d end=%d" % [
+				wall, harness, sample, _capture_launched_msec, _capture_ended_msec,
+			] )
+		# Fold one measured pad into the setting. The mean keeps the last 32 samples.
+		var n:int = opts.pad_samples
+		var avg:float = opts.pad_s
+		var next:float = maxf( sample, 0.0 )
+		var next_n:int = 1
+		if n > 0:
+			var weight:int = mini( n, 31 )
+			next = ( avg * float( weight ) + sample ) / float( weight + 1 )
+			next_n = mini( n + 1, 32 )
+		opts.pad_s = next
+		opts.pad_samples = next_n
+
 	_capture_pid = -1
 	_drop_server_disconnected()
-	var cropped:Error = _crop_trace()
-	return cropped
+	# Trim the saved tail, then drop the startup frames. The file at [member _trace_path] is the result.
+	# Both scripts refuse an output path equal to the input, so the crop lands in temps first.
+	if _trace_path.is_empty() or not FileAccess.file_exists( _trace_path ):
+		_keep_capture( "tracy capture was not saved" )
+		return ERR_FILE_NOT_FOUND
+
+	if not opts.capture_crop:
+		session._lvl = Log.Level.NOTICE
+		if (session._log_mask & Log.Level.EXCLUSIVE_NOTICE) != 0:
+			session.rec( "crop off. raw capture left at " + _trace_path )
+		return OK
+
+	var python:String = _saved_or_env( opts.python_exe, "TRACY_PYTHON", false )
+	if python.is_empty():
+		# Trimming is optional. The raw capture is still a successful result.
+		session._lvl = Log.Level.WARNING
+		if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
+			session.rec( "python was not found. Raw capture left at " + _trace_path )
+		return OK
+
+	var scripts:String = _saved_or_env( opts.capture_scripts, "TRACY_SCRIPTS", true )
+	if scripts.is_empty():
+		session._lvl = Log.Level.WARNING
+		if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
+			session.rec( "tracy python scripts were not found. Raw capture left at " + _trace_path )
+		return OK
+
+	# Temps stay out of the project. A new file under res:// reloads the editor
+	# script that is still waiting on this run.
+	# Absolute folder for crop temps. Outside the project, so the editor does not rescan.
+	var folder:String = ProjectSettings.globalize_path( "user://case_crop" )
+	var work:String = ""
+	if DirAccess.dir_exists_absolute( folder ):
+		work = folder
+	else:
+		var made:Error = DirAccess.make_dir_recursive_absolute( folder )
+		if made == OK or DirAccess.dir_exists_absolute( folder ):
+			work = folder
+	if work.is_empty():
+		session._lvl = Log.Level.WARNING
+		if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
+			session.rec( "could not create the crop folder. Raw capture left at " + _trace_path )
+		return OK
+
+	var trimmed:String = work.path_join( _trace_path.get_file() + ".tail" )
+	var tight:String = work.path_join( _trace_path.get_file() + ".tight" )
+	var trim_code:Error = _run_tracy_script( python, scripts.path_join( "trim_tracy_tail.py" ), PackedStringArray([
+		_trace_path, "-o", trimmed, "--force",
+	]) )
+	if trim_code != OK:
+		_drop_file( trimmed )
+		_drop_file( tight )
+		session._lvl = Log.Level.WARNING
+		if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
+			session.rec( "trim left the raw capture at " + _trace_path )
+		return OK
+
+	var shift_code:Error = _run_tracy_script( python, scripts.path_join( "shift_tracy_start.py" ), PackedStringArray([
+		trimmed, "--trim-init", "-o", tight, "--force",
+	]) )
+	_drop_file( trimmed )
+	if shift_code != OK:
+		_drop_file( tight )
+		session._lvl = Log.Level.WARNING
+		if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
+			session.rec( "shift left the raw capture at " + _trace_path )
+		return OK
+
+	# Move the cropped file onto [member _trace_path].
+	# Park the raw capture until the cropped file is in its place.
+	session._lvl = Log.Level.WARNING
+	var parked:String = _trace_path + ".raw"
+	var installed:Error = OK
+	if FileAccess.file_exists( parked ):
+		var cleared:Error = DirAccess.remove_absolute( parked )
+		if cleared != OK:
+			if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
+				session.rec( "could not clear " + parked )
+			installed = cleared
+	if installed == OK:
+		var moved:Error = DirAccess.rename_absolute( _trace_path, parked )
+		if moved != OK:
+			if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
+				session.rec( "could not park the raw capture" )
+			installed = moved
+	if installed == OK:
+		var placed:Error = DirAccess.rename_absolute( tight, _trace_path )
+		if placed != OK:
+			var back:Error = DirAccess.rename_absolute( parked, _trace_path )
+			if back != OK:
+				if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
+					session.rec( "cropped trace is at " + tight + " and the raw capture is at " + parked )
+			else:
+				if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
+					session.rec( "could not install the cropped capture" )
+			installed = placed
+		else:
+			var dropped:Error = DirAccess.remove_absolute( parked )
+			if dropped != OK and (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
+				session.rec( "cropped capture is in place. raw copy remains at " + parked )
+	if installed != OK:
+		_drop_file( tight )
+		session._lvl = Log.Level.WARNING
+		if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
+			session.rec( "cropped capture was not installed. Raw file left at " + _trace_path )
+		return OK
+
+	return OK
 
 
 ## Write [param text] into the open capture.
@@ -406,16 +662,6 @@ func _bind_opts() -> void:
 	opts = loaded
 
 
-## Read the host loop once. A script host has [signal iterated]. An editor tree does not.
-func _remember_host() -> void:
-	if _host_ready:
-		return
-
-	_host_ready = true
-	_host_loop = Engine.get_main_loop()
-	_use_iterated = _host_loop != null and _host_loop.has_signal( &'iterated' )
-
-
 ## TR_Case script path when the owner has one. Otherwise the owner's own script.
 func _script_path() -> String:
 	if session == null \
@@ -423,19 +669,6 @@ func _script_path() -> String:
 		return ""
 
 	return session.case_path
-
-
-## Native path beside the script. A pack has no project directory, so [code]CASE_PROJECT[/code] supplies it.
-func _absolute_trace( res_path:String ) -> String:
-	var native:String = ProjectSettings.globalize_path( res_path )
-	if native.is_absolute_path():
-		return native
-
-	var root:String = OS.get_environment( "CASE_PROJECT" )
-	if root.is_empty():
-		return native
-
-	return root.path_join( native )
 
 
 func _budget_s() -> float:
@@ -474,33 +707,6 @@ func                        __Listen_________________              ()->void:pass
 # │|____|_/__/\__\___|_||_|
 # ╰─────────────────────────
 
-## Listen for [signal Profiler.server_connected] for this capture's handshake.
-func _listen_server_connected() -> void:
-	if _profiler == null:
-		return
-
-	var connected_sig:Signal = Signal( _profiler, &'server_connected' )
-	if connected_sig.is_connected( _on_server_connected ):
-		return
-
-	var err:int = connected_sig.connect( _on_server_connected )
-	if err != OK:
-		push_error( "TracyCapture connect listen failed (%s)" % error_string( err ) )
-
-
-## Listen for [signal Profiler.server_disconnected] until the capture wait ends.
-func _listen_server_disconnected() -> void:
-	if _profiler == null:
-		return
-
-	var disconnected_sig:Signal = Signal(_profiler, &'server_disconnected')
-	if disconnected_sig.is_connected(_on_server_disconnected):
-		return
-
-	@warning_ignore("return_value_discarded")
-	disconnected_sig.connect(_on_server_disconnected)
-
-
 ## Drop the disconnect watch.
 func _drop_server_disconnected() -> void:
 	if _profiler == null:
@@ -521,17 +727,6 @@ func                        __Handshake______________              ()->void:pass
 # │| __ / _` | ' \/ _` (_-< ' \/ _` | / / -_)
 # │|_||_\__,_|_||_\__,_/__/_||_\__,_|_\_\___|
 # ╰───────────────────────────────────────────
-
-## True when [signal Profiler.server_connected] arrives before [member TracyOpts.connect_wait_s] elapses.
-## The resume is deferred until the frame flush has applied the queued enable.
-func _await_handshake() -> bool:
-	var wait_s:float = opts.connect_wait_s
-	if wait_s <= 0.0:
-		return false
-
-	_handshake_open = true
-	_arm_deadline( wait_s, _resolve_handshake.bind( false ) )
-	return await _handshake_settled
 
 func _resolve_handshake( ok:bool ) -> void:
 	if not _handshake_open:
@@ -599,41 +794,39 @@ func _arm_deadline( wait_s:float, fire:Callable ) -> void:
 	if session != null:
 		tree = session.scene_tree
 	if tree != null:
-		_ensure_deadline_timer( tree )
+		# One deadline timer on the scene tree. The next case reuses the node.
+		if _deadline_timer == null:
+			var prior:Node = tree.root.get_node_or_null( "TracyCaptureDeadline" )
+			if prior is Timer:
+				_deadline_timer = prior
+				for conn:Dictionary in _deadline_timer.timeout.get_connections():
+					@warning_ignore("unsafe_call_argument")
+					_deadline_timer.timeout.disconnect( conn.callable )
+				var adopt_err:int = _deadline_timer.timeout.connect( _fire_deadline )
+				if adopt_err != OK:
+					push_error( "TracyCapture deadline adopt failed (%s)" % error_string( adopt_err ) )
+			else:
+				var timer := Timer.new()
+				timer.one_shot = true
+				timer.name = "TracyCaptureDeadline"
+				var timer_err:int = timer.timeout.connect( _fire_deadline )
+				if timer_err != OK:
+					push_error( "TracyCapture deadline connect failed (%s)" % error_string( timer_err ) )
+				else:
+					tree.root.add_child( timer )
+					_deadline_timer = timer
 		# The name-idle leaves this shared node paused. start() does not clear that.
 		_deadline_timer.paused = false
 		_deadline_timer.start( maxf( wait_s, 0.001 ) )
 	elif _use_iterated:
-		_listen_iterated()
+		# The script host counts [signal iterated]. A second connection would fire the deadline twice.
+		var sig:Signal = Signal( _host_loop, &'iterated' )
+		if not sig.is_connected( _on_deadline_tick ):
+			var tick_err:int = sig.connect( _on_deadline_tick )
+			if tick_err != OK:
+				push_error( "TracyCapture deadline tick failed (%s)" % error_string( tick_err ) )
 	else:
 		fire.call()
-
-
-func _ensure_deadline_timer( tree:SceneTree ) -> void:
-	if _deadline_timer != null:
-		return
-
-	var prior:Node = tree.root.get_node_or_null( "TracyCaptureDeadline" )
-	if prior is Timer:
-		_deadline_timer = prior
-		for conn:Dictionary in _deadline_timer.timeout.get_connections():
-			@warning_ignore("unsafe_call_argument")
-			_deadline_timer.timeout.disconnect( conn.callable )
-		var adopt_err:int = _deadline_timer.timeout.connect( _fire_deadline )
-		if adopt_err != OK:
-			push_error( "TracyCapture deadline adopt failed (%s)" % error_string( adopt_err ) )
-		return
-
-	var timer := Timer.new()
-	timer.one_shot = true
-	timer.name = "TracyCaptureDeadline"
-	var err:int = timer.timeout.connect( _fire_deadline )
-	if err != OK:
-		push_error( "TracyCapture deadline connect failed (%s)" % error_string( err ) )
-		return
-
-	tree.root.add_child( timer )
-	_deadline_timer = timer
 
 
 func _fire_deadline() -> void:
@@ -663,16 +856,6 @@ func _disarm_deadline() -> void:
 	_drop_iterated()
 
 
-func _listen_iterated() -> void:
-	var sig:Signal = Signal( _host_loop, &'iterated' )
-	if sig.is_connected( _on_deadline_tick ):
-		return
-
-	var err:int = sig.connect( _on_deadline_tick )
-	if err != OK:
-		push_error( "TracyCapture deadline tick failed (%s)" % error_string( err ) )
-
-
 func _drop_iterated() -> void:
 	if not _use_iterated:
 		return
@@ -692,36 +875,6 @@ func                        __Idle___________________              ()->void:pass
 # │ | |/ _` | / -_)
 # │|___\__,_|_\___|
 # ╰─────────────────
-
-func _prepare_idle() -> void:
-	if _deadline_timer == null \
-	or _NAME_IDLE_MSEC <= 0:
-		return
-
-	_deadline_timer.paused = true
-	_deadline_timer.wait_time = maxf( float( _NAME_IDLE_MSEC ) / 1000.0, 0.001 )
-	_deadline_timer.start()
-	_idle_ready = true
-
-
-## One wake of the deadline. The client uses it to commit names before the stop signal.
-## The timer was started and paused before recording. This only unpauses it.
-func _await_idle() -> void:
-	if _NAME_IDLE_MSEC <= 0:
-		return
-
-	if _idle_ready \
-	and _deadline_timer != null:
-		_deadline_fire = _resolve_idle
-		_deadline_msec = Time.get_ticks_msec() + _NAME_IDLE_MSEC
-		_deadline_timer.paused = false
-		await _idle_settled
-		_idle_ready = false
-		return
-
-	_arm_deadline( float( _NAME_IDLE_MSEC ) / 1000.0, _resolve_idle )
-	await _idle_settled
-
 
 func _resolve_idle() -> void:
 	_disarm_deadline()
@@ -745,19 +898,6 @@ func                        __Masks__________________              ()->void:pass
 # │| |\/| / _` (_-< / /(_-<
 # │|_|  |_\__,_/__/_\_\/__/
 # ╰─────────────────────────
-
-## Snapshot the live mask, then write the selected categories and features.
-## A second call keeps the first snapshot.
-func _apply_masks() -> void:
-	if _masks_saved:
-		return
-
-	_saved_category_mask = _read_mask( TracyOpts.CATEGORY_BITS )
-	_saved_feature_mask = _read_mask( TracyOpts.FEATURE_BITS )
-	_masks_saved = true
-	_write_mask( TracyOpts.CATEGORY_BITS, _flags_to_mask( opts.categories, TracyOpts.CATEGORY_BITS ) )
-	_write_mask( TracyOpts.FEATURE_BITS, _flags_to_mask( opts.features, TracyOpts.FEATURE_BITS ) )
-
 
 ## Stored bits among [param bits]. One query per bit: [method Profiler.is_mask_enabled] is true only when every bit in the argument is on.
 func _read_mask( bits:PackedInt32Array ) -> int:
@@ -795,18 +935,6 @@ func _flags_to_mask( flags:int, bits:PackedInt32Array ) -> int:
 			mask |= bits[ index ]
 
 	return mask
-
-
-## Write the snapshotted categories and features back.
-func _restore_masks() -> void:
-	if _profiler == null \
-	or not _masks_saved:
-		_masks_saved = false
-		return
-
-	_write_mask( TracyOpts.CATEGORY_BITS, _saved_category_mask )
-	_write_mask( TracyOpts.FEATURE_BITS, _saved_feature_mask )
-	_masks_saved = false
 
 #endregion Masks
 
@@ -857,7 +985,11 @@ func _close_recording() -> void:
 	var connected_sig:Signal = Signal( _profiler, &'server_connected' )
 	if connected_sig.is_connected( _on_server_connected ):
 		connected_sig.disconnect( _on_server_connected )
-	_restore_masks()
+	# Write the snapshotted categories and features back.
+	if _masks_saved:
+		_write_mask( TracyOpts.CATEGORY_BITS, _saved_category_mask )
+		_write_mask( TracyOpts.FEATURE_BITS, _saved_feature_mask )
+		_masks_saved = false
 	_profiler.call( &'set_enabled', _profiler_was_enabled )
 	_idle_settled.emit()
 
@@ -879,58 +1011,6 @@ func                        __Signal_________________              ()->void:pass
 # │\__ \ / _` | ' \/ _` | |
 # │|___/_\__, |_||_\__,_|_|
 # ╰──────|___/──────────────
-
-## Stop a connected capture so [code]-s[/code] does not have to run out.
-## The helper attaches to that process's console and sends Ctrl+C.
-## A shared console is refused: the signal would hit every process on it.
-func _signal_capture() -> void:
-	# [method OS.execute] starts the path itself. A bare python on PATH is not enough.
-	var python:String = _saved_or_env( opts.python_exe, "TRACY_PYTHON", false )
-	assert( not python.is_empty() )
-
-	var captured:Array = []
-	var exit_code:int = OS.execute(
-			python,
-			PackedStringArray([ "-c", _SIGINT_CODE % _capture_pid ]),
-			captured, true )
-
-	if exit_code == 0:
-		return
-
-	session._lvl = Log.Level.WARNING
-	if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) == 0:
-		return
-
-	var detail:String = ""
-	for chunk:Variant in captured:
-		detail += str(chunk)
-
-	detail = detail.strip_edges()
-	if detail.is_empty():
-		session.rec( "tracy-capture stop signal failed (%d)" % exit_code )
-		return
-
-	session.rec( "tracy-capture stop signal failed (%d) %s" % [exit_code, detail] )
-
-
-## End a capture that will not save. Returns once that server is gone.
-func _stop_capture() -> void:
-	# [method OS.kill] does not flush the trace. Use it only when the process failed to connect.
-	_pull_capture_output()
-	var pid:int = _capture_pid
-	if pid >= 0 \
-	and OS.is_process_running( pid ):
-		var killed:Error = OS.kill( pid )
-		if killed != OK:
-			session._lvl = Log.Level.ERROR
-			if (session._log_mask & Log.Level.EXCLUSIVE_ERROR) != 0:
-				session.rec( "tracy-capture did not die" )
-
-	await _await_server_left()
-	_report_capture_output()
-	_capture_pid = -1
-	_restore_profiler()
-
 
 ## Block until [signal Profiler.server_disconnected], or until [member TracyOpts.capture_timeout_s] elapses.
 ## A server that stays does not hold the case. [method _close_recording] still runs.
@@ -998,7 +1078,12 @@ func _pull_pipe( pipe:FileAccess, closed:bool ) -> void:
 ## Keep the capture process output for the info card and close the pipes.
 func _report_capture_output() -> void:
 	_pull_capture_output()
-	_capture_output = _plain_capture( _capture_log )
+	# The info card keeps the text without carriage returns or ANSI color.
+	var flat:String = _capture_log.replace( "\r\n", "\n" ).replace( "\r", "\n" )
+	var ansi := RegEx.new()
+	if ansi.compile( "\u001b\\[[0-9;]*[A-Za-z]" ) == OK:
+		flat = ansi.sub( flat, "", true )
+	_capture_output = flat.strip_edges()
 	_capture_log = ""
 	# Close both capture pipes.
 	if _capture_out != null and _capture_out.is_open():
@@ -1007,14 +1092,6 @@ func _report_capture_output() -> void:
 		_capture_err.close()
 	_capture_out = null
 	_capture_err = null
-
-
-func _plain_capture( text:String ) -> String:
-	var flat:String = text.replace( "\r\n", "\n" ).replace( "\r", "\n" )
-	var ansi := RegEx.new()
-	if ansi.compile( "\u001b\\[[0-9;]*[A-Za-z]" ) == OK:
-		flat = ansi.sub( flat, "", true )
-	return flat.strip_edges()
 
 #endregion Output
 
@@ -1028,31 +1105,6 @@ func                        __Report_________________              ()->void:pass
 # │|_|_\___| .__/\___/_|  \__|
 # ╰────────|_|─────────────────
 
-## Record the procedure end. A server that has already left is stamped from the handshake.
-func _mark_procedure_end() -> void:
-	_procedure_end_msec = Time.get_ticks_msec()
-
-	if _disconnect_msec > 0 \
-	or _profiler == null:
-		return
-
-	if _profiler.call(&'is_server_connected'):
-		return
-
-	_disconnect_msec = _estimate_disconnect_msec()
-
-
-## [code]-s[/code] deadline when the frame mark has not emitted the signal yet.
-func _estimate_disconnect_msec() -> int:
-	var now:int = Time.get_ticks_msec()
-	if _capture_started_msec <= 0 or _window_sec <= 0:
-		return now
-	var deadline:int = _capture_started_msec + _window_sec * 1000
-	if deadline > 0 and deadline < now:
-		return deadline
-	return now
-
-
 ## Warn with the gap, and a budget change when the window would move.
 func _report_gap() -> void:
 	if _gap_reported or _procedure_end_msec <= 0 or _disconnect_msec <= 0:
@@ -1064,28 +1116,27 @@ func _report_gap() -> void:
 		where = "unknown test"
 	var early_ms:int = _procedure_end_msec - _disconnect_msec
 	if early_ms > 0:
-		_report_early(where, early_ms)
+		# The capture ended while the procedure was still running.
+		session._lvl = Log.Level.WARNING
+		if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) == 0:
+			return
+
+		var early_s:float = early_ms / 1000.0
+		# Raise the budget far enough that [code]-s[/code] still covers the procedure.
+		var suggestion:String = ""
+		if session != null and _window_sec > 0 and _capture_started_msec > 0:
+			var early_used_s:float = ( _procedure_end_msec - _capture_started_msec ) / 1000.0
+			var early_needed:int = maxi( _window_sec + 1, ceili( early_used_s ) )
+			var early_suggested:float = _harness_for_window( early_needed, opts.pad_s, _observed_procedure_s() )
+			suggestion = "Raise %s from %.3f to %.3f." % [ "budget_s", _budget_s(), early_suggested ]
+		if suggestion.is_empty():
+			session.rec( "Tracy server disconnected %.3fs before the test finished: %s" % [ early_s, where ] )
+			return
+		session.rec( "Tracy server disconnected %.3fs before the test finished: %s. %s" % [ early_s, where, suggestion ] )
 		return
 
-	_report_late(where, -early_ms)
-
-
-## The capture ended while the procedure was still running.
-func _report_early( where:String, early_ms:int ) -> void:
-	session._lvl = Log.Level.WARNING
-	if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) == 0:
-		return
-
-	var early_s:float = early_ms / 1000.0
-	var suggestion:String = _early_suggestion()
-	if suggestion.is_empty():
-		session.rec( "Tracy server disconnected %.3fs before the test finished: %s" % [early_s, where] )
-		return
-	session.rec( "Tracy server disconnected %.3fs before the test finished: %s. %s" % [early_s, where, suggestion] )
-
-
-## The capture stayed open after the procedure. Slack within [member TracyOpts.late_allowance_s] is allowed.
-func _report_late( where:String, slack_ms:int ) -> void:
+	# The capture stayed open after the procedure. Slack within [member TracyOpts.late_allowance_s] is allowed.
+	var slack_ms:int = -early_ms
 	if session == null:
 		return
 	session._lvl = Log.Level.WARNING
@@ -1099,13 +1150,13 @@ func _report_late( where:String, slack_ms:int ) -> void:
 	if slack_s <= allowance:
 		return
 
-	var used_s:float = (_procedure_end_msec - _capture_started_msec) / 1000.0
+	var used_s:float = ( _procedure_end_msec - _capture_started_msec ) / 1000.0
 	var needed:int = maxi( 1, ceili( used_s + allowance ) )
 	if needed >= _window_sec:
 		return
 
 	var pad:float = opts.pad_s
-	var suggested:float = _harness_for_window(needed, pad, _observed_procedure_s())
+	var suggested:float = _harness_for_window( needed, pad, _observed_procedure_s() )
 	# Whole-second window for this budget and pad.
 	if maxi( 1, ceili( suggested + pad ) ) >= _window_sec:
 		return
@@ -1129,16 +1180,6 @@ func                        __Suggest________________              ()->void:pass
 # │|___/\_,_\__, \__, \___/__/\__|
 # │         |___/|___/
 # ╰────────────────────────────────
-
-## Raise the budget far enough that [code]-s[/code] still covers the procedure.
-func _early_suggestion() -> String:
-	if session == null or _window_sec <= 0 or _capture_started_msec <= 0:
-		return ""
-	var used_s:float = (_procedure_end_msec - _capture_started_msec) / 1000.0
-	var needed:int = maxi(_window_sec + 1, ceili(used_s))
-	var suggested:float = _harness_for_window(needed, opts.pad_s, _observed_procedure_s())
-	return "Raise %s from %.3f to %.3f." % [ "budget_s", _budget_s(), suggested ]
-
 
 ## Setup, the body, and cleanup, or the span from the harness mark when a phase did not finish.
 func _observed_procedure_s() -> float:
@@ -1164,66 +1205,6 @@ func _harness_for_window( needed_window:int, pad:float, floor_s:float ) -> float
 	return suggested
 
 #endregion Suggest
-
-
-#region Window - Declared capture window and the measured pad
-#MARK: Window
-func                        __Window_________________              ()->void:pass
-# │__      ___         _
-# │\ \    / (_)_ _  __| |_____ __ __
-# │ \ \/\/ /| | ' \/ _` / _ \ V  V /
-# │  \_/\_/ |_|_||_\__,_\___/\_/\_/
-# ╰──────────────────────────────────
-
-## Fold one measured pad into the setting. The mean keeps the last 32 samples.
-func _store_pad( sample:float ) -> void:
-	var n:int = opts.pad_samples
-	var avg:float = opts.pad_s
-	var next:float = maxf(sample, 0.0)
-	var next_n:int = 1
-	if n > 0:
-		var weight:int = mini(n, 31)
-		next = (avg * float(weight) + sample) / float(weight + 1)
-		next_n = mini(n + 1, 32)
-	opts.pad_s = next
-	opts.pad_samples = next_n
-
-
-func _remember_pad() -> void:
-	if session == null \
-	or _capture_launched_msec <= 0 \
-	or _capture_ended_msec <= 0:
-		return
-	var setup_s:float = session.setup_s
-	var run_s:float = session.run_s
-	var cleanup_s:float = session.cleanup_s
-	if setup_s < 0.0 \
-	or run_s < 0.0 \
-	or cleanup_s < 0.0:
-		session._lvl = Log.Level.NOTICE
-		if (session._log_mask & Log.Level.EXCLUSIVE_NOTICE) != 0:
-			session.rec( "capture ended with phases incomplete" )
-		session._lvl = Log.Level.DEBUG
-		if (session._log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0:
-			session.rec( "capture start=%d end=%d" % [
-				_capture_launched_msec, _capture_ended_msec,
-			] )
-	var wall:float = (_capture_ended_msec - _capture_launched_msec) / 1000.0
-	var harness:float = setup_s + run_s + cleanup_s
-	# Time from launch until setup. Folding wall-minus-harness would grow every run,
-	# because [code]-s[/code] holds the process open for the whole window.
-	var sample:float = 0.0
-	var mark:int = session.harness_mark_msec
-	if mark > _capture_launched_msec:
-		sample = (mark - _capture_launched_msec) / 1000.0
-	session._lvl = Log.Level.NOTICE
-	if (session._log_mask & Log.Level.EXCLUSIVE_NOTICE) != 0:
-		session.rec( "capture wall=%.3f harness=%.3f pad=%.3f start=%d end=%d" % [
-			wall, harness, sample, _capture_launched_msec, _capture_ended_msec,
-		] )
-	_store_pad(sample)
-
-#endregion Window
 
 
 #region Tools - Capture executable, Python, and the crop scripts
@@ -1290,91 +1271,6 @@ func                        __Crop___________________              ()->void:pass
 # │ \___|_| \___/ .__/
 # ╰─────────────|_|────
 
-## Trim the saved tail, then drop the startup frames. The file at [member _trace_path] is the result.
-func _crop_trace() -> Error:
-	# Both scripts refuse an output path equal to the input, so the crop lands in temps first.
-	if _trace_path.is_empty() or not FileAccess.file_exists(_trace_path):
-		_keep_capture( "tracy capture was not saved" )
-		return ERR_FILE_NOT_FOUND
-
-	if not opts.capture_crop:
-		session._lvl = Log.Level.NOTICE
-		if (session._log_mask & Log.Level.EXCLUSIVE_NOTICE) != 0:
-			session.rec( "crop off. raw capture left at " + _trace_path )
-		return OK
-
-	var python:String = _saved_or_env( opts.python_exe, "TRACY_PYTHON", false )
-	if python.is_empty():
-		# Trimming is optional. The raw capture is still a successful result.
-		session._lvl = Log.Level.WARNING
-		if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
-			session.rec( "python was not found. Raw capture left at " + _trace_path )
-		return OK
-
-	var scripts:String = _saved_or_env( opts.capture_scripts, "TRACY_SCRIPTS", true )
-	if scripts.is_empty():
-		session._lvl = Log.Level.WARNING
-		if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
-			session.rec( "tracy python scripts were not found. Raw capture left at " + _trace_path )
-		return OK
-
-	# Temps stay out of the project. A new file under res:// reloads the editor
-	# script that is still waiting on this run.
-	var work:String = _crop_dir()
-	if work.is_empty():
-		session._lvl = Log.Level.WARNING
-		if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
-			session.rec( "could not create the crop folder. Raw capture left at " + _trace_path )
-		return OK
-
-	var trimmed:String = work.path_join( _trace_path.get_file() + ".tail" )
-	var tight:String = work.path_join( _trace_path.get_file() + ".tight" )
-	var trim_code:Error = _run_tracy_script(python, scripts.path_join("trim_tracy_tail.py"), PackedStringArray([
-		_trace_path, "-o", trimmed, "--force",
-	]))
-	if trim_code != OK:
-		_drop_file(trimmed)
-		_drop_file(tight)
-		session._lvl = Log.Level.WARNING
-		if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
-			session.rec( "trim left the raw capture at " + _trace_path )
-		return OK
-
-	var shift_code:Error = _run_tracy_script(python, scripts.path_join("shift_tracy_start.py"), PackedStringArray([
-		trimmed, "--trim-init", "-o", tight, "--force",
-	]))
-	_drop_file(trimmed)
-	if shift_code != OK:
-		_drop_file(tight)
-		session._lvl = Log.Level.WARNING
-		if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
-			session.rec( "shift left the raw capture at " + _trace_path )
-		return OK
-
-	var installed:Error = _install_cropped(tight)
-	if installed != OK:
-		_drop_file(tight)
-		session._lvl = Log.Level.WARNING
-		if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
-			session.rec( "cropped capture was not installed. Raw file left at " + _trace_path )
-		return OK
-
-	return OK
-
-
-## Absolute folder for crop temps. Outside the project, so the editor does not rescan.
-func _crop_dir() -> String:
-	var folder:String = ProjectSettings.globalize_path( "user://case_crop" )
-	if DirAccess.dir_exists_absolute( folder ):
-		return folder
-
-	var made:Error = DirAccess.make_dir_recursive_absolute( folder )
-	if made != OK and not DirAccess.dir_exists_absolute( folder ):
-		return ""
-
-	return folder
-
-
 ## Run one crop script. [param args] follow the script path.
 func _run_tracy_script(python:String, script:String, args:PackedStringArray) -> Error:
 	# Refusals are printed on stderr. Asking for that stream puts them in the captured text.
@@ -1422,41 +1318,6 @@ func _crop_note(text:String) -> String:
 				line = mark + rest.substr( 0, colon ).get_file() + rest.substr( colon )
 		note += line
 	return note
-
-
-## Move [param tight] onto [member _trace_path].
-func _install_cropped(tight:String) -> Error:
-	session._lvl = Log.Level.WARNING
-	# Park the raw capture until the cropped file is in its place.
-	var parked:String = _trace_path + ".raw"
-	if FileAccess.file_exists(parked):
-		var cleared:Error = DirAccess.remove_absolute(parked)
-		if cleared != OK:
-			if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
-				session.rec( "could not clear " + parked )
-			return cleared
-
-	var moved:Error = DirAccess.rename_absolute(_trace_path, parked)
-	if moved != OK:
-		if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
-			session.rec( "could not park the raw capture" )
-		return moved
-
-	var placed:Error = DirAccess.rename_absolute(tight, _trace_path)
-	if placed != OK:
-		var back:Error = DirAccess.rename_absolute(parked, _trace_path)
-		if back != OK:
-			if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
-				session.rec( "cropped trace is at " + tight + " and the raw capture is at " + parked )
-		else:
-			if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
-				session.rec( "could not install the cropped capture" )
-		return placed
-
-	var dropped:Error = DirAccess.remove_absolute(parked)
-	if dropped != OK and (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
-		session.rec( "cropped capture is in place. raw copy remains at " + parked )
-	return OK
 
 
 ## Remove a crop temp when it is still on disk.
