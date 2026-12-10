@@ -211,6 +211,7 @@ var hooks:Array[TR_Hook] = []
 var budget_s:float = 5.0
 
 ## Seconds for one phase, set from [method TR_Case._configure]. A missing phase uses [member budget_s].
+## [method TR_Hook._bind_host] may fill a phase the case left empty.
 var phase_budget:Dictionary = {}
 
 ## Extra hook scripts for this run, beside the options list. Loaded before [method TR_Case._configure].
@@ -787,7 +788,8 @@ func _run_case( case:TR_Case ) -> void:
 		return
 
 	_configure_case( case )
-	_bind_hooks()
+	for hook:TR_Hook in hooks:
+		hook._bind_host( self )
 	_prepare_budget()
 	_arm_errors()
 	rec( "begin %s" % case_path )
@@ -1552,12 +1554,6 @@ func _load_hook_paths( seen:Dictionary, paths:PackedStringArray, forced:bool ) -
 		if scr != null and not scr.resource_path.is_empty():
 			seen[ scr.resource_path ] = true
 	return ""
-
-
-# A hook reads the session during pre, so the owner has to be set before the hooks start.
-func _bind_hooks() -> void:
-	for hook:TR_Hook in hooks:
-		hook.bind_host( self )
 
 
 # One clock node outlives the case. The previous timeout must not fire into a freed session.

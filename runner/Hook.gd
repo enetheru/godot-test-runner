@@ -91,18 +91,19 @@ static func _hook_opts() -> GDScript:
 	return null
 
 
+## Store [param owner]. A [CaseSession] is also [member session].
+## A subclass calls this, then may fill a phase the case left out of [member CaseSession.phase_budget].
+func _bind_host( owner:Object ) -> void:
+	_host = owner
+	session = owner as CaseSession
+
+
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
 #         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
 #         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
 #         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
 #         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
 func                        _________METHODS_________              ()->void:pass
-
-## Store [param owner]. A [CaseSession] is also [member session].
-func bind_host( owner:Object ) -> void:
-	_host = owner
-	session = owner as CaseSession
-
 
 ## Run [method _pre], store its error in [member retcode], and emit [signal done].
 func pre() -> void:

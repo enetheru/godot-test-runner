@@ -21,6 +21,12 @@ const TracyOpts = preload( "tracy_opts.gd" )
 # After silence, before the socket drops. Five of the client's 10 ms idle polls.
 const _NAME_IDLE_MSEC:int = 50
 
+# Process start beside the connect wait. Pre may also wait out a server that is already attached.
+const _LAUNCH_SLACK_S:float = 1.0
+
+# One Python process on the main thread. Post runs the stop signal, then each crop script.
+const _PYTHON_STEP_S:float = 2.0
+
 # Ctrl+C on the capture's own console. Same stop as -s: the process writes the file.
 # Exit 4 means the console is shared, so the signal is not sent.
 const _SIGINT_CODE:String = "import ctypes,time;k=ctypes.windll.kernel32;u=ctypes.c_uint32;k.AttachConsole.argtypes=[u];k.GenerateConsoleCtrlEvent.argtypes=[u,u];k.SetConsoleCtrlHandler.argtypes=[ctypes.c_void_p,ctypes.c_bool];k.GetConsoleProcessList.argtypes=[ctypes.POINTER(u),u];k.GetConsoleProcessList.restype=u;pid=%d;k.FreeConsole();ok=k.AttachConsole(pid);buf=(u*32)();n=k.GetConsoleProcessList(buf,32) if ok else 0;me=k.GetCurrentProcessId();shared=any(buf[i] not in (me,pid) for i in range(n));k.SetConsoleCtrlHandler(None,True);sent=k.GenerateConsoleCtrlEvent(0,0) if ok and not shared else 0;time.sleep(0.2);k.FreeConsole();raise SystemExit(2 if not ok else 4 if shared else 0 if sent else 3)"
@@ -77,9 +83,6 @@ var _window_sec:int = 0
 var _capture_launched_msec:int = 0
 var _capture_started_msec:int
 var _capture_ended_msec:int = 0
-
-# How long post waits for -s to close the file.
-var _capture_budget_msec:int = 0
 
 # True while _pre is waiting for this capture's server.
 var _handshake_open:bool = false
@@ -167,6 +170,30 @@ static func _hook_opts() -> GDScript:
 	return TracyOpts
 
 
+## Pre covers a server that is already attached and this capture connecting.
+## Post covers the name idle, the stop, the file closing, and the crop.
+## A phase the case already stored stays as the case wrote it.
+func _bind_host( owner:Object ) -> void:
+	super._bind_host( owner )
+	if session == null:
+		return
+
+	var connect_s:float = _connect_wait_s()
+	var pre_s:float = connect_s + connect_s + _LAUNCH_SLACK_S
+	var tools:int = 1
+	if _capture_crop():
+		tools += 2
+
+	var post_s:float = float( _NAME_IDLE_MSEC ) / 1000.0 \
+		+ _capture_timeout_s() \
+		+ _PYTHON_STEP_S * float( tools )
+	if not session.phase_budget.has( CaseSession.Phase.PRE ):
+		session.phase_budget[ CaseSession.Phase.PRE ] = maxf( session.budget_s, pre_s )
+	if not session.phase_budget.has( CaseSession.Phase.POST ):
+		session.phase_budget[ CaseSession.Phase.POST ] = maxf( session.budget_s, post_s )
+
+
+
 ## Options-list gate. [member CaseSession.hook_paths] still runs this script. A case may also append an instance in [method TR_Case._configure].
 func _accept() -> bool:
 	var opts:TracyOpts = _opts()
@@ -206,7 +233,7 @@ func _pre() -> Error:
 	# the stopper then refuses Ctrl+C. Wait for it to drop. A server that
 	# stays is someone else's profiler.
 	if Profiler.is_server_connected():
-		var quiet:bool = await _await_server_quiet()
+		var quiet:bool = await _await_server_quiet( _connect_wait_s() )
 		if not quiet:
 			session.rec_wrn( "Tracy server is already connected" )
 			_server_already_connected = true
@@ -226,7 +253,6 @@ func _pre() -> Error:
 
 	var window_sec:int = _capture_window_sec()
 	_window_sec = window_sec
-	_capture_budget_msec = window_sec * 1000 + roundi( _capture_timeout_s() * 1000.0 )
 	var _capture_cmd := PackedStringArray([
 		"-o", _trace_path,
 		"-a", "127.0.0.1",
@@ -498,13 +524,12 @@ func                        __Quiet__________________              ()->void:pass
 # │ \__\_\\_,_|_\___|\__|
 # ╰───────────────────────
 
-## True when the server leaves before [method _connect_wait_s] elapses.
+## True when the server leaves before [param wait_s] elapses.
 ## The resume is deferred until the frame flush that reported the disconnect has returned.
-func _await_server_quiet() -> bool:
+func _await_server_quiet( wait_s:float ) -> bool:
 	if not Profiler.is_server_connected():
 		return true
 
-	var wait_s:float = _connect_wait_s()
 	if wait_s <= 0.0:
 		return false
 
@@ -867,7 +892,7 @@ func _stop_capture() -> void:
 	_restore_profiler()
 
 
-## Block until [signal Profiler.server_disconnected], or until [method _connect_wait_s] elapses.
+## Block until [signal Profiler.server_disconnected], or until [method _capture_timeout_s] elapses.
 ## A server that stays does not hold the case. [method _close_recording] still runs.
 func _await_server_left() -> void:
 	if _profiler == null \
@@ -875,7 +900,7 @@ func _await_server_left() -> void:
 		_close_recording()
 		return
 
-	var dropped:bool = await _await_server_quiet()
+	var dropped:bool = await _await_server_quiet( _capture_timeout_s() )
 	if not dropped:
 		session.rec_wrn( "Tracy server stayed connected" )
 
