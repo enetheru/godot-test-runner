@@ -435,7 +435,33 @@ func                        __Host___________________              ()->void:pass
 func attach_tree( host_tree:SceneTree ) -> void:
 	scene_tree = host_tree
 	_loop_host = false
-	_budget_timer = _bind_budget_timer( host_tree )
+	# One clock node outlives the case. The previous timeout must not fire into a freed session.
+	var prior:Node = host_tree.root.get_node_or_null( "CaseClock" )
+	if prior is Timer:
+		var timer:Timer = prior
+		for conn:Dictionary in timer.timeout.get_connections():
+			var c:Callable = conn.callable
+			timer.timeout.disconnect( c )
+		var adopt:int = timer.timeout.connect( _on_clock )
+		if adopt != OK:
+			push_error( "CaseSession.attach_tree: adopt failed (%s)" % error_string( adopt ) )
+		timer.one_shot = true
+		timer.paused = true
+		# The editor tree can be paused. An inherited timer then never ticks.
+		timer.process_mode = Node.PROCESS_MODE_ALWAYS
+		_budget_timer = timer
+	else:
+		var made := Timer.new()
+		made.name = "CaseClock"
+		made.one_shot = true
+		made.paused = true
+		made.process_mode = Node.PROCESS_MODE_ALWAYS
+		var err:int = made.timeout.connect( _on_clock )
+		if err != OK:
+			push_error( "CaseSession.attach_tree: connect failed (%s)" % error_string( err ) )
+		host_tree.root.add_child( made )
+		_budget_timer = made
+
 	# Flags.NEEDS_MAIN_SCENE can only be judged once the tree's current scene is known.
 	main_scene_started = scene_is_main( scene_tree )
 
@@ -817,9 +843,52 @@ func run( case:TR_Case ) -> void:
 	# This function returns before any hook suspends, so a hook is not its child. The body is a later call.
 	_live_case = self
 	_body = case
-	if not _open( case ):
+	# A case that cannot run on this host should refuse before hooks or the clock start.
+	var case_script:GDScript = case.get_script()
+	var script_path:String = ""
+	if case_script != null:
+		script_path = case_script.resource_path
+	# A strategy builds the body in memory. The starter's path stays.
+	if script_path == "":
+		script_path = case_path
+
+	_prepare( script_path )
+	case.session = self
+
+	if not _loop_host \
+	and _budget_timer == null:
+		refuse( "no clock" )
 		_emit_finished()
 		return
+
+	var mask:int = script_features( case_script )
+	var why:String = ""
+	match mask:
+		_ when (mask & TR_Case.Flags.EDITOR_ONLY) != 0 \
+		and host != Host.EDITOR:
+			why = "editor_only"
+		_ when (mask & TR_Case.Flags.PLAY_ONLY) != 0 \
+		and host != Host.PLAY:
+			why = "play_only"
+		_ when (mask & TR_Case.Flags.NEEDS_MAIN_SCENE) != 0 \
+		and not main_scene_started:
+			why = "needs_main_scene"
+		_ when (mask & TR_Case.Flags.NEEDS_TREE) != 0 \
+		and scene_tree == null:
+			why = "needs_tree"
+		_ when (mask & TR_Case.Flags.NEEDS_WINDOW) != 0 \
+		and DisplayServer.get_name() == "headless":
+			why = "needs_window"
+		_ when (mask & TR_Case.Flags.ASSERT) != 0 \
+		and launch == Launch.PLAY_RELEASE:
+			why = "assert"
+
+	if why != "":
+		refuse( why )
+		_emit_finished()
+		return
+
+	budget_s = case.config.get(&"budget_s", 5.0)
 
 	# A missing hook the case asked for fails the run. An optional hook that declines does not.
 	var forced:PackedStringArray = hook_paths.duplicate()
@@ -1421,58 +1490,6 @@ func                        __Open___________________              ()->void:pass
 # │ \___/| .__/\___|_||_|
 # ╰──────|_|──────────────
 
-# A case that cannot run on this host should refuse before hooks or the clock start.
-func _open( case:TR_Case ) -> bool:
-	var scr:GDScript = case.get_script()
-	var script_path:String = ""
-	if scr != null:
-		script_path = scr.resource_path
-	# A strategy builds the body in memory. The starter's path stays.
-	if script_path == "":
-		script_path = case_path
-
-	_prepare( script_path )
-	case.session = self
-
-	if not _loop_host \
-	and _budget_timer == null:
-		return _deny( "no clock" )
-
-	var mask:int = script_features( scr )
-	if (mask & TR_Case.Flags.EDITOR_ONLY) != 0 \
-	and host != Host.EDITOR:
-		return _deny( "editor_only" )
-
-	if (mask & TR_Case.Flags.PLAY_ONLY) != 0 \
-	and host != Host.PLAY:
-		return _deny( "play_only" )
-
-	if (mask & TR_Case.Flags.NEEDS_MAIN_SCENE) != 0 \
-	and not main_scene_started:
-		return _deny( "needs_main_scene" )
-
-	if (mask & TR_Case.Flags.NEEDS_TREE) != 0 \
-	and scene_tree == null:
-		return _deny( "needs_tree" )
-
-	if (mask & TR_Case.Flags.NEEDS_WINDOW) != 0 \
-	and DisplayServer.get_name() == "headless":
-		return _deny( "needs_window" )
-
-	if (mask & TR_Case.Flags.ASSERT) != 0 \
-	and launch == Launch.PLAY_RELEASE:
-		return _deny( "assert" )
-
-	budget_s = case.config.get(&"budget_s", 5.0)
-	return true
-
-
-# Every refused open is a status and a false result, so each flag check can end the same way.
-func _deny( why:String ) -> bool:
-	refuse( why )
-	return false
-
-
 # The report and the trace name need the path and the kind before the case changes the budget.
 func _prepare( script_path:String = "" ) -> void:
 	launch = detect_launch( host )
@@ -1555,35 +1572,6 @@ func _load_hook_paths( seen:Dictionary, paths:PackedStringArray, forced:bool ) -
 		if scr != null and not scr.resource_path.is_empty():
 			seen[ scr.resource_path ] = true
 	return ""
-
-
-# One clock node outlives the case. The previous timeout must not fire into a freed session.
-func _bind_budget_timer( host_tree:SceneTree ) -> Timer:
-	var prior:Node = host_tree.root.get_node_or_null( "CaseClock" )
-	if prior is Timer:
-		var timer:Timer = prior
-		for conn:Dictionary in timer.timeout.get_connections():
-			var c:Callable = conn.callable
-			timer.timeout.disconnect( c )
-		var adopt:int = timer.timeout.connect( _on_clock )
-		if adopt != OK:
-			push_error( "CaseSession._bind_budget_timer: adopt failed (%s)" % error_string( adopt ) )
-		timer.one_shot = true
-		timer.paused = true
-		# The editor tree can be paused. An inherited timer then never ticks.
-		timer.process_mode = Node.PROCESS_MODE_ALWAYS
-		return timer
-
-	var made := Timer.new()
-	made.name = "CaseClock"
-	made.one_shot = true
-	made.paused = true
-	made.process_mode = Node.PROCESS_MODE_ALWAYS
-	var err:int = made.timeout.connect( _on_clock )
-	if err != OK:
-		push_error( "CaseSession._bind_budget_timer: connect failed (%s)" % error_string( err ) )
-	host_tree.root.add_child( made )
-	return made
 
 
 func _pause_budget() -> void:
