@@ -924,7 +924,9 @@ func run( case:TR_Case ) -> void:
 
 	# The timer exists before pre. Each phase starts its own wait.
 	budget_s = maxf( budget_s, 0.001 )
-	_pause_budget()
+	if is_instance_valid( _budget_timer ):
+		_budget_timer.paused = true
+	_loop_deadline_msec = 0
 	if _budget_timer != null:
 		_budget_timer.wait_time = budget_s
 		_budget_timer.start()
@@ -1576,12 +1578,6 @@ func _load_hook_paths( seen:Dictionary, paths:PackedStringArray, forced:bool ) -
 			seen[ scr.resource_path ] = true
 	return ""
 
-
-func _pause_budget() -> void:
-	if is_instance_valid( _budget_timer ):
-		_budget_timer.paused = true
-	_loop_deadline_msec = 0
-
 #endregion Open
 
 
@@ -1631,9 +1627,27 @@ func _phase_pre() -> void:
 	var code:int = OK
 	if Engine.is_editor_hint() \
 	and not OS.has_feature( "headless" ):
-		code = await _wait_on_stack( Phase.PRE )
+		# Start pre on this stack. Cancel still releases the wait through [signal _phase_ended].
+		var got:Array[int] = []
+		var take := func( ended:int ) -> void:
+			got.append( ended )
+		var bind_err:int = _phase_ended.connect( take, CONNECT_ONE_SHOT )
+		if bind_err != OK:
+			push_error( "CaseSession._phase_pre: connect failed (%s)" % error_string( bind_err ) )
+
+		# Not awaited: cancel emits [signal _phase_ended] while pre is still suspended.
+		@warning_ignore( "missing_await" )
+		_body_pre()
+		if got.is_empty():
+			await _phase_ended
+
+		if got.is_empty():
+			code = _phase_code
+		else:
+			code = got[ 0 ]
 	else:
-		code = await _wait_deferred( Phase.PRE )
+		_body_pre.call_deferred()
+		code = await _phase_ended
 	_phase_err[ Phase.PRE ] = code
 	_close_phase_clock( Phase.PRE, phase_name, started_msec )
 
@@ -1658,9 +1672,27 @@ func _phase_setup() -> void:
 	var code:int = OK
 	if Engine.is_editor_hint() \
 	and not OS.has_feature( "headless" ):
-		code = await _wait_on_stack( Phase.SETUP )
+		# Start setup on this stack. Cancel still releases the wait through [signal _phase_ended].
+		var got:Array[int] = []
+		var take := func( ended:int ) -> void:
+			got.append( ended )
+		var bind_err:int = _phase_ended.connect( take, CONNECT_ONE_SHOT )
+		if bind_err != OK:
+			push_error( "CaseSession._phase_setup: connect failed (%s)" % error_string( bind_err ) )
+
+		# Not awaited: cancel emits [signal _phase_ended] while setup is still suspended.
+		@warning_ignore( "missing_await" )
+		_body_setup()
+		if got.is_empty():
+			await _phase_ended
+
+		if got.is_empty():
+			code = _phase_code
+		else:
+			code = got[ 0 ]
 	else:
-		code = await _wait_deferred( Phase.SETUP )
+		_body_setup.call_deferred()
+		code = await _phase_ended
 	_phase_err[ Phase.SETUP ] = code
 	_close_phase_clock( Phase.SETUP, phase_name, started_msec )
 	setup_s = _phase_msec[ Phase.SETUP ]
@@ -1693,9 +1725,27 @@ func _phase_run() -> void:
 	var code:int = OK
 	if Engine.is_editor_hint() \
 	and not OS.has_feature( "headless" ):
-		code = await _wait_on_stack( Phase.RUN )
+		# Start the body on this stack. Cancel still releases the wait through [signal _phase_ended].
+		var got:Array[int] = []
+		var take := func( ended:int ) -> void:
+			got.append( ended )
+		var bind_err:int = _phase_ended.connect( take, CONNECT_ONE_SHOT )
+		if bind_err != OK:
+			push_error( "CaseSession._phase_run: connect failed (%s)" % error_string( bind_err ) )
+
+		# Not awaited: cancel emits [signal _phase_ended] while the body is still suspended.
+		@warning_ignore( "missing_await" )
+		_body_run()
+		if got.is_empty():
+			await _phase_ended
+
+		if got.is_empty():
+			code = _phase_code
+		else:
+			code = got[ 0 ]
 	else:
-		code = await _wait_deferred( Phase.RUN )
+		_body_run.call_deferred()
+		code = await _phase_ended
 	_phase_err[ Phase.RUN ] = code
 	_close_phase_clock( Phase.RUN, phase_name, started_msec )
 	run_s = _phase_msec[ Phase.RUN ]
@@ -1721,9 +1771,27 @@ func _phase_cleanup() -> void:
 	var code:int = OK
 	if Engine.is_editor_hint() \
 	and not OS.has_feature( "headless" ):
-		code = await _wait_on_stack( Phase.CLEANUP )
+		# Start cleanup on this stack. Cancel still releases the wait through [signal _phase_ended].
+		var got:Array[int] = []
+		var take := func( ended:int ) -> void:
+			got.append( ended )
+		var bind_err:int = _phase_ended.connect( take, CONNECT_ONE_SHOT )
+		if bind_err != OK:
+			push_error( "CaseSession._phase_cleanup: connect failed (%s)" % error_string( bind_err ) )
+
+		# Not awaited: cancel emits [signal _phase_ended] while cleanup is still suspended.
+		@warning_ignore( "missing_await" )
+		_body_cleanup()
+		if got.is_empty():
+			await _phase_ended
+
+		if got.is_empty():
+			code = _phase_code
+		else:
+			code = got[ 0 ]
 	else:
-		code = await _wait_deferred( Phase.CLEANUP )
+		_body_cleanup.call_deferred()
+		code = await _phase_ended
 	_phase_err[ Phase.CLEANUP ] = code
 	_close_phase_clock( Phase.CLEANUP, phase_name, started_msec )
 	cleanup_s = _phase_msec[ Phase.CLEANUP ]
@@ -1749,9 +1817,27 @@ func _phase_post() -> void:
 	var code:int = OK
 	if Engine.is_editor_hint() \
 	and not OS.has_feature( "headless" ):
-		code = await _wait_on_stack( Phase.POST )
+		# Start post on this stack. Cancel still releases the wait through [signal _phase_ended].
+		var got:Array[int] = []
+		var take := func( ended:int ) -> void:
+			got.append( ended )
+		var bind_err:int = _phase_ended.connect( take, CONNECT_ONE_SHOT )
+		if bind_err != OK:
+			push_error( "CaseSession._phase_post: connect failed (%s)" % error_string( bind_err ) )
+
+		# Not awaited: cancel emits [signal _phase_ended] while post is still suspended.
+		@warning_ignore( "missing_await" )
+		_body_post()
+		if got.is_empty():
+			await _phase_ended
+
+		if got.is_empty():
+			code = _phase_code
+		else:
+			code = got[ 0 ]
 	else:
-		code = await _wait_deferred( Phase.POST )
+		_body_post.call_deferred()
+		code = await _phase_ended
 	_phase_err[ Phase.POST ] = code
 	_close_phase_clock( Phase.POST, phase_name, started_msec )
 
@@ -1808,62 +1894,9 @@ func _close_phase_clock( phase:Phase, phase_name:String, started_msec:int ) -> v
 			": ",
 			str( Status.find_key( _phase_err[ phase ] ) ),
 		] ) )
-	_pause_budget()
-
-
-# Start [param phase] on this stack and return its code.
-# The one-shot is connected first, so a body that finishes immediately is still counted.
-func _wait_on_stack( phase:Phase ) -> int:
-	# Start the phase on this stack. Cancel still releases the wait through [signal _phase_ended].
-	var got:Array[int] = []
-	var take := func( code:int ) -> void:
-		got.append( code )
-	var bind_err:int = _phase_ended.connect( take, CONNECT_ONE_SHOT )
-	if bind_err != OK:
-		push_error( "CaseSession._wait_on_stack: connect failed (%s)" % error_string( bind_err ) )
-
-	# Not awaited: cancel emits [signal _phase_ended] while the body is still suspended.
-	match phase:
-		Phase.PRE:
-			@warning_ignore( "missing_await" )
-			_body_pre()
-		Phase.SETUP:
-			@warning_ignore( "missing_await" )
-			_body_setup()
-		Phase.RUN:
-			@warning_ignore( "missing_await" )
-			_body_run()
-		Phase.CLEANUP:
-			@warning_ignore( "missing_await" )
-			_body_cleanup()
-		Phase.POST:
-			@warning_ignore( "missing_await" )
-			_body_post()
-
-	if got.is_empty():
-		await _phase_ended
-
-	if got.is_empty():
-		return _phase_code
-
-	return got[ 0 ]
-
-
-# Queue [param phase] and return its code. The body runs after this wait is armed.
-func _wait_deferred( phase:Phase ) -> int:
-	match phase:
-		Phase.PRE:
-			_body_pre.call_deferred()
-		Phase.SETUP:
-			_body_setup.call_deferred()
-		Phase.RUN:
-			_body_run.call_deferred()
-		Phase.CLEANUP:
-			_body_cleanup.call_deferred()
-		Phase.POST:
-			_body_post.call_deferred()
-
-	return await _phase_ended
+	if is_instance_valid( _budget_timer ):
+		_budget_timer.paused = true
+	_loop_deadline_msec = 0
 
 
 # Run the pre hooks and end the phase wait.
@@ -2116,7 +2149,9 @@ func _note( text:String ) -> void:
 
 # Stopping the clock here keeps the report out of the next phase.
 func _close() -> void:
-	_pause_budget()
+	if is_instance_valid( _budget_timer ):
+		_budget_timer.paused = true
+	_loop_deadline_msec = 0
 	_close_live_log()
 
 
