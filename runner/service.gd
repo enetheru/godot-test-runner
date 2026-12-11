@@ -391,11 +391,15 @@ static func editor_service() -> Node:
 
 
 ## Write one editor run into [constant RESULTS_DIR]. A batch writes its own file.
+## The file name carries the script path, so a folder listing names the case.
 func store_editor_run( script_path:String, row:TR_Result ) -> void:
 	var stamp:String = Time.get_datetime_string_from_system( false, true )
 	stamp = stamp.replace( ":", "-" ).replace( " ", "_" )
 	_run_seq += 1
 	var run_id:String = "run_%s_%d" % [ stamp, _run_seq ]
+	var slug:String = _path_slug( script_path )
+	if slug != "":
+		run_id = "%s_%s" % [ run_id, slug ]
 	var passed:bool = row.runcode == OK
 	var entry:Dictionary = {
 		&"path": script_path,
@@ -428,6 +432,17 @@ func store_editor_run( script_path:String, row:TR_Result ) -> void:
 	store_results( results, run_id )
 	last_results = results
 	last_log_path = str( results.log_path )
+
+
+# res://cases/regression/sanity.gd becomes cases_regression_sanity.
+func _path_slug( script_path:String ) -> String:
+	var rel:String = script_path.trim_prefix( "res://" )
+	rel = rel.get_basename()
+	rel = rel.replace( "/", "_" ).replace( "\\", "_" ).replace( ":", "-" )
+	rel = rel.replace( "*", "_" ).replace( "?", "_" ).replace( "\"", "" )
+	rel = rel.replace( "<", "_" ).replace( ">", "_" ).replace( "|", "_" )
+	rel = rel.replace( " ", "_" )
+	return rel
 
 
 ## Group whose folder contains [param script_path]. The parent folder name otherwise.

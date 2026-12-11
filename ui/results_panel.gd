@@ -54,8 +54,11 @@ func                        ________PROPERTIES_______              ()->void:pass
 # The dock assigns this in [method bind_service].
 var _service:Service = null
 
-# Editor run that [signal Service.test_started] opened. Progress fills it, then the finish.
+# Editor run that [signal Service.test_started] opened. The finish seals this one.
 var _live:InfoBox.Run = null
+
+# EditorScript run opened for a path. A progress line stays on that run.
+var _editor_run:Dictionary = {}
 
 # File paths the tree has marked. Empty paints no cards.
 var _marked:PackedStringArray = PackedStringArray()
@@ -203,20 +206,23 @@ func _on_test_started( path:String, title:String, description:String, hooks:Dict
 	_set_running( run )
 	_note_latest( card )
 	_live = run
+	_editor_run[ path ] = run
 	_show_report( card, run )
 	hooks[&"slot"] = run.hook_slot()
 
 
-# A phase renames the cell. A line is appended under the card.
-func _on_test_progress( _path:String, phase:String, line:String ) -> void:
-	if _live == null:
+# A phase renames the cell while that run is open. A line stays on the run for this path.
+func _on_test_progress( path:String, phase:String, line:String ) -> void:
+	var found:Variant = _editor_run.get( path, null )
+	if not found is InfoBox.Run:
 		return
 
-	if phase != "":
-		_live.show_phase( phase )
+	var run:InfoBox.Run = found
+	if phase != "" and run.running:
+		run.show_phase( phase )
 
 	if line != "":
-		_live.append_line( line )
+		run.append_line( line )
 
 
 # The live card is the one test_started opened. A finish with no card has nothing to fill.
@@ -288,6 +294,7 @@ func _on_results_cleared() -> void:
 	_active = null
 	_running = null
 	_latest = null
+	_editor_run.clear()
 	_host_run.clear()
 	_host_done.clear()
 	for child:Node in list.get_children():
