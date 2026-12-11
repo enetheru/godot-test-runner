@@ -185,7 +185,7 @@ static func _hook_opts() -> GDScript:
 
 ## Pre covers a server that is already attached and this capture connecting.
 ## Post covers the name idle, the stop, the file closing, and the crop.
-## A phase the case already stored stays as the case wrote it.
+## Both add that wait onto the seconds the case already stored.
 func _bind_host( owner:Object ) -> void:
 	super._bind_host( owner )
 	_bind_opts()
@@ -201,10 +201,8 @@ func _bind_host( owner:Object ) -> void:
 	var post_s:float = float( _NAME_IDLE_MSEC ) / 1000.0 \
 		+ opts.capture_timeout_s \
 		+ _PYTHON_STEP_S * float( tools )
-	if not session.phase_budget.has( CaseSession.Phase.PRE ):
-		session.phase_budget[ CaseSession.Phase.PRE ] = maxf( session.budget_s, pre_s )
-	if not session.phase_budget.has( CaseSession.Phase.POST ):
-		session.phase_budget[ CaseSession.Phase.POST ] = maxf( session.budget_s, post_s )
+	session.extend_phase( Phase.PRE, pre_s )
+	session.extend_phase( Phase.POST, post_s )
 
 
 ## Options-list gate. [member CaseSession.hook_paths] still runs this script. A case may also append an instance in [method TR_Case._configure].
@@ -303,8 +301,12 @@ func _pre() -> Error:
 	if (session._log_mask & Log.Level.EXCLUSIVE_NOTICE) != 0:
 		session.rec( "script %s" % script_path )
 
-	# Capture window. Declared harness time plus the stored pad, in whole seconds.
-	var window_sec:int = maxi( 1, ceili( _budget_s() + opts.pad_s ) )
+	# Setup, run, and cleanup, plus the pad, so the file outlasts those three clocks.
+	var procedure_s:float = session.phase_budget[ Phase.SETUP ] \
+		+ session.phase_budget[ Phase.RUN ] \
+		+ session.phase_budget[ Phase.CLEANUP ] \
+		+ opts.pad_s
+	var window_sec:int = maxi( 1, ceili( procedure_s ) )
 	_window_sec = window_sec
 	var _capture_cmd := PackedStringArray([
 		"-o", _trace_path,
@@ -455,9 +457,9 @@ func _post() -> Error:
 	if session != null \
 	and _capture_launched_msec > 0 \
 	and _capture_ended_msec > 0:
-		var setup_s:float = session.setup_s
-		var run_s:float = session.run_s
-		var cleanup_s:float = session.cleanup_s
+		var setup_s:float = session.phase_took( Phase.SETUP )
+		var run_s:float = session.phase_took( Phase.RUN )
+		var cleanup_s:float = session.phase_took( Phase.CLEANUP )
 		if setup_s < 0.0 \
 		or run_s < 0.0 \
 		or cleanup_s < 0.0:
@@ -669,12 +671,6 @@ func _script_path() -> String:
 		return ""
 
 	return session.case_path
-
-
-func _budget_s() -> float:
-	if session == null:
-		return 1.0
-	return maxf( session.budget_s, 0.0 )
 
 
 ## Put [param why] and the capture text on the case. The result line prints both.
@@ -1114,6 +1110,11 @@ func _report_gap() -> void:
 	var where:String = _script_path()
 	if where.is_empty():
 		where = "unknown test"
+	var procedure_s:float = 0.0
+	if session != null:
+		procedure_s = session.phase_budget[ Phase.SETUP ] \
+			+ session.phase_budget[ Phase.RUN ] \
+			+ session.phase_budget[ Phase.CLEANUP ]
 	var early_ms:int = _procedure_end_msec - _disconnect_msec
 	if early_ms > 0:
 		# The capture ended while the procedure was still running.
@@ -1128,7 +1129,7 @@ func _report_gap() -> void:
 			var early_used_s:float = ( _procedure_end_msec - _capture_started_msec ) / 1000.0
 			var early_needed:int = maxi( _window_sec + 1, ceili( early_used_s ) )
 			var early_suggested:float = _harness_for_window( early_needed, opts.pad_s, _observed_procedure_s() )
-			suggestion = "Raise %s from %.3f to %.3f." % [ "budget_s", _budget_s(), early_suggested ]
+			suggestion = "Raise the procedure from %.3f to %.3f." % [ procedure_s, early_suggested ]
 		if suggestion.is_empty():
 			session.rec( "Tracy server disconnected %.3fs before the test finished: %s" % [ early_s, where ] )
 			return
@@ -1161,11 +1162,11 @@ func _report_gap() -> void:
 	if maxi( 1, ceili( suggested + pad ) ) >= _window_sec:
 		return
 
-	if suggested >= _budget_s() - 0.0005:
+	if suggested >= procedure_s - 0.0005:
 		return
 
-	session.rec( "Tracy capture stayed open %.3fs after the test finished: %s. Lower %s from %.3f to %.3f." % [
-		slack_s, where, "budget_s", _budget_s(), suggested,
+	session.rec( "Tracy capture stayed open %.3fs after the test finished: %s. Lower the procedure from %.3f to %.3f." % [
+		slack_s, where, procedure_s, suggested,
 	] )
 
 #endregion Report
@@ -1186,8 +1187,11 @@ func _observed_procedure_s() -> float:
 	if session == null:
 		return 0.0
 
-	if session.setup_s >= 0.0 and session.run_s >= 0.0 and session.cleanup_s >= 0.0:
-		return session.setup_s + session.run_s + session.cleanup_s
+	var setup_s:float = session.phase_took( Phase.SETUP )
+	var run_s:float = session.phase_took( Phase.RUN )
+	var cleanup_s:float = session.phase_took( Phase.CLEANUP )
+	if setup_s >= 0.0 and run_s >= 0.0 and cleanup_s >= 0.0:
+		return setup_s + run_s + cleanup_s
 
 	if session.harness_mark_msec > 0 and _procedure_end_msec > session.harness_mark_msec:
 		return ( _procedure_end_msec - session.harness_mark_msec ) / 1000.0

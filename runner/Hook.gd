@@ -20,6 +20,8 @@ extends RefCounted
 ## [method TR_Case._configure] may append another hook before pre.
 
 const CaseSession = preload("uid://blrcpfnrs606p")
+const Phase = CaseSession.Phase
+const Status = CaseSession.Status
 
 ## [method pre] or [method post] has stored [member retcode].
 signal done( code:Error )
@@ -92,7 +94,7 @@ static func _hook_opts() -> GDScript:
 
 
 ## Store [param owner]. A [CaseSession] is also [member session].
-## A subclass calls this, then may fill a phase the case left out of [member CaseSession.phase_budget].
+## A subclass calls this, then may add time with [method CaseSession.extend_phase].
 func _bind_host( owner:Object ) -> void:
 	_host = owner
 	session = owner as CaseSession

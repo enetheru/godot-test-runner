@@ -20,8 +20,8 @@ extends RefCounted
 ## A player executable starts with [code]--headless[/code] unless the mask
 ## includes [constant Flags.NEEDS_WINDOW].
 ## [code]NATIVE[/code] names a native class to instantiate instead of
-## this script. [code]config[/code] carries [code]budget_s[/code]. Absent
-## means five seconds. [code]OWN_PROCESS[/code] asks the launcher for a
+## this script. An unnamed phase uses the five seconds declared on the session.
+## [code]OWN_PROCESS[/code] asks the launcher for a
 ## fresh executable. Absent means this case shares the executable. The
 ## session and its hooks still belong to this case alone. [method _title] is
 ## the name on the result card. Empty lets the card use the script path
@@ -29,13 +29,13 @@ extends RefCounted
 ## [method _description] is the text the result card header opens. The
 ## card reads both before [member session] is assigned.
 ##[br][br]
-## [method _configure] assigns [member CaseSession.budget_s] and may
+## [method _configure] writes [member CaseSession.phase_budget] and may
 ## append to [member CaseSession.hooks]. It does not await. The session
 ## loads hook scripts from the options list and from
-## [member CaseSession.hook_paths] before that call.
-## [method TR_Hook.pre] runs next. The session reads
-## [member TR_Hook.retcode]. The clock starts after pre, then the three
-## calls below. [method TR_Hook.post] runs after those calls, including a
+## [member CaseSession.hook_paths] before that call. A phase the case does
+## not name keeps the session default. [method TR_Hook.pre] runs next, inside the
+## pre clock. The session reads [member TR_Hook.retcode]. The three calls
+## below follow. [method TR_Hook.post] runs after those calls, including a
 ## timeout. A non-OK post fails a passing run.
 
 const CaseSession = preload("uid://blrcpfnrs606p")
@@ -119,7 +119,7 @@ func _run_test() -> int
 #              ████   ██ ██   ██    ██     ██████  ██   ██ ███████             #
 func                        _________VIRTUAL_________              ()->void:pass
 
-## Assign [member CaseSession.budget_s] here. Append to [member CaseSession.hooks] for a hook built in this script.
+## Name a [member CaseSession.phase_budget] entry here. Append to [member CaseSession.hooks] for a hook built in this script.
 ##[br]That hook's [method TR_Hook.pre] runs next.
 ##[br]This method must not await.
 func _configure() -> void:

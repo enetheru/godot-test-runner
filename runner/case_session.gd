@@ -14,9 +14,8 @@ extends RefCounted
 ## by the options list and by [member hook_paths], then calls
 ## [method TR_Hook.pre] and reads [member TR_Hook.retcode].
 ## [method TR_Case._configure] runs after that load and may append another
-## hook. The budget timer starts after _pre, using
-## [member budget_s]. [method check] and the [code]TEST_[/code] functions
-## record a miss on this run.
+## hook. Each phase starts the clock from [member phase_budget].
+## [method check] and the [code]TEST_[/code] functions record a miss on this run.
 
 const CaseSession = preload("case_session.gd")
 const StrategySession = preload("uid://yfn2jm4gvf36")
@@ -95,6 +94,14 @@ enum Phase {
 	CLEANUP,
 	POST,
 }
+
+const PhaseName:PackedStringArray = [
+	"PRE",
+	"SETUP",
+	"RUN",
+	"CLEANUP",
+	"POST",
+]
 
 ## Result of one run. A miss in setup or cleanup is [constant FAIL] plus [enum Phase].
 ## [constant OK] is [constant Error.OK]. [constant FAIL] is [constant Error.FAILED].
@@ -181,9 +188,6 @@ static var player_scene:bool = false
 var _phase_started:Array[bool] = []
 
 # FIXME, add comment
-var _phase_msec:Array[float] = []
-
-# FIXME, add comment
 var _phase_err:Array[int] = []
 
 # True while setup, the body, or cleanup is the open wait.
@@ -195,10 +199,25 @@ var _phase_code:int = OK
 # Msec when the open phase's wait started.
 var _phase_mark_msec:int = 0
 
+## Seconds for one [enum Phase] when [method TR_Case._configure] names it. An unnamed phase uses [constant _DEFAULT_PHASE_S]. [method extend_phase] adds to one phase.
+var phase_budget:Dictionary = {
+	Phase.PRE: 5.0,
+	Phase.SETUP: 5.0,
+	Phase.RUN: 5.0,
+	Phase.CLEANUP: 5.0,
+	Phase.POST: 5.0,
+}
+
 # >================================< Prepare >=================================<
 
 ## Rows for [enum Launch]. Filled once, because a [LaunchDef] cannot be a const.
-static var launch_defs:Dictionary[Launch, LaunchDef] = {}
+static var launch_defs:Dictionary[Launch, LaunchDef] = {
+	Launch.EDITORSCRIPT: LaunchDef.new( Host.EDITOR, "EditorScript", "editorscript" ),
+	Launch.PLAY_EDITOR: LaunchDef.new( Host.PLAY, "Play Editor", "play_editor" ),
+	Launch.PLAY_DEBUG: LaunchDef.new( Host.PLAY, "Play template_debug", "play_debug" ),
+	Launch.PLAY_RELEASE: LaunchDef.new( Host.PLAY, "Play template_release", "play_release" ),
+	Launch.HEADLESS: LaunchDef.new( Host.SCRIPT, "Headless -s", "headless" ),
+}
 
 ## Menu row that started this process. Feature tags choose the play row.
 var launch:Launch = Launch.EDITORSCRIPT
@@ -217,14 +236,6 @@ var run_kind:String = ""
 ## Hooks for this run. Empty skips [method TR_Hook.pre] and [method TR_Hook.post].
 ## The options list and [member hook_paths] fill it. [method TR_Case._configure] may append.
 var hooks:Array[TR_Hook] = []
-
-## Default seconds for a phase that [member phase_budget] does not name.
-## [code]BUDGET_S[/code] fills this before [method TR_Case._configure]. That step may replace it.
-var budget_s:float = 5.0
-
-## Seconds for one phase, set from [method TR_Case._configure]. A missing phase uses [member budget_s].
-## [method TR_Hook._bind_host] may fill a phase the case left empty.
-var phase_budget:Dictionary = {}
 
 ## Extra hook scripts for this run, beside the options list. Loaded before [method TR_Case._configure].
 var hook_paths:PackedStringArray = PackedStringArray()
@@ -252,17 +263,11 @@ var _hooks_code:int = OK
 
 # >=================================< Timing >=================================<
 
-## Milliseconds when the clock starts. The capture reads this for its pad.
+## Milliseconds when setup starts. The capture reads this for its pad.
 var harness_mark_msec:int = 0
 
-## Seconds in [method TR_Case._setup]. Negative until that phase returns.
-var setup_s:float = -1.0
-
-## Seconds in [method TR_Case._run_test]. Negative until that phase returns.
-var run_s:float = -1.0
-
-## Seconds in [method TR_Case._cleanup]. Negative until that phase returns.
-var cleanup_s:float = -1.0
+## Seconds each phase took. The key appears when that phase's clock closes.
+var phase_s:Dictionary = {}
 
 # >=================================< Result >=================================<
 
@@ -401,23 +406,6 @@ func _on_post_done( code:Error, _hook:TR_Hook ) -> void:
 	_emit_finished()
 
 
-#      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
-#     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
-#     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
-#     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
-#      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
-func                        ________OVERRIDES________              ()->void:pass
-
-static func _static_init() -> void:
-	launch_defs = {
-		Launch.EDITORSCRIPT: LaunchDef.new( Host.EDITOR, "EditorScript", "editorscript" ),
-		Launch.PLAY_EDITOR: LaunchDef.new( Host.PLAY, "Play Editor", "play_editor" ),
-		Launch.PLAY_DEBUG: LaunchDef.new( Host.PLAY, "Play template_debug", "play_debug" ),
-		Launch.PLAY_RELEASE: LaunchDef.new( Host.PLAY, "Play template_release", "play_release" ),
-		Launch.HEADLESS: LaunchDef.new( Host.SCRIPT, "Headless -s", "headless" ),
-	}
-
-
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
 #         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
 #         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
@@ -515,6 +503,28 @@ func instantiate( scr:Script ) -> TR_Case:
 		return made
 
 	return null
+
+
+## Seconds [param phase] took. Negative when that clock has not closed.
+func phase_took( phase:Phase ) -> float:
+	if not phase_s.has( phase ):
+		return -1.0
+
+	var found:Variant = phase_s[ phase ]
+	if found is int:
+		var whole:int = found
+		return float( whole )
+
+	if found is float:
+		var seconds:float = found
+		return seconds
+
+	return -1.0
+
+
+## Add [param seconds] to the budget already stored for [param phase].
+func extend_phase( phase:Phase, seconds:float ) -> void:
+	phase_budget[ phase ] += seconds
 
 #endregion Host
 
@@ -891,8 +901,6 @@ func run( case:TR_Case ) -> void:
 		_emit_finished()
 		return
 
-	budget_s = case.config.get(&"budget_s", 5.0)
-
 	# A missing hook the case asked for fails the run. An optional hook that declines does not.
 	var forced:PackedStringArray = hook_paths.duplicate()
 	var optional:PackedStringArray = PackedStringArray()
@@ -916,20 +924,16 @@ func run( case:TR_Case ) -> void:
 		_emit_finished()
 		return
 
-	# The case sets its budget and may append hooks. That step must finish before any hook runs.
+	# The case may name a phase budget and append hooks. That step must finish before any hook runs.
 	# Void, and not awaited. An override that awaits is outside this step.
 	case._configure()
 	for hook:TR_Hook in hooks:
 		hook._bind_host( self )
 
-	# The timer exists before pre. Each phase starts its own wait.
-	budget_s = maxf( budget_s, 0.001 )
+	# Each phase starts its own wait. A reused timer must not fire before that.
 	if is_instance_valid( _budget_timer ):
 		_budget_timer.paused = true
 	_loop_deadline_msec = 0
-	if _budget_timer != null:
-		_budget_timer.wait_time = budget_s
-		_budget_timer.start()
 
 	# Script errors go to the engine log. Keep a copy on this case.
 	_errors = _ErrorCapture.new()
@@ -1033,8 +1037,9 @@ func record() -> TR_Result:
 		var key:Variant = Phase.find_key( phase )
 		var name:String = str( key ) if key != null else str( phase )
 		var duration:float = 0.0
-		if phase < _phase_msec.size():
-			duration = _phase_msec[ phase ]
+		var took:float = phase_took( phase )
+		if took >= 0.0:
+			duration = took
 		var code:int = OK
 		if phase < _phase_err.size():
 			code = _phase_err[ phase ]
@@ -1273,7 +1278,7 @@ static func _needs_window( path:String, cache:Dictionary ) -> bool:
 	return window
 
 
-## [code]BUDGET_S[/code] may be written as an int. The clock needs seconds.
+## Read a numeric constant from [param scr]. An int becomes seconds. Anything else returns [param fallback].
 static func script_seconds( scr:Script, key:String, fallback:float ) -> float:
 	var found:Variant = script_const( scr, key, fallback )
 	if found is float:
@@ -1601,14 +1606,13 @@ func _process_phases() -> void:
 		return
 
 	if _phase_started.resize(Phase.size()) \
-	or _phase_msec.resize(Phase.size()) \
 	or _phase_err.resize(Phase.size()):
 		# FIXME write some error message here.
 		return
 
 	_phase_started.fill(false)
-	_phase_msec.fill(0.0)
 	_phase_err.fill(OK)
+	phase_s.clear()
 
 	# Pre starts after this returns, so this walk is not the parent of the phases.
 	# The queue runs it in this same flush. Nothing waits for another frame.
@@ -1620,7 +1624,7 @@ func _phase_pre() -> void:
 	if _left:
 		return
 
-	var phase_name:String = _open_phase_clock( Phase.PRE )
+	_open_phase_clock( Phase.PRE )
 	var started_msec:int = _phase_mark_msec
 	# call_deferred would run the body inside the message-queue flush.
 	# The editor progress dialog refuses to open there.
@@ -1649,7 +1653,7 @@ func _phase_pre() -> void:
 		_body_pre.call_deferred()
 		code = await _phase_ended
 	_phase_err[ Phase.PRE ] = code
-	_close_phase_clock( Phase.PRE, phase_name, started_msec )
+	_close_phase_clock( Phase.PRE, started_msec )
 
 	# A failed or timed-out pre is an abort. Setup must not start.
 	if _hook_failed or status == Status.TIMEOUT:
@@ -1665,7 +1669,7 @@ func _phase_setup() -> void:
 	if _left:
 		return
 
-	var phase_name:String = _open_phase_clock( Phase.SETUP )
+	_open_phase_clock( Phase.SETUP )
 	var started_msec:int = _phase_mark_msec
 	# call_deferred would run the body inside the message-queue flush.
 	# The editor progress dialog refuses to open there.
@@ -1694,8 +1698,7 @@ func _phase_setup() -> void:
 		_body_setup.call_deferred()
 		code = await _phase_ended
 	_phase_err[ Phase.SETUP ] = code
-	_close_phase_clock( Phase.SETUP, phase_name, started_msec )
-	setup_s = _phase_msec[ Phase.SETUP ]
+	_close_phase_clock( Phase.SETUP, started_msec )
 	if status == Status.UNKNOWN and code != OK:
 		status = Status.FAIL
 		status_phase = Phase.SETUP
@@ -1714,7 +1717,7 @@ func _phase_run() -> void:
 	if _left:
 		return
 
-	var phase_name:String = _open_phase_clock( Phase.RUN )
+	_open_phase_clock( Phase.RUN )
 	# The body starts as a pass. A check can fail it, and that fail outranks the return.
 	if status == Status.UNKNOWN:
 		runcode = OK
@@ -1747,8 +1750,7 @@ func _phase_run() -> void:
 		_body_run.call_deferred()
 		code = await _phase_ended
 	_phase_err[ Phase.RUN ] = code
-	_close_phase_clock( Phase.RUN, phase_name, started_msec )
-	run_s = _phase_msec[ Phase.RUN ]
+	_close_phase_clock( Phase.RUN, started_msec )
 	if status == Status.UNKNOWN:
 		if runcode == OK:
 			runcode = _phase_err[ Phase.RUN ]
@@ -1764,7 +1766,7 @@ func _phase_cleanup() -> void:
 	if _left:
 		return
 
-	var phase_name:String = _open_phase_clock( Phase.CLEANUP )
+	_open_phase_clock( Phase.CLEANUP )
 	var started_msec:int = _phase_mark_msec
 	# call_deferred would run the body inside the message-queue flush.
 	# The editor progress dialog refuses to open there.
@@ -1793,8 +1795,7 @@ func _phase_cleanup() -> void:
 		_body_cleanup.call_deferred()
 		code = await _phase_ended
 	_phase_err[ Phase.CLEANUP ] = code
-	_close_phase_clock( Phase.CLEANUP, phase_name, started_msec )
-	cleanup_s = _phase_msec[ Phase.CLEANUP ]
+	_close_phase_clock( Phase.CLEANUP, started_msec )
 	if code != OK \
 	and ( status == Status.PASS or status == Status.UNKNOWN ):
 		status = Status.FAIL
@@ -1810,7 +1811,7 @@ func _phase_post() -> void:
 	if _left:
 		return
 
-	var phase_name:String = _open_phase_clock( Phase.POST )
+	_open_phase_clock( Phase.POST )
 	var started_msec:int = _phase_mark_msec
 	# call_deferred would run the body inside the message-queue flush.
 	# The editor progress dialog refuses to open there.
@@ -1839,7 +1840,7 @@ func _phase_post() -> void:
 		_body_post.call_deferred()
 		code = await _phase_ended
 	_phase_err[ Phase.POST ] = code
-	_close_phase_clock( Phase.POST, phase_name, started_msec )
+	_close_phase_clock( Phase.POST, started_msec )
 
 	# Post's own hooks finish the case when they return. A timeout does not.
 	if not _left:
@@ -1847,33 +1848,22 @@ func _phase_post() -> void:
 
 
 # Name, budget, and the start msec for [param phase].
-func _open_phase_clock( phase:Phase ) -> String:
+func _open_phase_clock( phase:Phase ) -> void:
 	_phase_started[ phase ] = true
-	var phase_key:Variant = Phase.find_key( phase )
-	var phase_name:String = str( phase_key ) if phase_key != null else ""
 	var note_phase:bool = ( _log_mask & Log.Level.EXCLUSIVE_NOTICE ) != 0
 	var note_debug:bool = ( _log_mask & Log.Level.EXCLUSIVE_DEBUG ) != 0
 	if note_phase:
-		rec( "Phase: %s" % phase_name )
-	_tell( phase_name, "" )
+		rec( "Phase: %s" % PhaseName[phase] )
+	_tell( PhaseName[phase], "" )
 
 	if phase == Phase.SETUP:
 		harness_mark_msec = Time.get_ticks_msec()
 
 	_open_phase = phase
 	# One full budget for this phase. The previous phase does not spend it.
-	var seconds:float = budget_s
-	if phase_budget.has( phase ):
-		var found:Variant = phase_budget[ phase ]
-		if found is int:
-			var whole:int = found
-			seconds = float( whole )
-		elif found is float:
-			seconds = found
-
-	seconds = maxf( seconds, 0.001 )
+	var seconds:float = phase_budget[phase]
 	if note_debug:
-		rec( "budget %s %.3f" % [ phase_name, seconds ], Log.Level.DEBUG )
+		rec( "budget %s %.3f" % [ PhaseName[phase], seconds ], Log.Level.DEBUG )
 	if is_instance_valid( _budget_timer ):
 		_budget_timer.paused = false
 		_budget_timer.wait_time = seconds
@@ -1882,15 +1872,14 @@ func _open_phase_clock( phase:Phase ) -> String:
 		_loop_deadline_msec = Time.get_ticks_msec() + int( seconds * 1000.0 )
 
 	_phase_mark_msec = Time.get_ticks_msec()
-	return phase_name
 
 
 # Duration and the phase line. [member _phase_err] is already stored.
-func _close_phase_clock( phase:Phase, phase_name:String, started_msec:int ) -> void:
-	_phase_msec[ phase ] = ( Time.get_ticks_msec() - started_msec ) / 1000.0
+func _close_phase_clock( phase:Phase, started_msec:int ) -> void:
+	phase_s[ phase ] = ( Time.get_ticks_msec() - started_msec ) / 1000.0
 	if ( _log_mask & Log.Level.EXCLUSIVE_NOTICE ) != 0:
 		rec( "".join( [
-			phase_name,
+			PhaseName[phase],
 			": ",
 			str( Status.find_key( _phase_err[ phase ] ) ),
 		] ) )
