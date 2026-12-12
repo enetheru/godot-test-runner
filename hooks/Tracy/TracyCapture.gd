@@ -435,8 +435,24 @@ func _pre() -> Error:
 				_arm_deadline( wait_s, _resolve_handshake.bind( false ) )
 				connected = await _handshake_settled
 		else:
-			connected = true
+			# The server was already up, so this call queued the enable and
+			# returned. The frame mark has not applied it yet. The deferred
+			# settle runs on the next turn, after that mark.
+			connected = await _handshake_settled
 		_open_wait = ""
+	# A settle can resume in the same turn that queued the enable. Setup would
+	# then run while the engine is still silenced, and the trace would miss it.
+	if connected \
+	and _arm_profiler \
+	and not _opts_fallback \
+	and _profiler != null:
+		var enable_deadline:float = Time.get_ticks_msec() + wait_s * 1000.0
+		var enabled:Variant = _profiler.call( &'is_enabled' )
+		while not (enabled is bool and enabled) \
+		and Time.get_ticks_msec() < enable_deadline:
+			await _sleep_slice( _REAP_SLICE_S )
+			enabled = _profiler.call( &'is_enabled' )
+		connected = enabled is bool and enabled
 	if not connected:
 		# Post already owns the process.
 		if _post_started:
