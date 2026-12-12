@@ -1233,32 +1233,40 @@ static func batch_needs_window( paths:PackedStringArray ) -> bool:
 
 
 ## Groups [param paths] into executable launches.
-## Consecutive cases share one launch. [code]OWN_PROCESS[/code] is its own launch.
+## A case joins the launch already opened for the executable it can share.
+## [code]OWN_PROCESS[/code] opens its own launch. Two of those stay apart.
 ## A window case does not share a launch with a case that can run headless.
+## Paths inside one launch keep their order from [param paths].
 static func launch_batches( paths:PackedStringArray ) -> Array[PackedStringArray]:
-	var batches:Array[PackedStringArray] = []
-	var shared:Array[String] = []
-	var shared_window:bool = false
+	var groups:Array = []
+	var headless_at:int = -1
+	var window_at:int = -1
 	var cache:Dictionary = {}
 	for path:String in paths:
 		if owns_process( path ):
-			if not shared.is_empty():
-				batches.append( PackedStringArray( shared ) )
-				shared = []
-
-			batches.append( PackedStringArray( [ path ] ) )
+			var alone:Array[String] = []
+			alone.append( path )
+			groups.append( alone )
 			continue
 
 		var window:bool = _needs_window( path, cache )
-		if not shared.is_empty() and window != shared_window:
-			batches.append( PackedStringArray( shared ) )
-			shared = []
+		var slot:int = window_at if window else headless_at
+		if slot < 0:
+			slot = groups.size()
+			groups.append( Array() )
+			if window:
+				window_at = slot
+			else:
+				headless_at = slot
 
-		shared.append( path )
-		shared_window = window
+		var bucket:Array = groups[ slot ]
+		bucket.append( path )
+		groups[ slot ] = bucket
 
-	if not shared.is_empty():
-		batches.append( PackedStringArray( shared ) )
+	var batches:Array[PackedStringArray] = []
+	for item:Variant in groups:
+		var members:Array = item
+		batches.append( PackedStringArray( members ) )
 
 	return batches
 

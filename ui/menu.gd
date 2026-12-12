@@ -7,6 +7,7 @@ extends EditorContextMenuPlugin
 ## editor binary, or on a template binary with the reused pack. Headless -s
 ## starts the editor executable with `-s` and waits for its result. Play and
 ## headless share that executable across the paths they are given.
+## A path joins the launch already opened for the executable it can share.
 ## A scene file opens Play Scene In. That starts the template with [code]--scene[/code].
 ## [code]OWN_PROCESS[/code] starts a fresh one. The code-editor slot stays
 ## empty. Scripts and folders under the configured cases folder are the
