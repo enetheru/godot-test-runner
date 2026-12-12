@@ -13,6 +13,8 @@ extends RefCounted
 ## [code]tracy_opts.gd[/code], and only in the editor.
 
 const _Capture = preload( "uid://c38qii7m273x0" )
+# Type of the edited resource, so _sync can read its fields.
+const TracyOpts = preload( "tracy_opts.gd" )
 
 const _READY_TIP:String = "Capture a Tracy trace for each run."
 const _LOCKED_TIP:String = "Set the Tracy capture executable, Python, and crop scripts before this can be enabled."
@@ -43,52 +45,41 @@ class Enabled extends EditorProperty:
 		add_child( _check )
 		add_focusable( _check )
 		# 0 is the default connect flags, and that enum has no member for it.
-		@warning_ignore( "int_as_enum_without_cast" )
-		var err := _check.toggled.connect( _on_toggled )
+		var err:int = _check.toggled.connect( _on_toggled )
 		if err != OK:
 			push_error( "tracy_inspector.Enabled: toggle connect failed (%s)" % error_string( err ) )
 
 
 	func _update_property() -> void:
-		_listen()
+		# _listen
+		if not _listening:
+			var opts:Resource = get_edited_object() as Resource
+			if opts != null:
+				# 0 is the default connect flags, and that enum has no member for it.
+				var err:int = opts.changed.connect( _sync )
+				if err != OK:
+					push_error( "tracy_inspector.Enabled: changed connect failed (%s)" % error_string( err ) )
+				else:
+					_listening = true
 		_sync()
 
 
-	func _listen() -> void:
-		if _listening:
-			return
-		var opts:Resource = get_edited_object() as Resource
-		if opts == null:
-			return
-		# 0 is the default connect flags, and that enum has no member for it.
-		@warning_ignore( "int_as_enum_without_cast" )
-		var err := opts.changed.connect( _sync )
-		if err != OK:
-			push_error( "tracy_inspector.Enabled: changed connect failed (%s)" % error_string( err ) )
-			return
-		_listening = true
-
-
 	func _sync() -> void:
-		var opts:Object = get_edited_object()
+		var opts:TracyOpts = get_edited_object() as TracyOpts
 		if opts == null:
 			return
 		var supported:bool = Engine.has_singleton( &"Profiler" )
 		var capture_ready:bool = supported and _Capture.is_configured( opts )
-		var enabled:Variant = opts.get( &"enabled" )
-		var on:bool = enabled if enabled is bool else false
 		_check.visible = supported
 		_check.disabled = not capture_ready
+		_check.set_pressed_no_signal( capture_ready and opts.enabled )
 		if not supported:
 			_check.tooltip_text = _NO_PROFILER_TIP
-			_check.set_pressed_no_signal( false )
 			return
 		if capture_ready:
 			_check.tooltip_text = _READY_TIP
-			_check.set_pressed_no_signal( on )
 			return
 		_check.tooltip_text = _LOCKED_TIP
-		_check.set_pressed_no_signal( false )
 
 
 ##[codeblock lang=text]
@@ -127,47 +118,44 @@ class Pad extends EditorProperty:
 		add_child( _slider )
 		add_focusable( _slider )
 		# 0 is the default connect flags, and that enum has no member for it.
-		@warning_ignore( "int_as_enum_without_cast" )
-		var err := _slider.value_changed.connect( _on_value )
+		var err:int = _slider.value_changed.connect( _on_value )
 		if err != OK:
 			push_error( "tracy_inspector.Pad: value connect failed (%s)" % error_string( err ) )
 		# 0 is the default connect flags, and that enum has no member for it.
-		@warning_ignore( "int_as_enum_without_cast" )
-		var grab_err := _slider.ungrabbed.connect( _on_ungrabbed )
+		var grab_err:int = _slider.ungrabbed.connect( _on_ungrabbed )
 		if grab_err != OK:
 			push_error( "tracy_inspector.Pad: ungrab connect failed (%s)" % error_string( grab_err ) )
 
 
 	func _update_property() -> void:
-		_listen()
+		# _listen
+		if not _listening:
+			var opts:Resource = get_edited_object() as Resource
+			if opts != null:
+				# 0 is the default connect flags, and that enum has no member for it.
+				var err:int = opts.changed.connect( _sync )
+				if err != OK:
+					push_error( "tracy_inspector.Pad: changed connect failed (%s)" % error_string( err ) )
+				else:
+					_listening = true
 		_sync()
 
 
-	func _listen() -> void:
-		if _listening:
-			return
-		var opts:Resource = get_edited_object() as Resource
-		if opts == null:
-			return
-		# 0 is the default connect flags, and that enum has no member for it.
-		@warning_ignore( "int_as_enum_without_cast" )
-		var err := opts.changed.connect( _sync )
-		if err != OK:
-			push_error( "tracy_inspector.Pad: changed connect failed (%s)" % error_string( err ) )
-			return
-		_listening = true
-
-
 	func _sync() -> void:
-		var opts:Object = get_edited_object()
+		var opts:TracyOpts = get_edited_object() as TracyOpts
 		if opts == null:
 			return
-		var capture_ready:bool = Engine.has_singleton( &"Profiler" ) and _Capture.is_configured( opts )
-		var raw:Variant = opts.get( &"pad_s" )
-		var pad:float = raw if raw is float else 0.0
+		var supported:bool = Engine.has_singleton( &"Profiler" )
+		var capture_ready:bool = supported and _Capture.is_configured( opts )
 		_slider.read_only = not capture_ready
-		_slider.tooltip_text = _READY_TIP if capture_ready else _LOCKED_TIP
-		_slider.set_value_no_signal( pad )
+		_slider.set_value_no_signal( opts.pad_s )
+		if not supported:
+			_slider.tooltip_text = _NO_PROFILER_TIP
+			return
+		if capture_ready:
+			_slider.tooltip_text = _READY_TIP
+			return
+		_slider.tooltip_text = _LOCKED_TIP
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -178,8 +166,10 @@ class Pad extends EditorProperty:
 func                        _________METHODS_________              ()->void:pass
 
 static func for_property( prop_name:String ) -> EditorProperty:
-	if prop_name == "enabled":
-		return Enabled.new()
-	if prop_name == "pad_s":
-		return Pad.new()
-	return null
+	match prop_name:
+		"enabled":
+			return Enabled.new()
+		"pad_s":
+			return Pad.new()
+		_:
+			return null
