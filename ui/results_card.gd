@@ -68,6 +68,10 @@ static var _icons:Dictionary[StringName, Texture2D] = {}
 var _sheet_built:bool = false
 var _launch_rows:Array[Control] = []
 var _cell_rows:Array = []
+# Empty cell above the launch names, level with the child headings.
+var _corner:Control = null
+# One heading per child column. A strategy uses the child name.
+var _headings:Array[Label] = []
 var _laying_out:bool = false
 
 # Launch ids in the order their first run arrived.
@@ -535,6 +539,9 @@ func _paint_sheet() -> void:
 		_rebuild()
 		return
 
+	for index:int in _headings.size():
+		_headings[ index ].text = _column_heading( index )
+
 	for row_index:int in count:
 		var launch_row:Control = _launch_rows[ row_index ]
 		var run:Run = shown[ row_index ]
@@ -558,6 +565,9 @@ func _same_shape( shown:Array[Run] ) -> bool:
 	for run:Run in shown:
 		if run != null:
 			width = maxi( width, run.children.size() )
+
+	if _headings.size() != width:
+		return false
 
 	for row_index:int in shown.size():
 		var cells:Array = _cell_rows[ row_index ]
@@ -583,6 +593,21 @@ func _column_count() -> int:
 			width = maxi( width, current.children.size() )
 
 	return width
+
+
+# A strategy child names the column. A child with no name keeps the run number.
+func _column_heading( index:int ) -> String:
+	for kind_id:int in _kind_order:
+		var run:Run = _current_run( kind_id )
+		if run == null or index >= run.children.size():
+			continue
+		var child:TR_Result = run.children[ index ]
+		if child.title != "":
+			return child.title
+		if child.path != "":
+			return child.path.get_file()
+
+	return str( index + 1 )
 
 
 # Names share one width. Status words share another, measured from the text they show now.
@@ -621,8 +646,22 @@ func _rebuild() -> void:
 	_sheet_built = true
 	_launch_rows = []
 	_cell_rows = []
+	_headings = []
+	_corner = null
 
 	var width:int = _column_count()
+	if width > 0:
+		_corner = Control.new()
+		_launch.add_child( _corner )
+		for index:int in width:
+			var heading:Label = Label.new()
+			heading.text = _column_heading( index )
+			heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			heading.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_origin.add_child( heading )
+			_headings.append( heading )
+
 	for kind_id:int in _kind_order:
 		var launch_row:Control = _launch_cell( kind_id )
 		_launch.add_child( launch_row )
@@ -654,6 +693,8 @@ func _layout_sheet() -> void:
 	_laying_out = true
 
 	var launch_w:float = 0.0
+	if _corner != null:
+		launch_w = maxf( launch_w, _corner.get_combined_minimum_size().x )
 	for row:Control in _launch_rows:
 		launch_w = maxf( launch_w, row.get_combined_minimum_size().x )
 
@@ -665,6 +706,8 @@ func _layout_sheet() -> void:
 	var _col_resize:int = col_w.resize( col_count )
 	for index:int in col_count:
 		var column_w:float = 0.0
+		if index < _headings.size():
+			column_w = _headings[ index ].get_combined_minimum_size().x
 		for row_index:int in _cell_rows.size():
 			var cells:Array = _cell_rows[ row_index ]
 			if index < cells.size():
@@ -681,17 +724,26 @@ func _layout_sheet() -> void:
 			height = maxf( height, cell.get_combined_minimum_size().y )
 		row_h[ row_index ] = height
 
+	var header_h:float = 0.0
+	if not _headings.is_empty():
+		if _corner != null:
+			header_h = _corner.get_combined_minimum_size().y
+		for heading:Label in _headings:
+			header_h = maxf( header_h, heading.get_combined_minimum_size().y )
+
 	var runs_w:float = 0.0
 	for column_w:float in col_w:
 		runs_w += column_w
 	if col_count > 1:
 		runs_w += SHEET_GAP * float( col_count - 1 )
 
-	var body_h:float = 0.0
+	var body_h:float = header_h
 	for height:float in row_h:
 		body_h += height
 	if _launch_rows.size() > 0:
 		body_h += SHEET_GAP * float( _launch_rows.size() )
+	if header_h > 0.0 and _launch_rows.size() > 0:
+		body_h += SHEET_GAP
 
 	var sheet_w:float = _sheet.size.x
 	if sheet_w < launch_w:
@@ -702,6 +754,10 @@ func _layout_sheet() -> void:
 	_sheet.custom_minimum_size = Vector2( launch_w, body_h + bar_h )
 
 	var y:float = 0.0
+	if header_h > 0.0 and _corner != null:
+		_corner.position = Vector2( 0, 0 )
+		_corner.size = Vector2( launch_w, header_h )
+		y = header_h + SHEET_GAP
 	for row_index:int in _launch_rows.size():
 		var launch_row:Control = _launch_rows[ row_index ]
 		launch_row.position = Vector2( 0, y )
@@ -716,6 +772,10 @@ func _layout_sheet() -> void:
 	var x:float = 0.0
 	for index:int in col_count:
 		var cell_y:float = 0.0
+		if header_h > 0.0 and index < _headings.size():
+			_headings[ index ].position = Vector2( x, 0 )
+			_headings[ index ].size = Vector2( col_w[ index ], header_h )
+			cell_y = header_h + SHEET_GAP
 		for row_index:int in _cell_rows.size():
 			var cells:Array = _cell_rows[ row_index ]
 			if index < cells.size():
