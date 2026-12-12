@@ -72,7 +72,7 @@ class Enabled extends EditorProperty:
 		var capture_ready:bool = supported and _Capture.is_configured( opts )
 		_check.visible = supported
 		_check.disabled = not capture_ready
-		_check.set_pressed_no_signal( capture_ready and opts.enabled )
+		_check.set_pressed_no_signal( opts.enabled )
 		if not supported:
 			_check.tooltip_text = _NO_PROFILER_TIP
 			return

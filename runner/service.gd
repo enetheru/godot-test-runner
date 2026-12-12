@@ -78,10 +78,9 @@ var _halt_selection:bool = false
 # Open runs. The first and the last emit the selection signals.
 var _selection_depth:int = 0
 
-# Notes from the open editor run. One flush paints the card.
+# Records from the open editor run. One flush tells the card and the inspector.
 var _progress_path:String = ""
-var _progress_phase:String = ""
-var _progress_lines:PackedStringArray = PackedStringArray()
+var _progress_pieces:Array = []
 var _progress_queued:bool = false
 
 ## Log written beside [member last_results]. Empty until a run finishes.
@@ -117,8 +116,8 @@ signal test_started( path:String, title:String, description:String, hooks:Dictio
 ## The editor run finished. Panels fill the card and the row mark.
 signal test_finished( path:String, row:TR_Result, info_text:String )
 
-## A phase name or a log line while that run is open. The card from [signal test_started] fills in.
-signal test_progress( path:String, phase:String, line:String )
+## The open run stored more records. The card and the inspector apply [param pieces].
+signal test_recorded( path:String, pieces:Array )
 
 ## A play or headless batch is about to start. Panels open a Running card for each path.
 signal host_started( kind_id:int, paths:PackedStringArray )
@@ -560,14 +559,11 @@ func format_results_reply( results:Dictionary, heading:String = "TESTS_RUN compl
 				_status_label( td ),
 				str( td.path ),
 		] )
-		for o:Variant in td.output:
-			lines.append( "\t%s" % _color_output_line( str( o ) ) )
-		for extra:Variant in _section_lines( td.get( &"sections", [] ) ):
-			var extra_text:String = str( extra )
-			if extra_text == "":
+		for line:String in TR_Result.weave( td.get( &"output", [] ), td.get( &"sections", [] ) ):
+			if line == "":
 				lines.append( "" )
 			else:
-				lines.append( "\t%s" % extra_text )
+				lines.append( "\t%s" % _color_output_line( line ) )
 
 	return "\n".join( PackedStringArray( lines ) )
 
@@ -675,22 +671,16 @@ func _run_path( script_path:String, slot:Control ) -> TR_Result:
 
 	store_editor_run( script_path, ran )
 	CaseSession.report( ran )
-	if slot != null and ran.runcode != OK:
-		ran.output = [ _failure_text( ran ) ]
+	if slot != null and ran.runcode != OK and ran.output.is_empty():
+		ran.output.append( TR_Result.mark( _failure_text( ran ) ) )
 
 	return ran
 
 
-# A phase start sends the line and the name as two notes. The card reads the burst once.
-func _queue_progress( phase:String, line:String, path:String ) -> void:
-	if phase == "" and line == "":
-		return
-
+# One frame of records. The card and the inspector read the burst once.
+func _queue_progress( piece:Dictionary, path:String ) -> void:
 	_progress_path = path
-	if phase != "":
-		_progress_phase = phase
-	if line != "":
-		var _added:bool = _progress_lines.append( line )
+	_progress_pieces.append( piece )
 	if _progress_queued:
 		return
 
@@ -700,15 +690,13 @@ func _queue_progress( phase:String, line:String, path:String ) -> void:
 
 func _flush_progress() -> void:
 	var path:String = _progress_path
-	var phase:String = _progress_phase
-	var text:String = "\n".join( _progress_lines )
-	_progress_phase = ""
-	_progress_lines.clear()
+	var pieces:Array = _progress_pieces.duplicate()
+	_progress_pieces.clear()
 	_progress_queued = false
-	if phase == "" and text == "":
+	if path == "" or pieces.is_empty():
 		return
 
-	test_progress.emit( path, phase, text )
+	test_recorded.emit( path, pieces )
 
 
 func _refused( script_path:String, why:String ) -> TR_Result:
@@ -716,7 +704,7 @@ func _refused( script_path:String, why:String ) -> TR_Result:
 	ran.path = script_path
 	ran.status = CaseSession.Status.FAIL
 	ran.runcode = FAILED
-	ran.output = [ why ]
+	ran.output.append( TR_Result.mark( why ) )
 	return ran
 
 
@@ -728,11 +716,7 @@ func _info_text( ran:TR_Result ) -> String:
 	if ran.output.is_empty():
 		return "Empty"
 
-	var parts:Array[String] = []
-	for row:Variant in ran.output:
-		parts.append( str( row ) )
-
-	return "\n".join( PackedStringArray( parts ) )
+	return "\n".join( TR_Result.plain( ran.output ) )
 
 
 func _status_label( td:Dictionary ) -> String:
@@ -752,7 +736,7 @@ func _status_label( td:Dictionary ) -> String:
 
 func _failure_text( row:TR_Result ) -> String:
 	if not row.output.is_empty():
-		return "\n".join( PackedStringArray( row.output ) )
+		return "\n".join( TR_Result.plain( row.output ) )
 
 	if row.reason != "":
 		return row.reason
@@ -1087,32 +1071,9 @@ func _format_log( results:Dictionary ) -> String:
 		var why:String = str( td.get( &"reason", "" ) )
 		if why != "":
 			lines.append( why )
-		for line:Variant in td.output:
-			lines.append( str( line ) )
-		for extra:Variant in _section_lines( td.get( &"sections", [] ) ):
-			lines.append( str( extra ) )
+		for line:String in TR_Result.weave( td.get( &"output", [] ), td.get( &"sections", [] ) ):
+			lines.append( line )
 	return "\n".join( lines )
-
-
-## Lines for hook blocks. A blank line, then a title, then the body.
-func _section_lines( sections:Variant ) -> Array:
-	var lines:Array = []
-	if not sections is Array:
-		return lines
-	var rows:Array = sections
-	for row:Variant in rows:
-		if not row is Dictionary:
-			continue
-		var hd:Dictionary = row
-		var title:String = str( hd.get( &"name", "" ) ).strip_edges()
-		var text:String = str( hd.get( &"text", "" ) ).strip_edges()
-		if title == "" or text == "":
-			continue
-		lines.append( "" )
-		lines.append( "--- %s ---" % title )
-		for part:String in text.split( "\n" ):
-			lines.append( part )
-	return lines
 
 
 func _write_text( path:String, text:String ) -> void:

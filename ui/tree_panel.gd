@@ -51,6 +51,9 @@ func                        ________PROPERTIES_______              ()->void:pass
 # Checked hooks for the next run. Hidden outside the editor.
 @onready var _hook_menu:MenuButton = $Tools/Hooks
 
+# True while the hook menu writes a hook's enabled flag, so that write does not rebuild the menu.
+var _hooks_writing:bool = false
+
 # Log ceiling. The selected row is the options resource.
 @onready var _log_level:OptionButton = $Tools/LogLevel
 
@@ -302,6 +305,16 @@ func _on_run_kind_index_pressed( index:int ) -> void:
 func _on_hooks_index_pressed( index:int ) -> void:
 	var popup:PopupMenu = _hook_menu.get_popup()
 	popup.toggle_item_checked( index )
+	var path_v:Variant = popup.get_item_metadata( index )
+	if path_v is String:
+		var cfg:TR_HookOpts = TR_Opts.configuration_for( path_v )
+		if cfg != null and cfg.uses_enabled():
+			_hooks_writing = true
+			cfg.set_hook_enabled( popup.is_item_checked( index ) )
+			_hooks_writing = false
+			_refresh_hooks_title()
+			return
+
 	_keep_hooks()
 	_refresh_hooks_title()
 
@@ -331,6 +344,18 @@ func                        __Service_events_________              ()->void:pass
 # Reload only when the folder list moved. Other option edits are not a new scan.
 func _on_case_folders_changed() -> void:
 	_sync_log_level()
+	# The menu checks follow the saved launch rows. The popup is left in place.
+	if _run_kind != null:
+		var run_opts:TR_Opts = TR_Opts.shared()
+		if run_opts != null:
+			var run_popup:PopupMenu = _run_kind.get_popup()
+			for run_index:int in run_popup.item_count:
+				var run_id:int = run_popup.get_item_id( run_index )
+				run_popup.set_item_checked( run_index, run_opts.run_kinds.has( run_id ) )
+			_refresh_run_kind_title()
+			if _tree != null:
+				_tree.set_filter( TestTree.FILTER_KINDS, _checked_run_ids() )
+			_apply_run_button()
 	var paths:PackedStringArray = TR_Opts.cases_roots()
 	if paths == _case_paths:
 		return
@@ -373,7 +398,7 @@ func _on_host_batch( kind_id:int, paths:PackedStringArray ) -> void:
 			row = by_path[path]
 		var text:String = ""
 		if row != null:
-			text = "\n".join( PackedStringArray( row.output ) )
+			text = "\n".join( TR_Result.plain( row.output ) )
 		_store_status( path, kind_id, row, text )
 	if _break_on_fail:
 		_watch_column( kind_id, paths, _batch_rows( paths ) )
@@ -793,7 +818,7 @@ func _play_failure( row:TR_Result ) -> String:
 	var text:String = row.line()
 	if row.output.is_empty():
 		return text
-	return text + "\n" + "\n".join( row.output )
+	return text + "\n" + "\n".join( TR_Result.plain( row.output ) )
 
 
 # The walk may have finished and still missed a row. Stop the next host when it did.
@@ -1194,7 +1219,15 @@ func _build_hooks() -> void:
 	var id:int = 0
 	for path:String in TR_Opts.hook_paths():
 		var label:String = path.get_file().get_basename()
-		_add_hook( popup, label, path, id, not skipped.has( path ) )
+		var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
+		var on:bool = not skipped.has( path )
+		if cfg != null and cfg.uses_enabled():
+			on = cfg.hook_enabled()
+		_add_hook( popup, label, path, id, on )
+		if cfg != null and not cfg.changed.is_connected( _on_hook_opts_changed ):
+			var err:int = cfg.changed.connect( _on_hook_opts_changed )
+			if err != OK:
+				push_error( "tree_panel: hook options connect failed (%s)" % error_string( err ) )
 		id += 1
 	_connect( popup.index_pressed, _on_hooks_index_pressed, "hooks" )
 
@@ -1225,18 +1258,16 @@ func _refresh_hooks_title() -> void:
 	_hook_menu.text = "%d hooks" % count
 
 
-# The hook menu is the options resource. The next editor open reads it back.
+# The check writes the skip list. A hook with an enabled flag is not in that list.
 func _keep_hooks() -> void:
 	var opts:TR_Opts = TR_Opts.shared()
 	if opts == null or _hook_menu == null:
 		return
 
+	_hooks_writing = true
 	var skipped:PackedStringArray = PackedStringArray()
 	var popup:PopupMenu = _hook_menu.get_popup()
 	for index:int in popup.item_count:
-		if popup.is_item_checked( index ):
-			continue
-
 		var path_v:Variant = popup.get_item_metadata( index )
 		if not path_v is String:
 			continue
@@ -1245,9 +1276,37 @@ func _keep_hooks() -> void:
 		if path.is_empty():
 			continue
 
+		var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
+		if cfg != null and cfg.uses_enabled():
+			continue
+
+		if popup.is_item_checked( index ):
+			continue
+
 		var _added:bool = skipped.append( path )
 
 	opts.hook_skip = skipped
+	_hooks_writing = false
+
+
+# The options checkbox changed a hook flag. The menu checks follow. The popup stays.
+func _on_hook_opts_changed() -> void:
+	if _hooks_writing or _hook_menu == null:
+		return
+
+	var popup:PopupMenu = _hook_menu.get_popup()
+	for index:int in popup.item_count:
+		var path_v:Variant = popup.get_item_metadata( index )
+		if not path_v is String:
+			continue
+
+		var cfg:TR_HookOpts = TR_Opts.configuration_for( path_v )
+		if cfg == null or not cfg.uses_enabled():
+			continue
+
+		popup.set_item_checked( index, cfg.hook_enabled() )
+
+	_refresh_hooks_title()
 
 
 # The saved ceiling is restored. The list is the same one the inspector draws.

@@ -53,14 +53,17 @@ var phase:CaseSession.Phase = CaseSession.Phase.RUN
 ## Hook failures. [code]hook_pre[/code] and [code]hook_post[/code].
 var extra:Dictionary = {}
 
-## Log lines. Decisions do not read these.
-var output:Array[String] = []
+## Log lines in the order they were written. Each entry is [code]text[/code], [code]msec[/code], and [code]n[/code].
+var output:Array = []
 
-## Hook blocks. Each entry is [code]name[/code] and [code]text[/code]. [code]trace[/code] is optional.
+## Hook blocks. Each entry is [code]name[/code], [code]text[/code], [code]msec[/code], and [code]n[/code]. [code]trace[/code] is optional.
 var sections:Array = []
 
-## Phases that started, in [enum CaseSession.Phase] order. [code]name[/code], [code]duration[/code], [code]code[/code].
+## Phases that started. [code]name[/code], [code]duration[/code], [code]code[/code], and [code]msec[/code] when the phase opened.
 var phases:Array = []
+
+# Tie-break for two records from the same millisecond.
+static var _mark_n:int = 0
 
 ## Hook scripts that ran, in install order.
 var hooks:PackedStringArray = PackedStringArray()
@@ -149,8 +152,8 @@ func line() -> String:
 	if path != "":
 		text += " path=%s" % path
 
-	for entry:String in output:
-		text += "\n" + entry
+	for item:Variant in output:
+		text += "\n" + line_text( item )
 
 	return text
 
@@ -164,7 +167,8 @@ func show() -> void:
 	printerr( text )
 
 
-## Copy of one finished session. [param reason] stays empty for a strategy walk.
+## Copy of one finished session, sorted by the time each line and hook block was recorded.
+## [param reason] stays empty for a strategy walk.
 static func from_run(
 		run_status:Status,
 		run_code:int,
@@ -172,7 +176,7 @@ static func from_run(
 		run_launch:Launch,
 		run_hint:bool,
 		run_path:String,
-		run_output:Array[String],
+		run_output:Array,
 		run_sections:Array,
 		run_extra:Dictionary,
 		run_reason:String = "" ) -> TR_Result:
@@ -184,9 +188,10 @@ static func from_run(
 	row.hint = run_hint
 	row.reason = run_reason
 	row.path = run_path
-	row.output = run_output.duplicate()
+	row.output = run_output.duplicate( true )
 	row.sections = run_sections.duplicate( true )
 	row.extra = run_extra.duplicate( true )
+	row.order()
 	return row
 
 
@@ -194,8 +199,12 @@ static func from_run(
 ## One JSON object. [method CaseSession.report] writes it as a line.
 func to_dict() -> Dictionary:
 	var lines:Array = []
-	for entry:String in output:
-		lines.append( entry )
+	for item:Variant in output:
+		if item is Dictionary:
+			var packed:Dictionary = item
+			lines.append( packed.duplicate( true ) )
+		else:
+			lines.append( { &"text": str( item ), &"msec": 0, &"n": 0 } )
 
 	return {
 		&"status": status,
@@ -256,7 +265,11 @@ static func from_dict( raw:Dictionary ) -> TR_Result:
 	if lines is Array:
 		var rows:Array = lines
 		for item:Variant in rows:
-			row.output.append( str( item ) )
+			if item is Dictionary:
+				var packed:Dictionary = item
+				row.output.append( packed.duplicate( true ) )
+			else:
+				row.output.append( mark( str( item ), 0 ) )
 
 	var blocks:Variant = raw.get( &"sections", [] )
 	if blocks is Array:
@@ -282,7 +295,122 @@ static func from_dict( raw:Dictionary ) -> TR_Result:
 				var packed:Dictionary = item
 				row.children.append( TR_Result.from_dict( packed ) )
 
+	row.order()
 	return row
+
+
+## Next tie-break. Callers that copy a line keep the number [method mark] already stored.
+static func next_n() -> int:
+	_mark_n += 1
+	return _mark_n
+
+
+## One log line. A negative [param msec] reads the clock.
+static func mark( text:String, msec:int = -1 ) -> Dictionary:
+	var when:int = msec
+	if when < 0:
+		when = Time.get_ticks_msec()
+
+	return {
+		&"text": text,
+		&"msec": when,
+		&"n": next_n(),
+	}
+
+
+## Text of one log line. A hook block uses [code]text[/code] as well.
+static func line_text( item:Variant ) -> String:
+	if item is Dictionary:
+		var row:Dictionary = item
+		return str( row.get( &"text", "" ) )
+
+	return str( item )
+
+
+## Milliseconds on one log line or hook block. Zero when the record has none.
+static func line_msec( item:Variant ) -> int:
+	if not item is Dictionary:
+		return 0
+
+	var row:Dictionary = item
+	return _as_int( row.get( &"msec", 0 ) )
+
+
+## Tie-break stored with [method mark]. Zero when the record has none.
+static func line_n( item:Variant ) -> int:
+	if not item is Dictionary:
+		return 0
+
+	var row:Dictionary = item
+	return _as_int( row.get( &"n", 0 ) )
+
+
+## The words of [param lines], still in their stored order.
+static func plain( lines:Array ) -> PackedStringArray:
+	var parts:PackedStringArray = PackedStringArray()
+	for item:Variant in lines:
+		var _added:bool = parts.append( line_text( item ) )
+
+	return parts
+
+
+## Log lines and hook blocks in time order. A block stays one stretch: a blank line, its title, then its body.
+static func weave( lines:Variant, blocks:Variant ) -> PackedStringArray:
+	var pieces:Array = []
+	var seq:int = 0
+	var rows:Array = []
+	if lines is Array:
+		rows = lines
+
+	for item:Variant in rows:
+		var when:int = 0
+		var ord:int = seq
+		if item is Dictionary:
+			when = line_msec( item )
+			ord = line_n( item )
+
+		pieces.append( { &"text": line_text( item ), &"msec": when, &"n": ord } )
+		seq += 1
+
+	var found:Array = []
+	if blocks is Array:
+		found = blocks
+
+	for item:Variant in found:
+		if not item is Dictionary:
+			continue
+
+		var hd:Dictionary = item
+		var title:String = str( hd.get( &"name", "" ) ).strip_edges()
+		var text:String = str( hd.get( &"text", "" ) ).strip_edges()
+		if title == "" or text == "":
+			continue
+
+		var when:int = line_msec( hd )
+		var ord:int = line_n( hd )
+		pieces.append( {
+			&"text": "\n--- %s ---\n%s" % [ title, text ],
+			&"msec": when,
+			&"n": ord,
+		} )
+
+	pieces.sort_custom( earlier )
+	var out:PackedStringArray = PackedStringArray()
+	for item:Variant in pieces:
+		if not item is Dictionary:
+			continue
+
+		var piece:Dictionary = item
+		for part:String in str( piece.get( &"text", "" ) ).split( "\n" ):
+			var _added:bool = out.append( part )
+
+	return out
+
+
+## Sort [member output] and [member sections] by the time they were recorded.
+func order() -> void:
+	output.sort_custom( earlier )
+	sections.sort_custom( earlier )
 
 
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
@@ -291,6 +419,32 @@ static func from_dict( raw:Dictionary ) -> TR_Result:
 #       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
+
+# [method order] and [method weave] share this. The same millisecond keeps [code]n[/code].
+static func earlier( a:Variant, b:Variant ) -> bool:
+	if not a is Dictionary or not b is Dictionary:
+		return false
+
+	var left:Dictionary = a
+	var right:Dictionary = b
+	var left_msec:int = line_msec( left )
+	var right_msec:int = line_msec( right )
+	if left_msec == right_msec:
+		return line_n( left ) < line_n( right )
+
+	return left_msec < right_msec
+
+
+static func _as_int( value:Variant ) -> int:
+	if value is int:
+		return value
+
+	if value is float:
+		var number:float = value
+		return int( number )
+
+	return 0
+
 
 # Report files keep the child records so a later host can show their buttons.
 func _child_dicts() -> Array:

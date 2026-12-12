@@ -26,7 +26,11 @@ func                        ________PROPERTIES_______              ()->void:pass
 @export var hooks:PackedStringArray = PackedStringArray()
 
 # Time-ordered blocks. Each entry has [code]id[/code], [code]time[/code], [code]duration[/code], and [code]info[/code].
+# [code]time[/code] is seconds from [member _origin_msec].
 var entries:Array = []
+
+# Earliest recorded millisecond. Negative until the first stamp.
+var _origin_msec:int = -1
 
 
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
@@ -51,7 +55,7 @@ func _hide_metadata_from_inspector() -> bool:
 #         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
 func                        _________METHODS_________              ()->void:pass
 
-## Build the timeline from one stored run. Phases come first. Hook blocks follow, in the order they were recorded.
+## Build the timeline from one stored run. Lines, phases, and hook blocks keep the time they were recorded.
 static func from_run( script_path:String, launch_name:String, run:Object ) -> RunReport:
 	var report:RunReport = RunReport.new()
 	report.case_path = script_path
@@ -68,7 +72,16 @@ static func from_run( script_path:String, launch_name:String, run:Object ) -> Ru
 	var stored_blocks:Variant = run.get( &"sections" )
 	if stored_blocks is Array:
 		blocks = stored_blocks
-	report.fill( str( run.get( &"status" ) ), str( run.get( &"output_text" ) ), phase_rows, blocks, used )
+	var log_lines:Array = []
+	var stored_lines:Variant = run.get( &"lines" )
+	if stored_lines is Array:
+		log_lines = stored_lines
+	var fallback:String = ""
+	if log_lines.is_empty():
+		var stored_text:Variant = run.get( &"output_text" )
+		if stored_text is String:
+			fallback = stored_text
+	report.fill( str( run.get( &"status" ) ), log_lines, phase_rows, blocks, used, fallback )
 	return report
 
 
@@ -76,7 +89,7 @@ static func from_run( script_path:String, launch_name:String, run:Object ) -> Ru
 func begin( path:String, launch_name:String ) -> void:
 	case_path = path
 	launch = launch_name
-	fill( "Running", "", [], [], PackedStringArray() )
+	fill( "Running", [], [], [], PackedStringArray() )
 
 
 ## The status word, without touching the log already stored.
@@ -112,39 +125,100 @@ func set_log( text:String ) -> void:
 	notify_property_list_changed()
 
 
-## Phases, the log, and hook blocks. The same object stays in the inspector.
-func fill( status_word:String, log_text:String, phase_rows:Array, blocks:Array, used:PackedStringArray ) -> void:
+## Phases, log lines, and hook blocks. Each one keeps the time it was recorded.
+## [param fallback] is the live log when [param log_lines] is still empty.
+func fill( status_word:String, log_lines:Array, phase_rows:Array, blocks:Array, used:PackedStringArray, fallback:String = "" ) -> void:
 	status = status_word
 	_name_for( status_word )
 	hooks = used
 	entries.clear()
 
-	var clock:float = 0.0
+	# Earliest millisecond among the phases, the lines, and the hook blocks.
+	var origin:int = -1
+	var stamped:Array = [ log_lines, phase_rows, blocks ]
+	for batch:Variant in stamped:
+		if not batch is Array:
+			continue
+		var listed:Array = batch
+		for stamp:Variant in listed:
+			if not stamp is Dictionary:
+				continue
+			var row:Dictionary = stamp
+			if not row.has( &"msec" ):
+				continue
+			var stamp_msec:int = _whole( row[ &"msec" ] )
+			if origin < 0 or stamp_msec < origin:
+				origin = stamp_msec
+	if origin < 0:
+		origin = 0
+	_origin_msec = origin
+	var total:float = 0.0
 	for item:Variant in phase_rows:
 		if not item is Dictionary:
 			continue
 		var phase:Dictionary = item
 		var span:float = _number( phase.get( &"duration", 0.0 ) )
-		_add( &"phase", clock, span, {
+		var msec:int = origin
+		if phase.has( &"msec" ):
+			msec = _whole( phase[ &"msec" ] )
+		_add( &"phase", _seconds( msec, origin ), span, {
 			&"name": str( phase.get( &"name", "" ) ),
 			&"code": _whole( phase.get( &"code", OK ) ),
 		} )
-		clock += span
-	duration = clock
+		total += span
+	duration = total
 
-	if log_text != "":
-		_add( &"log", clock, 0.0, { &"text": log_text } )
+	if log_lines.is_empty():
+		if fallback != "":
+			_add( &"log", 0.0, 0.0, { &"text": fallback } )
+	else:
+		for item:Variant in log_lines:
+			var text:String = TR_Result.line_text( item )
+			var msec:int = origin
+			if item is Dictionary:
+				var row:Dictionary = item
+				if row.has( &"msec" ):
+					msec = _whole( row[ &"msec" ] )
+			_add( &"line", _seconds( msec, origin ), 0.0, { &"text": text }, TR_Result.line_n( item ), true )
 
 	for item:Variant in blocks:
 		if not item is Dictionary:
 			continue
 		var block:Dictionary = item
-		var info:Dictionary = { &"text": str( block.get( &"text", "" ) ) }
-		var trace:String = str( block.get( &"trace", "" ) )
-		if trace != "":
-			info[ &"trace" ] = trace
-		_add( StringName( str( block.get( &"name", "hook" ) ) ), clock, 0.0, info )
+		var info:Dictionary = _section_info( block )
+		var msec:int = origin
+		if block.has( &"msec" ):
+			msec = _whole( block[ &"msec" ] )
+		_add( StringName( str( block.get( &"name", "hook" ) ) ), _seconds( msec, origin ), 0.0, info, TR_Result.line_n( block ), true )
 
+	notify_property_list_changed()
+
+
+## One record that arrived while the run was open. [method touch] refreshes the inspector.
+func add_piece( piece:Dictionary ) -> void:
+	var msec:int = TR_Result.line_msec( piece )
+	# A stamp earlier than the current origin moves that origin and the blocks already stored.
+	if _origin_msec < 0:
+		_origin_msec = msec
+	elif msec < _origin_msec:
+		var shift:float = float( _origin_msec - msec ) / 1000.0
+		_origin_msec = msec
+		for stored:Variant in entries:
+			if not stored is Dictionary:
+				continue
+			var entry:Dictionary = stored
+			entry[ &"time" ] = _number( entry.get( &"time", 0.0 ) ) + shift
+	var time_s:float = _seconds( msec, _origin_msec )
+	var kind:String = str( piece.get( &"kind", "" ) )
+	if kind == "section":
+		_add( StringName( str( piece.get( &"name", "hook" ) ) ), time_s, 0.0, _section_info( piece ), TR_Result.line_n( piece ), true )
+		return
+
+	_add( &"line", time_s, 0.0, { &"text": TR_Result.line_text( piece ) }, TR_Result.line_n( piece ), true )
+
+
+## The inspector rebuilds when this report is the edited object.
+func touch() -> void:
 	notify_property_list_changed()
 
 
@@ -162,6 +236,22 @@ func time_order() -> Array:
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
 
+static func _section_info( block:Dictionary ) -> Dictionary:
+	var info:Dictionary = {
+		&"text": str( block.get( &"text", "" ) ),
+		&"name": str( block.get( &"name", "" ) ),
+		&"builder": str( block.get( &"builder", "" ) ),
+	}
+	var trace:String = str( block.get( &"trace", "" ) ).strip_edges()
+	if trace != "":
+		info[ &"trace" ] = trace
+	return info
+
+
+static func _seconds( msec:int, origin:int ) -> float:
+	return float( msec - origin ) / 1000.0
+
+
 func _name_for( word:String ) -> void:
 	resource_name = launch
 	if word != "":
@@ -176,7 +266,11 @@ static func _earlier( a:Variant, b:Variant ) -> bool:
 	var left_time:float = _number( left.get( &"time", 0.0 ) )
 	var right_time:float = _number( right.get( &"time", 0.0 ) )
 	if left_time == right_time:
-		return _whole( left.get( &"n", 0 ) ) < _whole( right.get( &"n", 0 ) )
+		var left_kind:int = _whole( left.get( &"kind", 1 ) )
+		var right_kind:int = _whole( right.get( &"kind", 1 ) )
+		if left_kind == right_kind:
+			return _whole( left.get( &"n", 0 ) ) < _whole( right.get( &"n", 0 ) )
+		return left_kind < right_kind
 	return left_time < right_time
 
 
@@ -198,11 +292,20 @@ static func _whole( value:Variant ) -> int:
 	return 0
 
 
-func _add( id:StringName, time_s:float, duration_s:float, info:Dictionary ) -> void:
+func _add( id:StringName, time_s:float, duration_s:float, info:Dictionary, order:int = 0, ranked:bool = false ) -> void:
+	var tie:int = entries.size()
+	if ranked:
+		tie = order
+	var kind:int = 2
+	if id == &"phase":
+		kind = 0
+	elif id == &"line" or id == &"log":
+		kind = 1
 	entries.append( {
 		&"id": id,
 		&"time": time_s,
 		&"duration": duration_s,
 		&"info": info,
-		&"n": entries.size(),
+		&"n": tie,
+		&"kind": kind,
 	} )

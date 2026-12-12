@@ -2,6 +2,7 @@
 extends EditorInspectorPlugin
 
 const RunReport = preload( "res://addons/enetheru.test-runner/ui/run_report.gd" )
+const CopyText = preload( "copy_text.gd" )
 
 
 ##[codeblock lang=text]
@@ -39,62 +40,13 @@ class PhaseRow extends HBoxContainer:
 class Block extends VBoxContainer:
 	func _init( caption:String, value:String ) -> void:
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var theme:Theme = EditorInterface.get_editor_theme()
-		var name_label:Label = Label.new()
-		name_label.text = caption
-		name_label.add_theme_color_override( &"font_color", theme.get_color( &"font_disabled_color", &"Editor" ) )
-		add_child( name_label )
-		var body:Label = Label.new()
-		body.text = value
-		body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		add_child( body )
-
-
-##[codeblock lang=text]
-##│  ___               _____
-##│ / _ \ _ __  ___ _ |_   _| _ __ _ __ ___
-##│| (_) | '_ \/ -_) ' \| || '_/ _` / _/ -_)
-##│ \___/| .__/\___|_||_|_||_| \__,_\__\___|
-##╰──────|_|──────────────────────────────────
-##[/codeblock]Opens the trace named by a tracy-capture entry.
-class OpenTrace extends Button:
-	# ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
-	# ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
-	# ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
-	# ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
-	# ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
-	func                        ________PROPERTIES_______              ()->void:pass
-
-	var _path:String = ""
-
-	#      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
-	#     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
-	#     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
-	#     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
-	#      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
-	func                        ________OVERRIDES________              ()->void:pass
-
-	func _init( path:String ) -> void:
-		_path = path
-		text = "Open trace"
-		size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var err:int = pressed.connect( _open )
-		if err != OK:
-			push_error( "run_inspector: Open trace connect failed (%s)" % error_string( err ) )
-
-	#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
-	#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
-	#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
-	#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
-	#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
-	func                        ________INTERNAL_________              ()->void:pass
-
-	func _open() -> void:
-		var path:String = _path.replace( "/", "\\" ) if OS.get_name() == "Windows" else _path
-		var opened:Error = OS.shell_open( path )
-		if opened != OK:
-			push_error( "run_inspector: could not open the trace (%s)" % error_string( opened ) )
+		if caption != "":
+			var theme:Theme = EditorInterface.get_editor_theme()
+			var name_label:Label = Label.new()
+			name_label.text = caption
+			name_label.add_theme_color_override( &"font_color", theme.get_color( &"font_disabled_color", &"Editor" ) )
+			add_child( name_label )
+		add_child( CopyText.make( value ) )
 
 
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
@@ -121,19 +73,55 @@ func _parse_begin( object:Object ) -> void:
 			names.append( path.get_file() )
 		add_custom_control( Block.new( "Hooks", ", ".join( names ) ) )
 
-	# The total follows the last phase. Logs and hook blocks come after that.
-	var after_phases:bool = false
-	for item:Variant in report.time_order():
-		if item is Dictionary:
-			var entry:Dictionary = item
-			var id:String = str( entry.get( &"id", "" ) )
-			if id != "phase" and after_phases:
+	# Lines that share a stretch stay in one block. The total follows the last phase.
+	var ordered:Array = report.time_order()
+	var phase_end:float = -1.0
+	for item:Variant in ordered:
+		if not item is Dictionary:
+			continue
+		var entry:Dictionary = item
+		if str( entry.get( &"id", "" ) ) != "phase":
+			continue
+		var start:float = RunReport._number( entry.get( &"time", 0.0 ) )
+		var span:float = RunReport._number( entry.get( &"duration", 0.0 ) )
+		var end:float = start + span
+		if end > phase_end:
+			phase_end = end
+
+	var shown_total:bool = phase_end < 0.0
+	var pending:PackedStringArray = PackedStringArray()
+	for item:Variant in ordered:
+		if not item is Dictionary:
+			continue
+		var entry:Dictionary = item
+		var id:String = str( entry.get( &"id", "" ) )
+		var time:float = RunReport._number( entry.get( &"time", 0.0 ) )
+		if id == "line" or id == "log":
+			if not shown_total and time >= phase_end:
+				_flush_lines( pending )
+				pending = PackedStringArray()
 				_show_total( report )
-				after_phases = false
-			if id == "phase":
-				after_phases = true
-			_show( entry )
-	if after_phases:
+				shown_total = true
+			var info:Dictionary = {}
+			var stored:Variant = entry.get( &"info", {} )
+			if stored is Dictionary:
+				info = stored
+			var text:String = str( info.get( &"text", "" ) )
+			if text != "":
+				var _added:bool = pending.append( text )
+			continue
+
+		if not shown_total and time >= phase_end and id != "phase":
+			_flush_lines( pending )
+			pending = PackedStringArray()
+			_show_total( report )
+			shown_total = true
+		_flush_lines( pending )
+		pending = PackedStringArray()
+		_show( entry )
+
+	_flush_lines( pending )
+	if not shown_total:
 		_show_total( report )
 
 
@@ -148,6 +136,14 @@ func _parse_property( _object:Object, _type:Variant.Type, _name:String, _hint_ty
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
 
+# Consecutive log lines are one block. A phase or a hook block splits them.
+func _flush_lines( lines:PackedStringArray ) -> void:
+	if lines.is_empty():
+		return
+
+	add_custom_control( Block.new( "", "\n".join( lines ) ) )
+
+
 # The sum sits under the phase rows, in the same columns as each phase.
 func _show_total( report:RunReport ) -> void:
 	add_custom_control( PhaseRow.new( "Total", report.duration, false ) )
@@ -161,24 +157,26 @@ func _show( entry:Dictionary ) -> void:
 		info = stored
 	var duration:float = RunReport._number( entry.get( &"duration", 0.0 ) )
 
-	match id:
-		"phase":
-			add_custom_control( PhaseRow.new( str( info.get( &"name", "phase" ) ), duration ) )
-		"log":
-			add_custom_control( Block.new( "Log", str( info.get( &"text", "" ) ) ) )
-		"tracy-capture":
-			var text:String = str( info.get( &"text", "" ) )
-			if text != "":
-				add_custom_control( Block.new( "tracy-capture", text ) )
-			var trace:String = str( info.get( &"trace", "" ) )
-			if trace == "":
+	if id == "phase":
+		add_custom_control( PhaseRow.new( str( info.get( &"name", "phase" ) ), duration ) )
+		return
+
+	if id == "line" or id == "log":
+		add_custom_control( Block.new( "", str( info.get( &"text", "" ) ) ) )
+		return
+
+	# The record names the script that builds this block.
+	var builder:String = str( info.get( &"builder", "" ) ).strip_edges()
+	if builder != "" and ResourceLoader.exists( builder ):
+		var loaded:Resource = load( builder )
+		if loaded is GDScript:
+			var scr:GDScript = loaded
+			var made:Variant = Callable( scr, &"_inspect" ).call( info )
+			if made is Control:
+				add_custom_control( made )
 				return
-			if FileAccess.file_exists( trace ):
-				add_custom_control( OpenTrace.new( trace ) )
-				return
-			add_custom_control( Block.new( "Trace", "Trace missing" ) )
-		_:
-			var text:String = str( info.get( &"text", "" ) )
-			if text == "":
-				text = str( info )
-			add_custom_control( Block.new( id, text ) )
+
+	var text:String = str( info.get( &"text", "" ) )
+	if text == "":
+		text = str( info )
+	add_custom_control( Block.new( id, text ) )

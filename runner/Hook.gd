@@ -20,6 +20,7 @@ extends RefCounted
 ## [method TR_Case._configure] may append another hook before pre.
 
 const CaseSession = preload("uid://blrcpfnrs606p")
+const CopyText = preload( "../ui/copy_text.gd" )
 const Phase = CaseSession.Phase
 const Status = CaseSession.Status
 
@@ -98,6 +99,25 @@ func _card( _slot:Control ) -> void:
 ## An empty title or an empty body is left out of the log. The default adds nothing.
 func _section() -> Dictionary:
 	return {}
+
+
+## The run inspector asks the hook script to build this block. [param data] is the stored section.
+## The default is a title and the text. Null adds nothing.
+static func _inspect( data:Dictionary ) -> Control:
+	var title:String = str( data.get( &"name", "" ) ).strip_edges()
+	var text:String = str( data.get( &"text", "" ) ).strip_edges()
+	if title == "" and text == "":
+		return null
+
+	var box:VBoxContainer = VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if title != "":
+		var name_label:Label = Label.new()
+		name_label.text = title
+		box.add_child( name_label )
+	if text != "":
+		box.add_child( CopyText.make( text ) )
+	return box
 
 
 ## Options script for this hook. Null when the hook has no options.

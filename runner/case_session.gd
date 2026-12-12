@@ -260,6 +260,9 @@ var _hook_failed:bool = false
 # First non-OK hook code for this phase. OK when every hook passed.
 var _hooks_code:int = OK
 
+# Instance id to the millisecond that hook finished pre or post.
+var _hook_done_msec:Dictionary = {}
+
 # >=================================< Timing >=================================<
 
 ## Milliseconds when setup starts. The capture reads this for its pad.
@@ -267,6 +270,9 @@ var harness_mark_msec:int = 0
 
 ## Seconds each phase took. The key appears when that phase's clock closes.
 var phase_s:Dictionary = {}
+
+# Milliseconds when each phase opened. The result orders lines against this.
+var phase_msec:Dictionary = {}
 
 # >=================================< Result >=================================<
 
@@ -285,13 +291,13 @@ var _open_phase:Phase = Phase.RUN
 ## Why a refused run did not start. Empty once a run has started.
 var reason:String = ""
 
-## Lines [method _note] stored for the report.
-var output:Array[String] = []
+## Lines [method _note] stored for the report. Each entry is [code]text[/code], [code]msec[/code], and [code]n[/code].
+var output:Array = []
 
 # Engine errors captured while this case runs.
 var _errors:Logger
 
-## Hook blocks from [method TR_Hook._section]. Each entry is [code]name[/code] and [code]text[/code].
+## Hook blocks from [method TR_Hook._section]. Each entry keeps the time that hook finished.
 var sections:Array = []
 
 ## Hook scripts that ran, in install order. Filled before the hooks are dropped.
@@ -303,7 +309,7 @@ var extra:Dictionary = {}
 ## Result-card slot. Each hook may add controls here. Null when this run has no card.
 var card:Control
 
-## Editor results. Called as [code](phase, line)[/code] when a phase starts or a line is stored. Empty when unused.
+## Editor results. Called with one record when a phase starts, a line is stored, or a hook block is stored. Empty when unused.
 var noted:Callable = Callable()
 
 #            ███████ ██  ██████  ███    ██  █████  ██      ███████             #
@@ -368,6 +374,7 @@ func _on_loop_tick() -> void:
 # The body starts only after every pre has finished, and a failed pre must not start it.
 # The last signal is the first moment both are known. Finished waits for post, or for this abort.
 func _on_pre_done( code:Error, hook:TR_Hook ) -> void:
+	_hook_done_msec[ hook.get_instance_id() ] = Time.get_ticks_msec()
 	if code != OK:
 		_hook_failed = true
 		if _hooks_code == OK:
@@ -391,7 +398,8 @@ func _on_pre_done( code:Error, hook:TR_Hook ) -> void:
 
 
 # The session must not drop a hook that is still in post. A failed post fails a run that was passing.
-func _on_post_done( code:Error, _hook:TR_Hook ) -> void:
+func _on_post_done( code:Error, hook:TR_Hook ) -> void:
+	_hook_done_msec[ hook.get_instance_id() ] = Time.get_ticks_msec()
 	if code != OK:
 		if _hooks_code == OK:
 			_hooks_code = code
@@ -841,7 +849,7 @@ static func run_editor(
 		missing.host = run_host
 		missing.reason = "No SceneTree for %s" % where
 		missing.path = where
-		missing.output.append( missing.reason )
+		missing.output.append( TR_Result.mark( missing.reason ) )
 		return missing
 
 	session.attach_tree( host_tree )
@@ -860,8 +868,13 @@ static func run_editor(
 		row.output = row.output.duplicate()
 	else:
 		var skip:int = row.output.size() - MAX_OUTPUT_LINES
-		var capped:Array[String] = []
-		capped.append( "… (%d earlier lines omitted)" % skip )
+		var first:Variant = row.output[ skip ]
+		var capped:Array = []
+		capped.append( {
+			&"text": "… (%d earlier lines omitted)" % skip,
+			&"msec": TR_Result.line_msec( first ),
+			&"n": TR_Result.line_n( first ) - 1,
+		} )
 		for i:int in range( skip, row.output.size() ):
 			capped.append( row.output[ i ] )
 		row.output = capped
@@ -1046,7 +1059,7 @@ func record() -> TR_Result:
 		var stored:Variant = capture.get( &"lines" )
 		if stored is Array:
 			for line:Variant in stored:
-				output.append( str( line ) )
+				output.append( TR_Result.mark( str( line ) ) )
 
 	var row:TR_Result = TR_Result.from_run(
 			status, runcode, host, launch, hint, case_path,
@@ -1066,10 +1079,15 @@ func record() -> TR_Result:
 		var code:int = OK
 		if phase < _phase_err.size():
 			code = _phase_err[ phase ]
+		var started:int = 0
+		var stored_msec:Variant = phase_msec.get( phase, 0 )
+		if stored_msec is int:
+			started = stored_msec
 		phases.append( {
 			&"name": name,
 			&"duration": duration,
 			&"code": code,
+			&"msec": started,
 		} )
 	row.phases = phases
 	row.hooks = used_hooks.duplicate()
@@ -1581,9 +1599,14 @@ func _load_hook_paths( seen:Dictionary, paths:PackedStringArray, forced:bool ) -
 		if path.is_empty() \
 		or seen.has( path ):
 			continue
-		if not forced \
-		and ( hook_skip.has( path ) or menu_skip.has( path ) ):
-			continue
+		if not forced:
+			# A hook with its own enabled flag ignores the skip list. That flag is the gate.
+			var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
+			var skipped:bool = hook_skip.has( path ) or menu_skip.has( path )
+			if cfg != null and cfg.uses_enabled():
+				skipped = false
+			if skipped:
+				continue
 
 		# Load [param path]. An empty string means the hook declined.
 		# Any other string is why it failed. A [TR_Hook] is the instance.
@@ -1637,10 +1660,10 @@ func                        __Phases_________________              ()->void:pass
 # │|_| |_||_\__,_/__/\___/__/
 # ╰───────────────────────────
 
-# [member noted] fills the open result. An empty phase is a log line. An empty line is a phase name.
-func _tell( phase_name:String, line:String ) -> void:
+# The record just stored. The card and the inspector read it.
+func _emit( piece:Dictionary ) -> void:
 	if noted.is_valid():
-		noted.call( phase_name, line )
+		noted.call( piece )
 
 
 func _process_phases() -> void:
@@ -1897,7 +1920,10 @@ func _open_phase_clock( phase:Phase ) -> void:
 	var note_debug:bool = ( _log_mask & Log.Level.EXCLUSIVE_DEBUG ) != 0
 	if note_phase:
 		rec( "Phase: %s" % PhaseName[phase] )
-	_tell( PhaseName[phase], "" )
+	# The card hears the phase name.
+	var phase_name:String = PhaseName[phase]
+	if phase_name != "" and noted.is_valid():
+		noted.call( { &"kind": &"phase", &"name": phase_name } )
 
 	if phase == Phase.SETUP:
 		harness_mark_msec = Time.get_ticks_msec()
@@ -1915,6 +1941,7 @@ func _open_phase_clock( phase:Phase ) -> void:
 		_loop_deadline_msec = Time.get_ticks_msec() + int( seconds * 1000.0 )
 
 	_phase_mark_msec = Time.get_ticks_msec()
+	phase_msec[ phase ] = _phase_mark_msec
 
 
 # Duration and the phase line. [member _phase_err] is already stored.
@@ -2132,10 +2159,22 @@ func _release_hooks() -> void:
 		var trace:String = str( row.get( &"trace", "" ) ).strip_edges()
 		if title == "" or ( text == "" and trace == "" ):
 			continue
-		var block:Dictionary = { &"name": title, &"text": text }
+		var block:Dictionary = { &"name": title, &"text": text, &"kind": &"section" }
 		if trace != "":
 			block[ &"trace" ] = trace
+		var scr:Script = hook.get_script()
+		if scr != null and scr.resource_path != "":
+			block[ &"builder" ] = scr.resource_path
+		var ticks:int = Time.get_ticks_msec()
+		var stored:Variant = _hook_done_msec.get( hook.get_instance_id(), 0 )
+		if stored is int:
+			var stored_i:int = stored
+			if stored_i > 0:
+				ticks = stored_i
+		block[ &"msec" ] = ticks
+		block[ &"n" ] = TR_Result.next_n()
 		sections.append( block )
+		_emit( block )
 
 	used_hooks = PackedStringArray()
 	for hook:TR_Hook in hooks:
@@ -2175,16 +2214,18 @@ func                        __Record_________________              ()->void:pass
 func rec( text:String, level:int = Log.Level.NOTICE ) -> void:
 	# The case keeps the line. Passing this session makes the logger append a second copy.
 	Log.lvl( level, text )
-	output.append( text )
+	var piece:Dictionary = TR_Result.mark( text )
+	output.append( piece )
 	_live_write( text )
-	_tell( "", text )
+	_emit( piece )
 
 
 # A stored line has to reach the report and the hooks. A capture hook may be tracing it.
 func _note( text:String ) -> void:
-	output.append( text )
+	var piece:Dictionary = TR_Result.mark( text )
+	output.append( piece )
 	_live_write( text )
-	_tell( "", text )
+	_emit( piece )
 
 	for hook:TR_Hook in hooks:
 		hook._message( text )

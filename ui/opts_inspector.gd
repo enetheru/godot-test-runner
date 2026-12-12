@@ -60,6 +60,109 @@ class LevelEditor extends EditorProperty:
 
 
 ##[codeblock lang=text]
+##│ ___          _     ___ _           _
+##│|   \ ___  __| |__ / __| |_  ___ __| |__
+##│| |) / _ \/ _| / /| (__| ' \/ -_) _| / /
+##│|___/\___/\__|_\_\ \___|_||_\___\__|_\_\
+##╰─────────────────────────────────────────
+##[/codeblock]One dock check. It follows the resource, and the panel check follows it back.
+class DockCheck extends EditorProperty:
+	# The check the editor draws.
+	var _check:CheckBox
+	# Property name on the options resource.
+	var _prop:StringName
+	# True after [signal Resource.changed] is connected.
+	var _listening:bool = false
+
+
+	func _on_toggled( on:bool ) -> void:
+		emit_changed( _prop, on )
+
+
+	func _init( prop:StringName, label:String ) -> void:
+		_prop = prop
+		_check = CheckBox.new()
+		_check.text = label
+		_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		add_child( _check )
+		add_focusable( _check )
+		var err:int = _check.toggled.connect( _on_toggled )
+		if err != OK:
+			push_error( "opts_inspector.DockCheck: toggle connect failed (%s)" % error_string( err ) )
+
+
+	func _update_property() -> void:
+		var opts:TR_Opts = get_edited_object() as TR_Opts
+		if opts != null and not _listening:
+			var err:int = opts.changed.connect( _sync )
+			if err != OK:
+				push_error( "opts_inspector.DockCheck: changed connect failed (%s)" % error_string( err ) )
+			else:
+				_listening = true
+		_sync()
+
+
+	func _sync() -> void:
+		var opts:TR_Opts = get_edited_object() as TR_Opts
+		if opts == null:
+			return
+
+		_check.set_pressed_no_signal( bool( opts.get( _prop ) ) )
+
+
+##[codeblock lang=text]
+##│ ___            _   _         _
+##│| _ \_  _ _ _  | |_(_)_ _  __| |___
+##│|   / || | ' \ | / / | ' \/ _` (_-<
+##│|_|_\\_,_|_||_| |_\_\_|_|_\__,_/__/
+##╰────────────────────────────────────
+##[/codeblock]Checks for the launch menu. Each row is one [enum CaseSession.Launch].
+class RunKinds extends EditorProperty:
+
+	const CaseSession = preload("uid://blrcpfnrs606p")
+
+	# One check per launch row.
+	var _checks:Array[CheckBox] = []
+	# Launch id for the check at the same index.
+	var _ids:Array[int] = []
+
+
+	func _on_toggled( _on:bool ) -> void:
+		var ids:PackedInt32Array = PackedInt32Array()
+		for index:int in _checks.size():
+			if not _checks[ index ].button_pressed:
+				continue
+
+			var _added:bool = ids.append( _ids[ index ] )
+		emit_changed( &"run_kinds", ids )
+
+
+	func _init() -> void:
+		var box:VBoxContainer = VBoxContainer.new()
+		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for id:int in CaseSession.Launch.values():
+			var check:CheckBox = CheckBox.new()
+			check.text = CaseSession.launch_defs[ id ].name
+			check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var err:int = check.toggled.connect( _on_toggled )
+			if err != OK:
+				push_error( "opts_inspector.RunKinds: toggle connect failed (%s)" % error_string( err ) )
+			box.add_child( check )
+			_checks.append( check )
+			_ids.append( id )
+		add_child( box )
+
+
+	func _update_property() -> void:
+		var opts:TR_Opts = get_edited_object() as TR_Opts
+		if opts == null:
+			return
+
+		for index:int in _checks.size():
+			_checks[ index ].set_pressed_no_signal( opts.run_kinds.has( _ids[ index ] ) )
+
+
+##[codeblock lang=text]
 ##│ _  _          _     ___               _
 ##│| || |___  ___| |__ | _ \__ _ _ _  ___| |
 ##│| __ / _ \/ _ \ / / |  _/ _` | ' \/ -_) |
@@ -123,6 +226,15 @@ func _parse_property(
 	) -> bool:
 	if _object is TR_Opts and prop == "lvl":
 		add_property_editor( "lvl", LevelEditor.new() )
+		return true
+	if _object is TR_Opts and prop == "autoscroll":
+		add_property_editor( "autoscroll", DockCheck.new( &"autoscroll", "Autoscroll" ) )
+		return true
+	if _object is TR_Opts and prop == "inspector":
+		add_property_editor( "inspector", DockCheck.new( &"inspector", "Auto inspect" ) )
+		return true
+	if _object is TR_Opts and prop == "run_kinds":
+		add_property_editor( "run_kinds", RunKinds.new() )
 		return true
 	if _object is TR_HookOpts:
 		var opts:TR_HookOpts = _object

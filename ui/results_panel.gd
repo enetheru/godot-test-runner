@@ -241,18 +241,19 @@ func _on_test_started( path:String, title:String, description:String, hooks:Dict
 	hooks[&"slot"] = run.hook_slot()
 
 
-# A phase renames the cell while that run is open. A line stays on the run for this path.
-func _on_test_progress( path:String, phase:String, line:String ) -> void:
+# The run stored more records. The cell and the open inspector apply them.
+func _on_test_recorded( path:String, pieces:Array ) -> void:
 	var found:Variant = _editor_run.get( path, null )
 	if not found is InfoBox.Run:
 		return
 
 	var run:InfoBox.Run = found
-	if phase != "" and run.running:
-		run.show_phase( phase )
-
-	if line != "":
-		run.append_line( line )
+	for item:Variant in pieces:
+		if item is Dictionary:
+			var piece:Dictionary = item
+			run.apply( piece )
+	if run.report != null:
+		run.report.touch()
 
 
 # The live card is the one test_started opened. A finish with no card has nothing to fill.
@@ -260,7 +261,7 @@ func _on_test_finished( _path:String, row:TR_Result, _info_text:String ) -> void
 	if _live == null:
 		return
 
-	var logged:String = "\n".join( PackedStringArray( row.output ) )
+	var logged:String = "\n".join( TR_Result.plain( row.output ) )
 	var label:String = TR_Result.label( row.status, row.runcode, logged, row.phase_name() )
 	_live.take( row )
 	_live.keep_log( row.output )
@@ -314,7 +315,7 @@ func _on_host_batch( kind_id:int, paths:PackedStringArray ) -> void:
 		missing.status = Status.FAIL
 		missing.runcode = FAILED
 		missing.reason = "No result."
-		missing.output.append( missing.reason )
+		missing.output.append( TR_Result.mark( missing.reason ) )
 		_apply_host_row( kind_id, missing )
 
 
@@ -344,6 +345,9 @@ func                        ________OVERRIDES________              ()->void:pass
 func _ready() -> void:
 	# Before the toggled signals, so restoring a check does not write it back.
 	_apply_checks()
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts != null:
+		_connect( opts.changed, _apply_checks, "opts" )
 
 	var help_btn:Button = $Tools/Help
 	_connect( help_btn.pressed, _on_help_pressed, "Help" )
@@ -393,7 +397,7 @@ func                        _________METHODS_________              ()->void:pass
 func bind_service( svc:Service ) -> void:
 	if is_instance_valid( _service ):
 		_disconnect( _service.test_started, _on_test_started )
-		_disconnect( _service.test_progress, _on_test_progress )
+		_disconnect( _service.test_recorded, _on_test_recorded )
 		_disconnect( _service.test_finished, _on_test_finished )
 		_disconnect( _service.host_started, _on_host_started )
 		_disconnect( _service.host_row, _on_host_row )
@@ -407,7 +411,7 @@ func bind_service( svc:Service ) -> void:
 
 	_connect( svc.test_started, _on_test_started, "test_started" )
 	# EditorScript runs the body on this stack. The card updates after that body returns.
-	_connect( svc.test_progress, _on_test_progress, "test_progress", CONNECT_DEFERRED )
+	_connect( svc.test_recorded, _on_test_recorded, "test_recorded", CONNECT_DEFERRED )
 	_connect( svc.test_finished, _on_test_finished, "test_finished" )
 	_connect( svc.host_started, _on_host_started, "host_started" )
 	_connect( svc.host_row, _on_host_row, "host_row" )
@@ -512,7 +516,7 @@ func _apply_host_row( kind_id:int, row:TR_Result ) -> void:
 
 # The status word and the report. The streamed log stays. Running paint comes off this run.
 func _finish_host_run( run:InfoBox.Run, row:TR_Result ) -> void:
-	var logged:String = "\n".join( PackedStringArray( row.output ) )
+	var logged:String = "\n".join( TR_Result.plain( row.output ) )
 	var word:String = TR_Result.label( row.status, row.runcode, logged, row.phase_name() )
 	run.take( row )
 	run.keep_log( row.output )
@@ -675,17 +679,23 @@ func _open_case( script_path:String ) -> Variant:
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
 
-# The panel is rebuilt on reload. The options resource keeps the last checks.
+# The panel checks follow the options resource. A change that started here is left alone.
 func _apply_checks() -> void:
 	var opts:TR_Opts = TR_Opts.shared()
 	if opts == null:
 		return
 
-	if _autoscroll != null:
-		_autoscroll.button_pressed = opts.autoscroll
+	if _autoscroll != null and _autoscroll.button_pressed != opts.autoscroll:
+		_autoscroll.set_pressed_no_signal( opts.autoscroll )
+		if opts.autoscroll and is_instance_valid( _latest ):
+			_reveal_card( _latest )
 
-	if _autoinspect != null:
-		_autoinspect.button_pressed = opts.inspector
+	if _autoinspect != null and _autoinspect.button_pressed != opts.inspector:
+		_autoinspect.set_pressed_no_signal( opts.inspector )
+		if opts.inspector and Engine.is_editor_hint():
+			var run:InfoBox.Run = _live if _live != null else _running
+			if run != null and run.report != null:
+				EditorInterface.inspect_object( run.report, "", true )
 
 
 # A scroll that clears Autoscroll, and either toggle, land here.

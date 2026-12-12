@@ -199,6 +199,18 @@ func settings_prefix() -> String:
 	return PREFIX
 
 
+func uses_enabled() -> bool:
+	return true
+
+
+func hook_enabled() -> bool:
+	return enabled
+
+
+func set_hook_enabled( on:bool ) -> void:
+	enabled = on
+
+
 static func shared() -> TR_HookOpts:
 	var loaded:Resource = TR_Opts.load_saved( _shared, _OPTS_PATH, Self )
 	if loaded is Self:

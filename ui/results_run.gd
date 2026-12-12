@@ -19,6 +19,9 @@ func                        ________PROPERTIES_______              ()->void:pass
 var kind_id:int = -1
 var status:String = ""
 var output_text:String = ""
+
+# Timed log lines from the result. The inspector orders these with the phases and the hook blocks.
+var lines:Array = []
 var running:bool = false
 var sections:Array = []
 var phases:Array = []
@@ -63,13 +66,10 @@ func append_output( text:String ) -> void:
 
 
 # Keep the streamed log. A finish with an empty filtered log must not wipe it.
-func keep_log( lines:Array ) -> void:
-	if output_text != "" or lines.is_empty():
+func keep_log( rows:Array ) -> void:
+	if output_text != "" or rows.is_empty():
 		return
-	var parts:PackedStringArray = PackedStringArray()
-	for line:Variant in lines:
-		var _added:bool = parts.append( str( line ) )
-	output_text = "\n".join( parts )
+	output_text = "\n".join( TR_Result.plain( rows ) )
 
 
 # The cell shows the final word. The report keeps the log and gains the phases.
@@ -79,7 +79,38 @@ func seal( word:String ) -> void:
 		refresh.call()
 	if report == null:
 		return
-	report.fill( word, output_text, phases, sections, hook_scripts )
+	var fallback:String = ""
+	if lines.is_empty():
+		fallback = output_text
+	report.fill( word, lines, phases, sections, hook_scripts, fallback )
+
+
+# One record from the run. A finished run ignores it. [method seal] already has the full set.
+func apply( piece:Dictionary ) -> void:
+	var kind:String = str( piece.get( &"kind", "" ) )
+	if kind == "phase":
+		if running:
+			show_phase( str( piece.get( &"name", "" ) ) )
+		return
+
+	if not running or report == null:
+		return
+
+	if kind == "section":
+		sections.append( piece.duplicate( true ) )
+		report.add_piece( piece )
+		return
+
+	var text:String = TR_Result.line_text( piece )
+	if text == "":
+		return
+
+	lines.append( piece.duplicate( true ) )
+	if output_text == "":
+		output_text = text
+	else:
+		output_text += "\n" + text
+	report.add_piece( piece )
 
 
 # The cell shows the phase while that phase is still running.
@@ -94,6 +125,7 @@ func set_sections( rows:Array ) -> void:
 	sections = rows.duplicate( true )
 
 func take( row:TR_Result ) -> void:
+	lines = row.output.duplicate( true )
 	set_sections( row.sections )
 	phases = row.phases.duplicate( true )
 	hook_scripts = row.hooks.duplicate()

@@ -37,7 +37,8 @@ var status:Status = Status.UNKNOWN
 
 var runcode:int = FAILED
 
-var output:Array[String] = []
+## Lines in the order they were written. Each entry is [code]text[/code], [code]msec[/code], and [code]n[/code].
+var output:Array = []
 
 ## Hook blocks gathered from the cases this walk ran.
 var sections:Array = []
@@ -292,8 +293,12 @@ func _take(
 		_phrase( got.status, got.phase ),
 		_phrase( wanted, expect_phase ),
 	] )
-	for row:String in got.output:
-		_keep( "\t" + row, false )
+	for item:Variant in got.output:
+		output.append( {
+			&"text": "\t" + TR_Result.line_text( item ),
+			&"msec": TR_Result.line_msec( item ),
+			&"n": TR_Result.line_n( item ),
+		} )
 	if fold_sections:
 		_keep_sections( got.sections )
 
@@ -352,12 +357,22 @@ func _keep_sections( rows:Array ) -> void:
 		var text:String = str( hd.get( &"text", "" ) ).strip_edges()
 		if title == "" or text == "":
 			continue
-		_keep( "\t--- %s ---" % title, false )
+		var when:int = TR_Result.line_msec( hd )
+		output.append( {
+			&"text": "\t--- %s ---" % title,
+			&"msec": when,
+			&"n": TR_Result.next_n(),
+		} )
 		for part:String in text.split( "\n" ):
-			_keep( "\t" + part, false )
+			output.append( {
+				&"text": "\t" + part,
+				&"msec": when,
+				&"n": TR_Result.next_n(),
+			} )
 
 
 func _keep( text:String, live:bool = true ) -> void:
-	output.append( text )
+	var piece:Dictionary = TR_Result.mark( text )
+	output.append( piece )
 	if live and noted.is_valid():
-		noted.call( "", text )
+		noted.call( piece )

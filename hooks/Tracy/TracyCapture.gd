@@ -820,6 +820,35 @@ func _section() -> Dictionary:
 	}
 
 
+## Inspector block for this capture. The button opens the trace when that file is on disk.
+static func _inspect( data:Dictionary ) -> Control:
+	var box:VBoxContainer = VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var title:Label = Label.new()
+	title.text = str( data.get( &"name", "tracy-capture" ) )
+	box.add_child( title )
+	var text:String = str( data.get( &"text", "" ) ).strip_edges()
+	if text != "":
+		box.add_child( CopyText.make( text ) )
+
+	var trace:String = str( data.get( &"trace", "" ) ).strip_edges()
+	if trace == "":
+		return box
+
+	if not FileAccess.file_exists( trace ):
+		box.add_child( CopyText.make( "Trace missing" ) )
+		return box
+
+	var button:Button = Button.new()
+	button.text = "Open trace"
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var err:int = button.pressed.connect( _open_trace.bind( trace ) )
+	if err != OK:
+		push_error( "TracyCapture: Open trace connect failed (%s)" % error_string( err ) )
+	box.add_child( button )
+	return box
+
+
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
 #         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
 #         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
@@ -849,6 +878,14 @@ static func is_configured( source:Object = null ) -> bool:
 #       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
+
+# The Open trace button. [method _inspect] connects it.
+static func _open_trace( path:String ) -> void:
+	var native:String = path.replace( "/", "\\" ) if OS.get_name() == "Windows" else path
+	var opened:Error = OS.shell_open( native )
+	if opened != OK:
+		push_error( "TracyCapture: could not open the trace (%s)" % error_string( opened ) )
+
 
 #region Paths - Who owns the capture, and where the trace file is written
 #MARK: Paths

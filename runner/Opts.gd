@@ -75,8 +75,9 @@ static var _hook_order:Array[String] = []
 		emit_changed()
 
 
-## Follow the newest result card. Stored, and kept out of the options inspector.
-@export_storage var autoscroll:bool = false:
+@export_category( "Dock" )
+## Follow the newest result card.
+@export var autoscroll:bool = false:
 	set( value ):
 		if autoscroll == value:
 			return
@@ -84,8 +85,8 @@ static var _hook_order:Array[String] = []
 		emit_changed()
 
 
-## Open the run report in the Inspector when a run starts. Stored, and kept out of the options inspector.
-@export_storage var inspector:bool = false:
+## Open the run report in the Inspector when a run starts.
+@export var inspector:bool = false:
 	set( value ):
 		if inspector == value:
 			return
@@ -93,9 +94,8 @@ static var _hook_order:Array[String] = []
 		emit_changed()
 
 
-## Checked host-menu rows. EditorScript is the first launch id, and the menu starts there.
-## Stored, and kept out of the options inspector.
-@export_storage var run_kinds:PackedInt32Array = PackedInt32Array( [ 0 ] ):
+## Launch rows checked in the tree menu. EditorScript is the first id.
+@export var run_kinds:PackedInt32Array = PackedInt32Array( [ 0 ] ):
 	set( value ):
 		if run_kinds == value:
 			return

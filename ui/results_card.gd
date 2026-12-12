@@ -201,7 +201,7 @@ func _on_child_chosen( child:TR_Result ) -> void:
 
 	var run:Run = Run.new()
 	run.take( child )
-	var logged:String = "\n".join( PackedStringArray( child.output ) )
+	var logged:String = "\n".join( TR_Result.plain( child.output ) )
 	run.output_text = logged
 	run.status = TR_Result.label( child.status, child.runcode, logged, child.phase_name() )
 	var title:String = child.title if child.title != "" else child.path.get_file()
@@ -873,7 +873,7 @@ func _run_cell( kind_id:int, run:Run ) -> Button:
 # One child of the strategy. The button is the status word, with no phase.
 func _child_cell( child:TR_Result ) -> Button:
 	var cell:Button = Button.new()
-	var logged:String = "\n".join( PackedStringArray( child.output ) )
+	var logged:String = "\n".join( TR_Result.plain( child.output ) )
 	cell.text = TR_Result.label( child.status, child.runcode, logged )
 	if child.path != "":
 		cell.tooltip_text = child.path
