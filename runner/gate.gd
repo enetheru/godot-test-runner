@@ -9,11 +9,30 @@ extends RefCounted
 ##╰─────────────────────
 ##[/codeblock]Depth of in-flight test runs.
 ##
-## [method enter] returns a hold. [method leave] drops it.
+## [method create_hold] returns a hold. Close or free drops it.
 ## [signal running_changed] fires when the depth leaves zero and when the
-## last hold is gone. This script does not know about Command Server.
+## last hold is gone.
+##[br][br]
+## A semaphore count is permits left. [method Semaphore.wait] takes one and
+## blocks the calling thread at zero. [method Semaphore.post] returns one and
+## wakes a waiter. This count is how many runs are inside. Zero means idle.
+## [method push] records an arrival and the caller continues. [method pop] at
+## zero stays at zero.
+##[br][br]
+## The editor thread keeps running during a test. The plugin pauses Command
+## Server while the depth is above zero.
 
+const Self = preload("gate.gd")
 
+##[codeblock lang=text]
+##│ _  _     _    _
+##│| || |___| |__| |
+##│| __ / _ \ / _` |
+##│|_||_\___/_\__,_|
+##╰───────────────────
+##[/codeblock]One in-flight test run.
+##
+## Close or free pops the gate. Predelete pops without calling a method on this object.
 class Hold extends RefCounted:
 	# Gate this hold drops on leave or when it is freed.
 	var _push:Callable
@@ -47,9 +66,6 @@ class Hold extends RefCounted:
 			_pop.call()
 
 
-const _UID := "uid://c8rungatehold1"
-
-
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
 # ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
@@ -58,7 +74,7 @@ const _UID := "uid://c8rungatehold1"
 func                        ________PROPERTIES_______              ()->void:pass
 
 # Process-wide gate. shared creates it on first use.
-static var _shared:RefCounted
+static var _shared:Self
 
 # In-flight holds. Zero means idle.
 var _depth:int = 0
@@ -81,10 +97,9 @@ signal running_changed( running:bool )
 #         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
 func                        _________METHODS_________              ()->void:pass
 
-static func shared() -> RefCounted:
+static func shared() -> Self:
 	if _shared == null:
-		var scr:GDScript = load( _UID ) as GDScript
-		_shared = scr.new()
+		_shared = Self.new()
 	return _shared
 
 
