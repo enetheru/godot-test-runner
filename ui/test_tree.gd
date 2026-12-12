@@ -314,6 +314,7 @@ func rebuild( defs:Array ) -> void:
 	set_column_expand( Column.TEST, true )
 	set_column_title( Column.STATUS, "Status" )
 	set_column_expand( Column.STATUS, false )
+	set_column_clip_content( Column.STATUS, true )
 
 	for kind:int in RunKind.size():
 		var column:int = Column.size() + kind
@@ -572,6 +573,7 @@ func set_status( item:TreeItem, status:Status = Status.PENDING, text:String = ""
 	if text == "":
 		text = status_text( status )
 	item.set_text( Column.STATUS, text )
+	item.set_tooltip_text( Column.STATUS, text )
 	item.clear_custom_color( 0 )
 	if status == Status.PENDING:
 		item.clear_custom_color( Column.STATUS )
@@ -805,17 +807,20 @@ func _fit_result_columns() -> void:
 	var title_words:Array[String] = [ "Test" ]
 	var fold_room:int = RUN_ICON_SIZE.x * 2 + 6
 	set_column_custom_minimum_width( Column.TEST, _widest_px( title_words ) + fold_room + _column_pad( 0 ) )
-	var status_words:Array[String] = []
+	# Phase labels are longer than these words. The column clips them.
+	var body_font:Font = get_theme_font( &"font" )
+	var body_size:int = get_theme_font_size( &"font_size" )
+	var status_px:int = _text_px(
+			"Status",
+			get_theme_font( &"title_button_font" ),
+			get_theme_font_size( &"title_button_font_size" ) )
 	for key:String in Status.keys():
 		var named:int = Status[ key ]
-		status_words.append( TR_Result.word( named as Status ) )
-	status_words.append( "WARNING" )
-	for phase_name:String in [ "PRE", "SETUP", "CLEANUP", "POST" ]:
-		for tail:String in [ "FAILED", "TIMEOUT", "CANCELLED", "REFUSED" ]:
-			status_words.append( "%s %s" % [ phase_name, tail ] )
-	status_words.append( "Status" )
-
-	set_column_custom_minimum_width( Column.STATUS, _widest_px( status_words ) + _column_pad( 0 ) )
+		status_px = maxi(
+				status_px,
+				_text_px( TR_Result.word( named as Status ), body_font, body_size ) )
+	status_px = maxi( status_px, _text_px( "WARNING", body_font, body_size ) )
+	set_column_custom_minimum_width( Column.STATUS, status_px + _column_pad( 0 ) )
 	var run_width:int = get_theme_constant( &"h_separation" ) \
 			+ get_theme_constant( &"inner_item_margin_left" ) \
 			+ get_theme_constant( &"inner_item_margin_right" ) \
