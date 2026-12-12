@@ -109,6 +109,9 @@ signal context_menu_requested( item:TreeItem, at:Vector2 )
 ## FIXME Missing docstring
 signal file_picked( item:TreeItem )
 
+## Double-click on a case or a strategy. The panel opens that script.
+signal script_requested( path:String )
+
 ## Collapsed row paths, after a fold the user made.
 signal fold_changed( paths:PackedStringArray )
 
@@ -140,10 +143,21 @@ func _on_gui_input( event:InputEvent ) -> void:
 			accept_event()
 
 		# A run cell runs, opens, or cancels. The name column selects the file.
+		# A second click on a case or a strategy opens that script.
 		MOUSE_BUTTON_LEFT when is_file_item( item ):
 			var column:int = get_column_at_position( click.position )
 			if column < Column.size():
-				file_picked.emit( item )
+				if click.double_click:
+					var path:String = row_path( item )
+					var scr:Script = _script_at( path )
+					if CaseSession.is_case_script( scr ) \
+					or StrategySession.is_strategy_script( scr ):
+						script_requested.emit( path )
+						accept_event()
+					else:
+						file_picked.emit( item )
+				else:
+					file_picked.emit( item )
 			elif kind_allows( RUN[ column - Column.size()], item ):
 				_press_kind( item, column - Column.size() )
 				accept_event()

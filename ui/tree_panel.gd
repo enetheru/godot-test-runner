@@ -155,6 +155,20 @@ func _on_file_picked( item:TreeItem ) -> void:
 				EditorInterface.inspect_object( loaded, "", true )
 
 
+# edit_script opens the tab and leaves TestRunner up. The Script screen is selected after that.
+func _on_script_requested( path:String ) -> void:
+	if not Engine.is_editor_hint():
+		return
+
+	var loaded:Resource = load( path )
+	if not loaded is Script:
+		return
+
+	var scr:Script = loaded
+	EditorInterface.edit_script( scr, -1, 0, true )
+	EditorInterface.set_main_screen_editor( "Script" )
+
+
 # The filter row owns the text. The tree decides who is still visible.
 func _on_filter_changed( pattern:String ) -> void:
 	_tree.set_filter( TestTree.FILTER_TEXT, pattern )
@@ -367,6 +381,7 @@ func _ready() -> void:
 	_connect( _tree.inspect_requested, run_inspect.emit, "inspect_requested" )
 	_connect( _tree.context_menu_requested, _on_context_menu_requested, "context_menu_requested" )
 	_connect( _tree.file_picked, _on_file_picked, "file_picked" )
+	_connect( _tree.script_requested, _on_script_requested, "script_requested" )
 	_connect( _tree.fold_changed, _on_tree_folded, "fold_changed" )
 	_connect( _tree.multi_selected, _on_multi_selected, "multi_selected" )
 	_connect( _tree.cell_selected, _on_cell_selected, "cell_selected" )
