@@ -40,6 +40,9 @@ var retcode:Error = OK
 # Owner that is not a case session.
 var _host:Object
 
+# Post has started. A pre that returns after that must not emit [signal done] again.
+var _post_started:bool = false
+
 #            ███████ ██  ██████  ███    ██  █████  ██      ███████             #
 #            ██      ██ ██       ████   ██ ██   ██ ██      ██                  #
 #            ███████ ██ ██   ███ ██ ██  ██ ███████ ██      ███████             #
@@ -144,6 +147,8 @@ func pre() -> void:
 	# An override may await. The base declaration cannot say so.
 	@warning_ignore( "redundant_await" )
 	retcode = await _pre()
+	if _post_started:
+		return
 	done.emit( retcode )
 
 
@@ -151,6 +156,7 @@ func pre() -> void:
 func post() -> void:
 	# An override may await. The base declaration cannot say so.
 	@warning_ignore( "redundant_await" )
+	_post_started = true
 	retcode = await _post()
 	done.emit( retcode )
 

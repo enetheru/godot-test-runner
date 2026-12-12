@@ -172,9 +172,6 @@ var _leaving:bool = false
 # True once [signal finished] has been emitted.
 var _left:bool = false
 
-# Cancel asked this case to leave. The budget uses [constant Status.TIMEOUT].
-var _stopped:bool = false
-
 ## True when this run started the main scene and must stop it afterwards.
 var main_scene_started:bool = false
 
@@ -337,6 +334,7 @@ func                        __________EVENTS_________              ()->void:pass
 # A case still running when the budget fires has to fail. A result that is already set must stay.
 # The open wait has to return. Leaving it suspended keeps the walk in progress.
 # A pass in post can still time out. A failure already stored stays.
+# Earlier phases leave a capture alone. Post is the cleanup wait, and its budget is the limit.
 func _on_clock() -> void:
 	if _left or not _phase_open:
 		return
@@ -350,6 +348,7 @@ func _on_clock() -> void:
 		status_phase = _open_phase
 		runcode = FAILED
 		_note( "timeout" )
+	if _open_phase == Phase.POST:
 		for hook:TR_Hook in hooks:
 			var clock_line:String = hook._clock_line()
 			if clock_line != "":
@@ -372,15 +371,15 @@ func _on_loop_tick() -> void:
 
 
 # The body starts only after every pre has finished, and a failed pre must not start it.
-# The last signal is the first moment both are known. Finished waits for post, or for this abort.
+# The last signal is the first moment both are known. Post still runs so the hooks can clean up.
 func _on_pre_done( code:Error, hook:TR_Hook ) -> void:
 	_hook_done_msec[ hook.get_instance_id() ] = Time.get_ticks_msec()
+	# Post cleans up every hook whose pre returned, including a failed one.
+	_live_hooks.append( hook )
 	if code != OK:
 		_hook_failed = true
 		if _hooks_code == OK:
 			_hooks_code = code
-	else:
-		_live_hooks.append( hook )
 
 	_hooks_left -= 1
 	if _hooks_left > 0:
@@ -392,7 +391,6 @@ func _on_pre_done( code:Error, hook:TR_Hook ) -> void:
 		runcode = FAILED
 		extra.hook_pre = true
 		_note( "hooks._pre() failed" )
-		_note_clock_lines()
 
 	_hooks_ended.emit( _hooks_code )
 
@@ -1728,9 +1726,13 @@ func _phase_pre() -> void:
 	_phase_err[ Phase.PRE ] = code
 	_close_phase_clock( Phase.PRE, started_msec )
 
-	# A failed or timed-out pre is an abort. Setup must not start.
-	if _hook_failed or status == Status.TIMEOUT:
-		_emit_finished()
+	# The procedure stops. Post still asks the hooks to clean up.
+	if _hook_failed \
+	or status == Status.CANCELLED \
+	or status == Status.FAIL \
+	or status == Status.TIMEOUT:
+		_phase_post.call_deferred()
+		return
 
 	# Deferred so this function returns first and is not setup's parent. Still this flush.
 	if not _left:
@@ -1777,10 +1779,12 @@ func _phase_setup() -> void:
 		status_phase = Phase.SETUP
 		runcode = FAILED
 
-	# A failed setup must not start the body or cleanup. Note the hooks first.
-	if status_phase == Phase.SETUP:
-		_note_clock_lines()
-		_emit_finished()
+	# A failed setup must not start the body. Post still asks the hooks to clean up.
+	if status == Status.CANCELLED \
+	or status == Status.FAIL \
+	or status == Status.TIMEOUT:
+		_phase_post.call_deferred()
+		return
 
 	if not _left:
 		_phase_run.call_deferred()
@@ -1830,6 +1834,11 @@ func _phase_run() -> void:
 			runcode = _phase_err[ Phase.RUN ]
 		status = Status.PASS if runcode == OK else Status.FAIL
 		status_phase = Phase.RUN
+
+	# Cancel and the run budget end the procedure. A failed body still runs cleanup.
+	if status == Status.CANCELLED or status == Status.TIMEOUT:
+		_phase_post.call_deferred()
+		return
 
 	if not _left:
 		_phase_cleanup.call_deferred()
@@ -1955,6 +1964,8 @@ func _open_phase_clock( phase:Phase ) -> void:
 # Duration and the phase line. [member _phase_err] is already stored.
 func _close_phase_clock( phase:Phase, started_msec:int ) -> void:
 	phase_s[ phase ] = ( Time.get_ticks_msec() - started_msec ) / 1000.0
+	if status == Status.CANCELLED:
+		_phase_err[ phase ] = Status.CANCELLED
 	if ( _log_mask & Log.Level.EXCLUSIVE_NOTICE ) != 0:
 		rec( "".join( [
 			PhaseName[phase],
@@ -2013,7 +2024,7 @@ func _body_cleanup() -> void:
 func _body_post() -> void:
 	_phase_code = OK
 	_phase_open = true
-	_phase_code = await _process_hooks( _live_hooks, Phase.POST )
+	_phase_code = await _process_hooks( hooks, Phase.POST )
 	if _phase_open:
 		_phase_open = false
 		_phase_ended.emit( _phase_code )
@@ -2021,11 +2032,11 @@ func _body_post() -> void:
 
 ## Leave this run. The open phase ends as [constant Status.CANCELLED].
 ## A pass in cleanup or post is replaced. A failure already stored stays.
+## The hooks finish their own cleanup in post. This does not drop the session.
 func cancel() -> void:
 	if _left:
 		return
 
-	_stopped = true
 	# Cleanup and post run after a pass. Cancel still replaces that pass.
 	if status == Status.UNKNOWN or status == Status.PASS:
 		status = Status.CANCELLED
@@ -2033,12 +2044,16 @@ func cancel() -> void:
 		runcode = FAILED
 		_note( "cancelled" )
 
-	# Cancel is not the phase clock. The hooks still get the line that clock would store.
-	_note_clock_lines()
-
-	# Post already started and has not emitted. Do not wait on it.
-	if _leaving:
-		_emit_finished()
+	# The caller is a hook that will not return. It must not hold the phase open.
+	# Hooks already in pre still finish. Post is where every hook cleans up.
+	if _open_phase == Phase.PRE or _open_phase == Phase.POST:
+		if _hooks_left > 0:
+			_hooks_left -= 1
+		if _hooks_left > 0:
+			return
+		_hooks_ended.emit( _hooks_code )
+		if _open_phase == Phase.POST:
+			_emit_finished()
 		return
 
 	if _phase_open:
@@ -2048,14 +2063,6 @@ func cancel() -> void:
 		return
 
 	_emit_finished()
-
-
-# Ask each hook for the line the phase clock would have stored.
-func _note_clock_lines() -> void:
-	for hook:TR_Hook in hooks:
-		var clock_line:String = hook._clock_line()
-		if clock_line != "":
-			_note( clock_line )
 
 
 func _emit_finished() -> void:
@@ -2116,14 +2123,16 @@ func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> int:
 			if _leaving:
 				return OK
 			_leaving = true
-			# A timeout or a cancel already ended the case. An empty hook list has nothing to run.
-			if _stopped \
-			or status == Status.TIMEOUT \
-			or _live_hooks.is_empty():
+			# Nobody connected, so there is nothing to wait for.
+			if pending.is_empty():
 				if note_debug:
 					rec( "hooks post skip", Log.Level.DEBUG )
 				_emit_finished()
 				return OK
+			# Pre may still hold a one-shot on a hook that never returned.
+			for hook:TR_Hook in pending:
+				for conn:Dictionary in hook.done.get_connections():
+					hook.done.disconnect( conn.callable )
 			on_done = _on_post_done
 
 	_hooks_left = pending.size()

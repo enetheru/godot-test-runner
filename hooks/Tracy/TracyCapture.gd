@@ -438,6 +438,9 @@ func _pre() -> Error:
 			connected = true
 		_open_wait = ""
 	if not connected:
+		# Post already owns the process.
+		if _post_started:
+			return ERR_CANT_CONNECT
 		# End a capture that will not save. Returns once that server is gone.
 		# [method OS.kill] does not flush the trace. Use it only when the process failed to connect.
 		_pull_capture_output()
@@ -483,6 +486,8 @@ func _pre() -> Error:
 
 ## Wait until tracy-capture has written the file and exited, then crop it.
 func _post() -> Error:
+	# Pre may still be in its handshake. This phase owns the shutdown.
+	_handshake_open = false
 	# The procedure has returned. Silence, let the client commit names, then stop.
 	# The file is done when tracy-capture has exited. The profiler is restored after that.
 	# Record the procedure end. A server that has already left is stamped from the handshake.
@@ -574,10 +579,11 @@ func _post() -> Error:
 			await _sleep_slice( _REAP_SLICE_S )
 		_note_reap()
 		_hold_capture_text()
-		session._note( "reap woke passes=%d" % passes )
-		if not stop_sent:
-			var server_up:bool = _capture_server_up()
-			session._note( "reap ended without stop server=%s" % [ "yes" if server_up else "no" ] )
+		if session != null:
+			session._note( "reap woke passes=%d" % passes )
+			if not stop_sent:
+				var server_up:bool = _capture_server_up()
+				session._note( "reap ended without stop server=%s" % [ "yes" if server_up else "no" ] )
 		_open_wait = ""
 		_close_recording()
 	_capture_ended_msec = Time.get_ticks_msec()
@@ -752,7 +758,7 @@ func _message( text:String ) -> void:
 	_profiler.call( &'message', text )
 
 
-## The phase clock stores this when it cancels the open wait. Empty when this capture is not involved.
+## The post budget stores this when cleanup did not finish. Empty when this capture is not involved.
 func _clock_line() -> String:
 	# [method OS.kill] does not flush the trace. The phase clock uses it so the process cannot outlive the case.
 	var closed:int = _capture_pid
