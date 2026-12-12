@@ -268,7 +268,8 @@ func _take(
 		expect:Status,
 		got:TR_Result,
 		hook_plant:bool,
-		expect_phase:int = -1
+		expect_phase:int = -1,
+		fold_sections:bool = false
 		) -> void:
 	var wanted:Status = expect if expect != Status.UNKNOWN else Status.PASS
 	_keep( "%s status=%s expected=%s" % [
@@ -278,6 +279,8 @@ func _take(
 	] )
 	for row:String in got.output:
 		_keep( "\t" + row, false )
+	if fold_sections:
+		_keep_sections( got.sections )
 
 	var missed:bool = got.status != wanted
 	if not missed and expect_phase >= 0 and got.phase != expect_phase:
@@ -323,6 +326,20 @@ func _child_dirs( folder:String ) -> Array[String]:
 
 func _seal() -> void:
 	status = Status.PASS if runcode == OK else Status.FAIL
+
+
+func _keep_sections( rows:Array ) -> void:
+	for row:Variant in rows:
+		if not row is Dictionary:
+			continue
+		var hd:Dictionary = row
+		var title:String = str( hd.get( &"name", "" ) ).strip_edges()
+		var text:String = str( hd.get( &"text", "" ) ).strip_edges()
+		if title == "" or text == "":
+			continue
+		_keep( "\t--- %s ---" % title, false )
+		for part:String in text.split( "\n" ):
+			_keep( "\t" + part, false )
 
 
 func _keep( text:String, live:bool = true ) -> void:
@@ -751,12 +768,13 @@ class _WalkFrame:
 		return Op.WAIT
 
 
-	func _took_strategy( got:TR_Result, extra_sections:Array ) -> void:
-		walk._absorb( extra_sections )
+	func _took_strategy( got:TR_Result, _extra_sections:Array ) -> void:
+		# The child line carries its own hook block. Absorbing it stacks one
+		# tracy-capture section on the strategy for every child.
 		var expect:CaseSession.Status = CaseSession.read_expect( child )
 		var expect_phase:int = CaseSession.read_expect_phase( child )
 		var hook_plant:bool = child.get( &"hook_plant", false )
-		walk._take( str( child.get( &"name", path ) ), expect, got, hook_plant, expect_phase )
+		walk._take( str( child.get( &"name", path ) ), expect, got, hook_plant, expect_phase, true )
 		if body != null and not body._accept( child, got.status, got.phase ):
 			walk.runcode = FAILED
 

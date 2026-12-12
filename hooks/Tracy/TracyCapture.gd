@@ -34,6 +34,12 @@ const _SIGINT_CODE:String = "import ctypes,time;k=ctypes.windll.kernel32;u=ctype
 # One read from a capture pipe whose write end has already closed.
 const _PIPE_READ:int = 65536
 
+# How often post looks at the capture process. The tool sleeps this long between its own checks.
+const _REAP_SLICE_S:float = 0.1
+
+# The tool polls for its first packet on that same interval, and only then installs the handler that writes the file.
+const _TOOL_READY_MSEC:int = 300
+
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
@@ -52,6 +58,12 @@ var _opts_fallback:bool = false
 
 # tracy-capture process id. -1 until launch.
 var _capture_pid:int = -1
+
+# Ctrl+C helper exit code. -1 when post did not send the signal.
+var _stop_code:int = -1
+
+# Exit code from the latest Ctrl+C helper, including a stop of the previous pid.
+var _stop_exit:int = -1
 
 # stdout and stderr from that process, plus text read so far.
 var _capture_out:FileAccess
@@ -79,9 +91,6 @@ var _saved_feature_mask:int = 0
 
 # True once this capture has snapshotted the profiler mask.
 var _masks_saved:bool = false
-
-# True when another Tracy server was already attached.
-var _server_already_connected:bool = false
 
 # Whole seconds passed to -s. Zero when this capture did not launch one.
 var _window_sec:int = 0
@@ -114,6 +123,18 @@ static var _host_loop:MainLoop
 static var _use_iterated:bool = false
 static var _host_ready:bool = false
 
+# Last capture this process launched. Post may never run, so the next case can still see the pid.
+static var _prev_pid:int = -1
+static var _prev_stop:int = -1
+static var _prev_left_alive:bool = false
+static var _prev_launched_msec:int = 0
+static var _prev_window_sec:int = 0
+static var _prev_disconnected:bool = false
+
+# Wait the open hook is inside. The phase clock reads it after that await is cancelled.
+static var _open_wait:String = ""
+static var _open_pid:int = -1
+
 # True after server_disconnected has restored the profiler.
 var _recording_closed:bool = false
 
@@ -122,6 +143,9 @@ var _idle_ready:bool = false
 
 # Name-idle wait. One wake of the deadline, before the stop signal.
 signal _idle_settled
+
+# One slice of the reap wait. The process exiting ends the loop, not this signal.
+signal _reap_settled
 
 # Milliseconds when the Tracy server left. Zero until that is known.
 var _disconnect_msec:int = 0
@@ -156,6 +180,11 @@ func _on_server_connected() -> void:
 		_deadline_timer.start()
 		_idle_ready = true
 	_capture_started_msec = Time.get_ticks_msec()
+	# The tool flushes only the "Connecting..." line before it saves. Read that now,
+	# and record our own connect so a later kill is not the only line in the log.
+	_hold_capture_text()
+	if session != null:
+		session._note( "capture connected port=%d pid=%d" % [ Profiler.get_port(), _capture_pid ] )
 	_arm_recording()
 	_handshake_settled.emit.call_deferred( true )
 
@@ -260,18 +289,14 @@ func _pre() -> Error:
 		_write_mask( TracyOpts.CATEGORY_BITS, _flags_to_mask( opts.categories, TracyOpts.CATEGORY_BITS ) )
 		_write_mask( TracyOpts.FEATURE_BITS, _flags_to_mask( opts.features, TracyOpts.FEATURE_BITS ) )
 
-	# A capture still attached from the previous case shares this console, and
-	# the stopper then refuses Ctrl+C. Wait for it to drop. A server that
-	# stays is someone else's profiler.
-	if Profiler.is_server_connected():
-		var quiet:bool = await _await_server_quiet( opts.connect_wait_s )
-		if not quiet:
-			session._lvl = Log.Level.WARNING
-			if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
-				session.rec( "Tracy server is already connected" )
-			_server_already_connected = true
-			_arm_recording()
-			return OK
+	# The previous case must have closed its capture. A server or a live pid here is that capture.
+	if Profiler.is_server_connected() \
+	or ( _prev_pid >= 0 and OS.is_process_running( _prev_pid ) ):
+		var server_up:bool = Profiler.is_server_connected()
+		session._note( "capture already running pid=%d server=%s" % [
+			_prev_pid, "yes" if server_up else "no",
+		] )
+		return ERR_ALREADY_IN_USE
 
 	var exe:String = _saved_or_env( opts.capture_exe, "TRACY_CAPTURE", false )
 	if exe.is_empty():
@@ -319,11 +344,14 @@ func _pre() -> Error:
 	if (session._log_mask & Log.Level.EXCLUSIVE_DEBUG) != 0:
 		session.rec( "tracy-capture " + " ".join( _capture_cmd ) )
 	_capture_launched_msec = Time.get_ticks_msec()
+	_open_wait = "launch"
 	var launched:Dictionary = OS.execute_with_pipe( exe, _capture_cmd, false )
+	_open_wait = ""
 	if not launched.is_empty():
 		_capture_pid = launched.pid
 		_capture_out = launched.stdio
 		_capture_err = launched.stderr
+		_note_launch()
 
 	if _capture_pid < 0:
 		_restore_profiler()
@@ -346,8 +374,9 @@ func _pre() -> Error:
 	var wait_s:float = opts.connect_wait_s
 	if wait_s > 0.0:
 		_handshake_open = true
-		_arm_deadline( wait_s, _resolve_handshake.bind( false ) )
-		connected = await _handshake_settled
+		_open_wait = "handshake"
+		connected = await _await_handshake( wait_s )
+		_open_wait = ""
 	if not connected:
 		# End a capture that will not save. Returns once that server is gone.
 		# [method OS.kill] does not flush the trace. Use it only when the process failed to connect.
@@ -363,6 +392,7 @@ func _pre() -> Error:
 
 		await _await_server_left()
 		_report_capture_output()
+		_seal_handoff()
 		_capture_pid = -1
 		_restore_profiler()
 		_keep_capture( "timed out waiting for tracy-capture to connect on port %d" % Profiler.get_port() )
@@ -371,10 +401,10 @@ func _pre() -> Error:
 	return OK
 
 
-## Wait until the capture process saves the file, then crop it.
+## Wait until tracy-capture has written the file and exited, then crop it.
 func _post() -> Error:
 	# The procedure has returned. Silence, let the client commit names, then stop.
-	# [signal Profiler.server_disconnected] restores the profiler. The file is done then.
+	# The file is done when tracy-capture has exited. The profiler is restored after that.
 	# Record the procedure end. A server that has already left is stamped from the handshake.
 	_procedure_end_msec = Time.get_ticks_msec()
 	if _disconnect_msec <= 0 \
@@ -391,62 +421,24 @@ func _post() -> Error:
 			else:
 				_disconnect_msec = now
 
-	if _server_already_connected:
-		_profiler.call( &'set_enabled', _profiler_was_enabled )
-		_report_gap()
-		return OK
-
+	# Stay enabled for a fixed interval from now. A short case can pass the launch
+	# stamp without ever sending the welcome packet, and [code]SIGINT[/code] then
+	# kills the tool before it installs the handler that writes the file.
+	_disarm_deadline()
+	_open_wait = "idle"
+	var ready_at:int = Time.get_ticks_msec() + _TOOL_READY_MSEC
+	while Time.get_ticks_msec() < ready_at:
+		if _capture_pid >= 0 and not OS.is_process_running( _capture_pid ):
+			break
+		await _sleep_slice( _REAP_SLICE_S )
+	_open_wait = ""
 	_arm_profiler = false
 	_profiler.call( &'set_enabled', false )
-	# One wake of the deadline. The client uses it to commit names before the stop signal.
-	# The timer was started and paused before recording. This only unpauses it.
-	if _NAME_IDLE_MSEC > 0:
-		if _idle_ready \
-		and _deadline_timer != null:
-			_deadline_fire = _resolve_idle
-			_deadline_msec = Time.get_ticks_msec() + _NAME_IDLE_MSEC
-			_deadline_timer.paused = false
-			await _idle_settled
-			_idle_ready = false
-		else:
-			_arm_deadline( float( _NAME_IDLE_MSEC ) / 1000.0, _resolve_idle )
-			await _idle_settled
 
-	# [code]SIGINT[/code] is the stop [code]-s[/code] uses. The process writes the file, then exits.
-	# Python is optional here. Without it, [code]-s[/code] still closes the file.
-	if _capture_pid >= 0 \
-	and OS.is_process_running( _capture_pid ):
-		if _saved_or_env( opts.python_exe, "TRACY_PYTHON", false ).is_empty():
-			session._lvl = Log.Level.WARNING
-			if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
-				session.rec( "python was not found. capture left until -s ends" )
-		else:
-			# Stop a connected capture so [code]-s[/code] does not have to run out.
-			# The helper attaches to that process's console and sends Ctrl+C.
-			# A shared console is refused: the signal would hit every process on it.
-			# [method OS.execute] starts the path itself. A bare python on PATH is not enough.
-			var stop_python:String = _saved_or_env( opts.python_exe, "TRACY_PYTHON", false )
-			assert( not stop_python.is_empty() )
-
-			var captured:Array = []
-			var exit_code:int = OS.execute(
-					stop_python,
-					PackedStringArray([ "-c", _SIGINT_CODE % _capture_pid ]),
-					captured, true )
-			if exit_code != 0:
-				session._lvl = Log.Level.WARNING
-				if (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
-					var detail:String = ""
-					for chunk:Variant in captured:
-						detail += str( chunk )
-
-					detail = detail.strip_edges()
-					if detail.is_empty():
-						session.rec( "tracy-capture stop signal failed (%d)" % exit_code )
-					else:
-						session.rec( "tracy-capture stop signal failed (%d) %s" % [ exit_code, detail ] )
-
-	await _await_server_left()
+	# A server that is still up needs [code]SIGINT[/code], which calls
+	# [code]worker.Disconnect()[/code] and then writes the file.
+	# Post stays here until that process has exited. [method OS.kill] skips the write.
+	await _reap_capture()
 	_capture_ended_msec = Time.get_ticks_msec()
 	if _disconnect_msec <= 0:
 		_disconnect_msec = _capture_ended_msec
@@ -497,6 +489,7 @@ func _post() -> Error:
 		opts.pad_s = next
 		opts.pad_samples = next_n
 
+	_seal_handoff()
 	_capture_pid = -1
 	_drop_server_disconnected()
 	# Trim the saved tail, then drop the startup frames. The file at [member _trace_path] is the result.
@@ -673,6 +666,96 @@ func _script_path() -> String:
 	return session.case_path
 
 
+# The next case can still see this pid when post never runs.
+func _note_launch() -> void:
+	_open_pid = _capture_pid
+	_prev_pid = _capture_pid
+	_prev_stop = -1
+	_stop_code = -1
+	_prev_left_alive = true
+	_prev_launched_msec = _capture_launched_msec
+	_prev_window_sec = _window_sec
+	_prev_disconnected = false
+
+
+# Post returned. Record whether the process and the server were still up.
+func _seal_handoff() -> void:
+	_open_wait = ""
+	_open_pid = -1
+	if _capture_pid < 0:
+		return
+
+	_prev_pid = _capture_pid
+	_prev_left_alive = OS.is_process_running( _capture_pid )
+	_prev_stop = _stop_code
+	_prev_launched_msec = _capture_launched_msec
+	_prev_window_sec = _window_sec
+	var connected:bool = Engine.has_singleton( &'Profiler' ) and Profiler.is_server_connected()
+	_prev_disconnected = not connected
+
+
+## The phase clock stores this when it cancels the open wait. Empty when this capture is not involved.
+func _clock_line() -> String:
+	# The wait is cancelled with the phase. Close the process here so the next case does not find it.
+	var closed:int = _force_close()
+	var server:bool = Engine.has_singleton( &'Profiler' ) and Profiler.is_server_connected()
+	var now_alive:bool = _prev_pid >= 0 and OS.is_process_running( _prev_pid )
+	var open_alive:bool = _open_pid >= 0 and OS.is_process_running( _open_pid )
+	if closed < 0 and _open_wait == "" and not server and not now_alive and not open_alive:
+		return ""
+
+	var left_s:float = 0.0
+	if _prev_launched_msec > 0 and _prev_window_sec > 0:
+		var end_msec:int = _prev_launched_msec + _prev_window_sec * 1000
+		var remain:int = end_msec - Time.get_ticks_msec()
+		if remain > 0:
+			left_s = float( remain ) / 1000.0
+
+	var wait:String = _open_wait
+	if wait == "":
+		wait = "none"
+	var text:String = "capture wait=%s server=%s prev=%d left_alive=%s now_alive=%s stop=%d window=%d left=%.1f disconnected=%s" % [
+		wait,
+		"yes" if server else "no",
+		_prev_pid,
+		"yes" if _prev_left_alive else "no",
+		"yes" if now_alive else "no",
+		_prev_stop,
+		_prev_window_sec,
+		left_s,
+		"yes" if _prev_disconnected else "no",
+	]
+	if _open_pid >= 0 and _open_pid != _prev_pid:
+		text += " open=%d open_alive=%s" % [ _open_pid, "yes" if open_alive else "no" ]
+	if closed >= 0:
+		text += " closed=%d" % closed
+	return text
+
+
+# [method OS.kill] does not flush the trace. The phase clock uses it so the process cannot outlive the case.
+func _force_close() -> int:
+	var pid:int = _capture_pid
+	if pid < 0:
+		pid = _open_pid
+	if pid < 0:
+		pid = _prev_pid
+	if pid < 0 or not OS.is_process_running( pid ):
+		return -1
+
+	var killed:Error = OS.kill( pid )
+	if killed != OK:
+		return -1
+
+	# The process is gone before this returns. The profiler flag follows the socket,
+	# which the client thread drops after the kill. Do not return while it still says connected.
+	var deadline_msec:int = Time.get_ticks_msec() + 1000
+	while Engine.has_singleton( &'Profiler' ) and Profiler.is_server_connected():
+		if Time.get_ticks_msec() >= deadline_msec:
+			break
+		OS.delay_msec( 10 )
+	return pid
+
+
 ## Put [param why] and the capture text on the case. The result line prints both.
 func _keep_capture( why:String ) -> void:
 	if _capture_output.is_empty() \
@@ -723,6 +806,39 @@ func                        __Handshake______________              ()->void:pass
 # │| __ / _` | ' \/ _` (_-< ' \/ _` | / / -_)
 # │|_||_\__,_|_||_\__,_/__/_||_\__,_|_\_\___|
 # ╰───────────────────────────────────────────
+
+# A scene tree waits on [method SceneTree.create_timer]. The node timer does not tick
+# while an editor script is running, so the handshake sat until the pre clock.
+# The script host waits on the next [signal iterated] turns.
+func _await_handshake( wait_s:float ) -> bool:
+	if _capture_server_up():
+		_on_server_connected()
+	if not _handshake_open:
+		return true
+
+	var deadline_msec:float = Time.get_ticks_msec() + wait_s * 1000.0
+	if session != null and session.scene_tree != null:
+		while _handshake_open and Time.get_ticks_msec() < deadline_msec:
+			await _sleep_slice( _REAP_SLICE_S )
+			if _handshake_open and _capture_server_up():
+				_on_server_connected()
+		if not _handshake_open:
+			return true
+		_handshake_open = false
+		return false
+
+	if _use_iterated and _host_loop != null:
+		var sig:Signal = Signal( _host_loop, &'iterated' )
+		while _handshake_open and Time.get_ticks_msec() < deadline_msec:
+			await sig
+		if not _handshake_open:
+			return true
+		_handshake_open = false
+		return false
+
+	_arm_deadline( wait_s, _resolve_handshake.bind( false ) )
+	return await _handshake_settled
+
 
 func _resolve_handshake( ok:bool ) -> void:
 	if not _handshake_open:
@@ -815,12 +931,14 @@ func _arm_deadline( wait_s:float, fire:Callable ) -> void:
 		_deadline_timer.paused = false
 		_deadline_timer.start( maxf( wait_s, 0.001 ) )
 	elif _use_iterated:
-		# The script host counts [signal iterated]. A second connection would fire the deadline twice.
+		# The script host counts [signal iterated]. Disconnect first. A connect made
+		# while that signal is still emitting is removed when the emit finishes.
 		var sig:Signal = Signal( _host_loop, &'iterated' )
-		if not sig.is_connected( _on_deadline_tick ):
-			var tick_err:int = sig.connect( _on_deadline_tick )
-			if tick_err != OK:
-				push_error( "TracyCapture deadline tick failed (%s)" % error_string( tick_err ) )
+		if sig.is_connected( _on_deadline_tick ):
+			sig.disconnect( _on_deadline_tick )
+		var tick_err:int = sig.connect( _on_deadline_tick )
+		if tick_err != OK:
+			push_error( "TracyCapture deadline tick failed (%s)" % error_string( tick_err ) )
 	else:
 		fire.call()
 
@@ -1008,15 +1126,140 @@ func                        __Signal_________________              ()->void:pass
 # │|___/_\__, |_||_\__,_|_|
 # ╰──────|___/──────────────
 
+# Stay in post until tracy-capture has left. Drain its output each look so a full pipe cannot hold it open.
+# A connected server is asked to disconnect first, so it writes the file.
+func _reap_capture() -> void:
+	if _capture_pid < 0:
+		_close_recording()
+		return
+
+	_open_wait = "reap"
+	var stop_sent:bool = false
+	var passes:int = 0
+	var sleep_noted:bool = false
+	# The write handler is installed only after WaitForConnection returns.
+	# A signal before that kills the process and skips the file. Let the
+	# client disconnect end the loop first.
+	var signal_at:int = Time.get_ticks_msec() + _TOOL_READY_MSEC
+	while OS.is_process_running( _capture_pid ):
+		_hold_capture_text()
+		if not stop_sent and _capture_server_up() and Time.get_ticks_msec() >= signal_at:
+			stop_sent = true
+			_send_stop()
+		_note_reap()
+		if not OS.is_process_running( _capture_pid ):
+			break
+		if not sleep_noted:
+			sleep_noted = true
+			session._note( "reap sleep %s" % _reap_clock() )
+		passes += 1
+		await _sleep_slice( _REAP_SLICE_S )
+	_note_reap()
+	_hold_capture_text()
+	session._note( "reap woke passes=%d" % passes )
+	if not stop_sent:
+		var server_up:bool = _capture_server_up()
+		session._note( "reap ended without stop server=%s" % [ "yes" if server_up else "no" ] )
+	_open_wait = ""
+	_close_recording()
+
+
+# Ctrl+C sets the capture tool's disconnect flag. The tool writes the file after that, then exits.
+func _send_stop() -> void:
+	_stop_exit = -1
+	_send_stop_to( _capture_pid )
+	_stop_code = _stop_exit
+
+
+func _send_stop_to( pid:int ) -> void:
+	var configured:String = opts.python_exe
+	var from_env:String = OS.get_environment( "TRACY_PYTHON" )
+	var stop_python:String = _saved_or_env( configured, "TRACY_PYTHON", false )
+	if stop_python.is_empty():
+		session._note( "stop skipped. python_exe=\"%s\" TRACY_PYTHON=\"%s\"" % [ configured, from_env ] )
+		return
+
+	# The helper attaches to that process's console and sends Ctrl+C.
+	# A shared console is refused: the signal would hit every process on it.
+	# [method OS.execute] starts the path itself. A bare python on PATH is not enough.
+	var captured:Array = []
+	var exit_code:int = OS.execute(
+			stop_python,
+			PackedStringArray([ "-c", _SIGINT_CODE % pid ]),
+			captured, true )
+	_stop_exit = exit_code
+	var detail:String = ""
+	for chunk:Variant in captured:
+		detail += str( chunk )
+	detail = detail.strip_edges()
+	if detail.is_empty():
+		session._note( "stop exit=%d pid=%d python=\"%s\"" % [ exit_code, pid, stop_python ] )
+	else:
+		session._note( "stop exit=%d pid=%d python=\"%s\" %s" % [ exit_code, pid, stop_python, detail ] )
+
+
+func _capture_server_up() -> bool:
+	if _profiler != null:
+		var up:Variant = _profiler.call( &'is_server_connected' )
+		if up is bool:
+			var connected:bool = up
+			return connected
+		return false
+	return Profiler.is_server_connected()
+
+
+func _sleep_slice( wait_s:float ) -> void:
+	# A scene tree timer does not tick while an editor script is running.
+	# [method SceneTree.create_timer] still fires when the tree is paused.
+	if session != null and session.scene_tree != null:
+		var woke:SceneTreeTimer = session.scene_tree.create_timer( maxf( wait_s, 0.001 ), true )
+		await woke.timeout
+		return
+
+	# The name-idle deadline emits [signal iterated] and resumes post on that stack.
+	# Arming another listener there is undone when the emit ends. Wait for the next turn.
+	if _use_iterated and _host_loop != null:
+		var sig:Signal = Signal( _host_loop, &'iterated' )
+		await sig
+		return
+
+	_arm_deadline( wait_s, _resolve_reap )
+	await _reap_settled
+
+
+func _reap_clock() -> String:
+	if session != null and session.scene_tree != null:
+		return "frame"
+	if _use_iterated:
+		return "iterated"
+	return "immediate"
+
+
+func _resolve_reap() -> void:
+	_disarm_deadline()
+	_reap_settled.emit()
+
+
+# The clock line reads these. Launch stored the first values, and they stay wrong until post looks again.
+func _note_reap() -> void:
+	var alive:bool = _capture_pid >= 0 and OS.is_process_running( _capture_pid )
+	_prev_left_alive = alive
+	_prev_stop = _stop_code
+	_prev_disconnected = not _capture_server_up()
+
+
 ## Block until [signal Profiler.server_disconnected], or until [member TracyOpts.capture_timeout_s] elapses.
 ## A server that stays does not hold the case. [method _close_recording] still runs.
 func _await_server_left() -> void:
+	_open_wait = "server-left"
 	if _profiler == null \
 	or not _profiler.call( &'is_server_connected' ):
+		_open_wait = ""
 		_close_recording()
 		return
 
 	var dropped:bool = await _await_server_quiet( opts.capture_timeout_s )
+	_open_wait = ""
 	session._lvl = Log.Level.WARNING
 	if not dropped and (session._log_mask & Log.Level.EXCLUSIVE_WARNING) != 0:
 		session.rec( "Tracy server stayed connected" )
@@ -1071,15 +1314,16 @@ func _pull_pipe( pipe:FileAccess, closed:bool ) -> void:
 			return
 
 
+# Copy whatever has already been read into the section text. The pipes stay open.
+func _hold_capture_text() -> void:
+	_pull_capture_output()
+	_capture_output = _plain_capture_log()
+
+
 ## Keep the capture process output for the info card and close the pipes.
 func _report_capture_output() -> void:
 	_pull_capture_output()
-	# The info card keeps the text without carriage returns or ANSI color.
-	var flat:String = _capture_log.replace( "\r\n", "\n" ).replace( "\r", "\n" )
-	var ansi := RegEx.new()
-	if ansi.compile( "\u001b\\[[0-9;]*[A-Za-z]" ) == OK:
-		flat = ansi.sub( flat, "", true )
-	_capture_output = flat.strip_edges()
+	_capture_output = _plain_capture_log()
 	_capture_log = ""
 	# Close both capture pipes.
 	if _capture_out != null and _capture_out.is_open():
@@ -1088,6 +1332,15 @@ func _report_capture_output() -> void:
 		_capture_err.close()
 	_capture_out = null
 	_capture_err = null
+
+
+# The info card keeps the text without carriage returns or ANSI color.
+func _plain_capture_log() -> String:
+	var flat:String = _capture_log.replace( "\r\n", "\n" ).replace( "\r", "\n" )
+	var ansi:RegEx = RegEx.new()
+	if ansi.compile( "\u001b\\[[0-9;]*[A-Za-z]" ) == OK:
+		flat = ansi.sub( flat, "", true )
+	return flat.strip_edges()
 
 #endregion Output
 

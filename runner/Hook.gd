@@ -77,6 +77,11 @@ func _message( _text:String ) -> void:
 	pass
 
 
+## Line stored when the phase clock fires while this hook is still in a wait. Empty when it has nothing to add.
+func _clock_line() -> String:
+	return ""
+
+
 ## Add controls to the result card. [param slot] is an empty box on that card. The default adds nothing.
 func _card( _slot:Control ) -> void:
 	pass

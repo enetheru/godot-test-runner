@@ -345,6 +345,10 @@ func _on_clock() -> void:
 		status_phase = _open_phase
 		runcode = FAILED
 		_note( "timeout" )
+		for hook:TR_Hook in hooks:
+			var clock_line:String = hook._clock_line()
+			if clock_line != "":
+				_note( clock_line )
 
 	_phase_open = false
 	_phase_code = Status.TIMEOUT
@@ -382,6 +386,7 @@ func _on_pre_done( code:Error, hook:TR_Hook ) -> void:
 		runcode = FAILED
 		extra.hook_pre = true
 		_note( "hooks._pre() failed" )
+		_note_clock_lines()
 
 	_hooks_ended.emit( _hooks_code )
 
@@ -1704,8 +1709,9 @@ func _phase_setup() -> void:
 		status_phase = Phase.SETUP
 		runcode = FAILED
 
-	# A failed setup must not start the body or cleanup.
+	# A failed setup must not start the body or cleanup. Note the hooks first.
 	if status_phase == Phase.SETUP:
+		_note_clock_lines()
 		_emit_finished()
 
 	if not _left:
@@ -1955,6 +1961,9 @@ func cancel() -> void:
 		runcode = FAILED
 		_note( "cancelled" )
 
+	# Cancel is not the phase clock. The hooks still get the line that clock would store.
+	_note_clock_lines()
+
 	# Post already started and has not emitted. Do not wait on it.
 	if _leaving:
 		_emit_finished()
@@ -1967,6 +1976,14 @@ func cancel() -> void:
 		return
 
 	_emit_finished()
+
+
+# Ask each hook for the line the phase clock would have stored.
+func _note_clock_lines() -> void:
+	for hook:TR_Hook in hooks:
+		var clock_line:String = hook._clock_line()
+		if clock_line != "":
+			_note( clock_line )
 
 
 func _emit_finished() -> void:
