@@ -1,7 +1,13 @@
 @tool
 extends RefCounted
 
-## One pack for the play host, built from this project.
+##[codeblock lang=text]
+##│ ___ _           ___         _
+##│| _ \ |__ _ _  _| _ \__ _ __| |__
+##│|  _/ / _` | || |  _/ _` / _| / /
+##│|_| |_\__,_|\_, |_| \__,_\__|_\_\
+##╰────────────|__/───────────────────
+##[/codeblock]One pack for the play host, built from this project.
 ##
 ## The pack's main scene is the player scene. A file under [code]res://[/code]
 ## that is newer than the pack builds it again. The template binary stays
@@ -12,12 +18,12 @@ const _MAIN := "application/run/main_scene"
 const _DIR := "user://case_play"
 
 
-#                 ███████ ████████  █████  ████████ ██  ██████                 #
-#                 ██         ██    ██   ██    ██    ██ ██                      #
-#                 ███████    ██    ███████    ██    ██ ██                      #
-#                      ██    ██    ██   ██    ██    ██ ██                      #
-#                 ███████    ██    ██   ██    ██    ██  ██████                 #
-func                        __________STATIC_________              ()->void:pass
+#         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
+#         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
+#         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
+#         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
+#         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
+func                        _________METHODS_________              ()->void:pass
 
 ## Global path of the debug or release pack. Empty when the export fails.
 static func ensure( debug: bool, main_scene: String ) -> String:
@@ -50,6 +56,13 @@ static func ensure( debug: bool, main_scene: String ) -> String:
 		return ""
 	return global
 
+
+#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+func                        ________INTERNAL_________              ()->void:pass
 
 static func _pack_path( debug: bool ) -> String:
 	var leaf := "debug.pck" if debug else "release.pck"

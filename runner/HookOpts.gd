@@ -14,6 +14,27 @@ extends Resource
 ## A derived script overrides it with the saved resource.
 
 
+# ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
+# ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
+# ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
+# ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
+# ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
+func                        ________PROPERTIES_______              ()->void:pass
+
+# Path of the opts script to the loaded companion, or false when there is none.
+static var _inspectors:Dictionary = {}
+
+# True while a companion is loading, so a nested parse does not load it again.
+static var _inspector_busy:Dictionary = {}
+
+
+#         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
+#         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
+#         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
+#         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
+#         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
+func                        _________METHODS_________              ()->void:pass
+
 static func shared() -> TR_HookOpts:
 	return null
 
@@ -41,12 +62,12 @@ func property_editor( prop_name:String ) -> Object:
 	return scr.call( &"for_property", prop_name )
 
 
-# Path of the opts script to the loaded companion, or false when there is none.
-static var _inspectors:Dictionary = {}
-
-# True while a companion is loading, so a nested parse does not load it again.
-static var _inspector_busy:Dictionary = {}
-
+#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+func                        ________INTERNAL_________              ()->void:pass
 
 func _inspector_script() -> GDScript:
 	var opts_path:String = get_script().resource_path

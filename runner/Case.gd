@@ -15,7 +15,7 @@ extends RefCounted
 ## `@tool` is only the editor's permission to call the body. Without it the
 ## editor builds a placeholder and the session refuses the case.
 ##[br][br]
-## A case that needs a different host overrides [method features] and
+## A case that needs a different host overrides [method _features] and
 ## returns bits from [enum Flags]. No bits means every host can run it.
 ## A player executable starts with [code]--headless[/code] unless the mask
 ## includes [constant Flags.NEEDS_WINDOW].
@@ -42,9 +42,9 @@ const CaseSession = preload("uid://blrcpfnrs606p")
 
 const Status = CaseSession.Status
 
-## Host requirements. [method features] returns a combination of these bits.
+## Host requirements. [method _features] returns a combination of these bits.
 ## An empty mask means every host can run the script.
-## [method TR_Strategy.features] returns the same bits.
+## [method TR_Strategy._features] returns the same bits.
 enum Flags {
 	## The body uses a node, [code]process_frame[/code], or another signal only a scene tree emits.
 	## The script host refuses the case. The editor and every play flavour can run it.
@@ -136,14 +136,7 @@ func _cleanup() -> int:
 	return OK
 
 
-#                 ███████ ████████  █████  ████████ ██  ██████                 #
-#                 ██         ██    ██   ██    ██    ██ ██                      #
-#                 ███████    ██    ███████    ██    ██ ██                      #
-#                      ██    ██    ██   ██    ██    ██ ██                      #
-#                 ███████    ██    ██   ██    ██    ██  ██████                 #
-func                        __________STATIC_________              ()->void:pass
-
 ## Bits from [enum Flags] this case requires.
 ## A subclass replaces the whole mask. The base mask is empty.
-static func features() -> int:
+static func _features() -> int:
 	return 0

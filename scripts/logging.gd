@@ -41,6 +41,7 @@ enum Level {
 	DEFAULT = NOTICE, ## Alias of [constant NOTICE].
 }
 
+
 ## Inclusive ceilings a host can select. Quietest first.
 ## Masks under [constant Level.NOTICE] do not silence notice.
 const CEILINGS:Array[int] = [
@@ -54,7 +55,8 @@ const CEILINGS:Array[int] = [
 	Level.TRACE,
 ]
 
-static var Names:Dictionary = {
+
+const Names:Dictionary = {
 	0x00: &"SILENT",
 	0xFF: &"MASK",
 	0x01: &"CRITICAL",
@@ -70,6 +72,13 @@ static var Names:Dictionary = {
 ## Bound backend. Created by [method set_backend].
 class Bound extends RefCounted:
 	const Shim = preload( "uid://br7jtx5cntuan" )
+
+	# ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
+	# ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
+	# ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
+	# ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
+	# ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
+	func                        ________PROPERTIES_______              ()->void:pass
 
 	# Defaults. bind replaces the callables when the backend has those methods.
 
@@ -97,21 +106,12 @@ class Bound extends RefCounted:
 		set = _set_disabled
 
 
-	func _get_disabled() -> bool:
-		if is_instance_valid( _source ) \
-		and &"disabled" in _source:
-			var flag:Variant = _source.get( &"disabled" )
-			if flag is bool:
-				return flag
-		return _disabled
-
-
-	func _set_disabled( value:bool ) -> void:
-		_disabled = value
-		if is_instance_valid( _source ) \
-		and &"disabled" in _source:
-			_source.set( &"disabled", value )
-
+	#         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
+	#         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
+	#         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
+	#         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
+	#         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
+	func                        _________METHODS_________              ()->void:pass
 
 	## Point at [param p_source] and bind [code]trace[/code], [code]lvl[/code],
 	## and [code]rich[/code] when those methods exist.
@@ -140,6 +140,29 @@ class Bound extends RefCounted:
 				local_lvl = variant
 		var enabled:int = _default_lvl | class_lvl | local_lvl
 		return ( enabled & Shim.event_bit( what_lvl ) ) != 0
+
+
+	#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+	#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+	#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+	#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+	#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+	func                        ________INTERNAL_________              ()->void:pass
+
+	func _get_disabled() -> bool:
+		if is_instance_valid( _source ) \
+		and &"disabled" in _source:
+			var flag:Variant = _source.get( &"disabled" )
+			if flag is bool:
+				return flag
+		return _disabled
+
+
+	func _set_disabled( value:bool ) -> void:
+		_disabled = value
+		if is_instance_valid( _source ) \
+		and &"disabled" in _source:
+			_source.set( &"disabled", value )
 
 
 	## Prints [param args]. [param object] is prefixed when set.
@@ -201,6 +224,13 @@ class Bound extends RefCounted:
 		print_rich( str(content) )
 
 
+# ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
+# ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
+# ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
+# ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
+# ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
+func                        ________PROPERTIES_______              ()->void:pass
+
 # Active Bound. Created on first use.
 static var _bound:Bound
 
@@ -210,12 +240,12 @@ static var backend:Object:
 	get: return _session()._source
 
 
-## Active [Bound], creating an empty one if needed.
-static func _session() -> Bound:
-	if _bound == null:
-		_bound = Bound.new()
-	return _bound
-
+#         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
+#         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
+#         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
+#         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
+#         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
+func                        _________METHODS_________              ()->void:pass
 
 ## Allow log output.
 static func enable() -> void:
@@ -298,12 +328,6 @@ static func parse_level( value:Variant ) -> int:
 	for mask:int in CEILINGS:
 		if level_name( mask ).to_lower() == name:
 			return mask
-	return -1
-
-
-static func _known_ceiling( n:int ) -> int:
-	if CEILINGS.has( n ):
-		return n
 	return -1
 
 
@@ -415,3 +439,23 @@ static func ret( p_lvl:int, content:Variant, object:Object = null, stack:Array =
 	if bound.can_log( p_lvl, object ):
 		bound._fn_lvl.call( p_lvl, content, object, stack )
 	return true
+
+
+#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+func                        ________INTERNAL_________              ()->void:pass
+
+## Active [Bound], creating an empty one if needed.
+static func _session() -> Bound:
+	if _bound == null:
+		_bound = Bound.new()
+	return _bound
+
+
+static func _known_ceiling( n:int ) -> int:
+	if CEILINGS.has( n ):
+		return n
+	return -1

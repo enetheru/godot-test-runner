@@ -1,7 +1,18 @@
 @tool
 extends Node
 
-## Headless façade for TestRunner discovery and batch runs.
+##[codeblock lang=text]
+##│ ___              _
+##│/ __| ___ _ ___ _(_)__ ___
+##│\__ \/ -_) '_\ V / / _/ -_)
+##│|___/\___|_|  \_/|_\__\___|
+##╰─────────────────────────────
+##[/codeblock]Headless façade for TestRunner discovery and batch runs.
+##
+## Description.
+##[br][br]
+## More detail…
+
 ## Owned by the TestRunner EditorPlugin. Safe for Command Server callers.
 ## A [TR_Case] script runs through [CaseSession] in this editor. The batch
 ## runner owns each script.
@@ -20,9 +31,6 @@ const LAST_JSON_PATH:String = "user://test_runner_last.json"
 const RESULTS_DIR:String = "user://test_runner_results"
 const DEFAULT_CASE_PATH:String = TR_Opts.DEFAULT_CASES_DIR
 
-# Distinguishes runs that finish in the same second.
-static var _run_seq:int = 0
-
 const Status = CaseSession.Status
 
 
@@ -32,6 +40,9 @@ const Status = CaseSession.Status
 # ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
+
+# Distinguishes runs that finish in the same second.
+static var _run_seq:int = 0
 
 ## Defaults. A caller can replace the paths and the ceiling before a run.
 ## Folders of TR_Case scripts.
@@ -325,18 +336,6 @@ func process_test( script_path:String ) -> void:
 	test_finished.emit( script_path, ran, _info_text( ran ) )
 
 
-# The running card is drawn before the case body starts.
-func _paint_results() -> void:
-	if OS.has_feature( "headless" ):
-		return
-
-	var scene_tree:SceneTree = get_tree()
-	if scene_tree == null:
-		return
-
-	await scene_tree.process_frame
-
-
 ## Run each path. True when [method halt] stopped the walk early.
 func process_selection( paths:PackedStringArray ) -> bool:
 	begin_selection()
@@ -432,17 +431,6 @@ func store_editor_run( script_path:String, row:TR_Result ) -> void:
 	store_results( results, run_id )
 	last_results = results
 	last_log_path = str( results.log_path )
-
-
-# res://cases/regression/sanity.gd becomes cases_regression_sanity.
-func _path_slug( script_path:String ) -> String:
-	var rel:String = script_path.trim_prefix( "res://" )
-	rel = rel.get_basename()
-	rel = rel.replace( "/", "_" ).replace( "\\", "_" ).replace( ":", "-" )
-	rel = rel.replace( "*", "_" ).replace( "?", "_" ).replace( "\"", "" )
-	rel = rel.replace( "<", "_" ).replace( ">", "_" ).replace( "|", "_" )
-	rel = rel.replace( " ", "_" )
-	return rel
 
 
 ## Group whose folder contains [param script_path]. The parent folder name otherwise.
@@ -655,6 +643,18 @@ func _open_case( script_path:String ) -> Variant:
 		return made
 
 	return null
+
+
+# The running card is drawn before the case body starts.
+func _paint_results() -> void:
+	if OS.has_feature( "headless" ):
+		return
+
+	var scene_tree:SceneTree = get_tree()
+	if scene_tree == null:
+		return
+
+	await scene_tree.process_frame
 
 
 # Run the script and store the row. A case with a card slot keeps the failure text.
@@ -1000,6 +1000,16 @@ func _result_lvl( results:Dictionary ) -> int:
 		return got
 	return Log.Level.DEFAULT
 
+
+# res://cases/regression/sanity.gd becomes cases_regression_sanity.
+func _path_slug( script_path:String ) -> String:
+	var rel:String = script_path.trim_prefix( "res://" )
+	rel = rel.get_basename()
+	rel = rel.replace( "/", "_" ).replace( "\\", "_" ).replace( ":", "-" )
+	rel = rel.replace( "*", "_" ).replace( "?", "_" ).replace( "\"", "" )
+	rel = rel.replace( "<", "_" ).replace( ">", "_" ).replace( "|", "_" )
+	rel = rel.replace( " ", "_" )
+	return rel
 
 
 #region Report

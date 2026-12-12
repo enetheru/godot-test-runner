@@ -121,19 +121,6 @@ func _on_opts_changed() -> void:
 #      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
 func                        ________OVERRIDES________              ()->void:pass
 
-static func addon_dir() -> String:
-	if not addon_root.is_empty():
-		return addon_root
-
-	# The preload is this script resource. The analyzer types it as the plugin instance.
-	var packed:Variant = Self
-	if packed is Script:
-		var scr:Script = packed
-		addon_root = scr.resource_path.get_base_dir()
-
-	return addon_root
-
-
 func _init() -> void:
 	addon_root = addon_dir()
 	_opts = TR_Opts.shared()
@@ -144,25 +131,6 @@ func _init() -> void:
 
 	_settings_hlp = SettingsScript.new( _opts, TR_Opts.PREFIX )
 	_rebind_hooks()
-
-
-func _rebind_hooks() -> void:
-	if _binding_hooks:
-		return
-
-	_binding_hooks = true
-	_hook_settings.clear()
-	for path:String in TR_Opts.hook_paths():
-		var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
-		if cfg == null:
-			continue
-
-		var prefix:String = cfg.settings_prefix()
-		if prefix.is_empty():
-			prefix = TR_Opts.PREFIX.path_join( "hooks" ).path_join( path.get_file().get_basename().to_lower() )
-		_hook_settings.append( SettingsScript.new( cfg, prefix ) )
-
-	_binding_hooks = false
 
 
 func _enter_tree() -> void:
@@ -262,6 +230,19 @@ func _get_plugin_icon() -> Texture2D:
 #         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
 func                        _________METHODS_________              ()->void:pass
 
+static func addon_dir() -> String:
+	if not addon_root.is_empty():
+		return addon_root
+
+	# The preload is this script resource. The analyzer types it as the plugin instance.
+	var packed:Variant = Self
+	if packed is Script:
+		var scr:Script = packed
+		addon_root = scr.resource_path.get_base_dir()
+
+	return addon_root
+
+
 func get_test_runner_service() -> ServiceScript:
 	return _service
 
@@ -272,6 +253,25 @@ func get_test_runner_service() -> ServiceScript:
 #       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
+
+func _rebind_hooks() -> void:
+	if _binding_hooks:
+		return
+
+	_binding_hooks = true
+	_hook_settings.clear()
+	for path:String in TR_Opts.hook_paths():
+		var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
+		if cfg == null:
+			continue
+
+		var prefix:String = cfg.settings_prefix()
+		if prefix.is_empty():
+			prefix = TR_Opts.PREFIX.path_join( "hooks" ).path_join( path.get_file().get_basename().to_lower() )
+		_hook_settings.append( SettingsScript.new( cfg, prefix ) )
+
+	_binding_hooks = false
+
 
 func _add_case_menus() -> void:
 	_filesystem_menu = CaseMenu.new()
@@ -387,12 +387,14 @@ func _unbind_run_pause() -> void:
 	_set_command_server_paused( false )
 
 
-#            ██████ ███    ███ ██████      ███████ ██████  ██    ██            #
-#           ██      ████  ████ ██   ██     ██      ██   ██ ██    ██            #
-#           ██      ██ ████ ██ ██   ██     ███████ ██████  ██    ██            #
-#           ██      ██  ██  ██ ██   ██          ██ ██   ██  ██  ██             #
-#            ██████ ██      ██ ██████      ███████ ██   ██   ████              #
-func                        _________CMD_SRV_________              ()->void:pass
+#region CMD SRV
+#MARK: CMD SRV
+func                        __CMD_SRV________________              ()->void:pass
+# │  ___ __  __ ___    ___ _____   __
+# │ / __|  \/  |   \  / __| _ \ \ / /
+# │| (__| |\/| | |) | \__ \   /\ V /
+# │ \___|_|  |_|___/  |___/_|_\ \_/
+# ╰───────────────────────────────────
 
 func _register_with_command_server() -> void:
 	_unregister_from_command_server()
@@ -484,3 +486,5 @@ func _find_cs_in_tree( n:Node ) -> EditorPlugin:
 			return found
 
 	return null
+
+#endregion CMD SRV

@@ -1,7 +1,17 @@
 @tool
 extends EditorExportPlugin
-## Skip paths listed in this addon's [code].exportignore[/code] during export.
+##[codeblock lang=text]
+##│ ___                   _   ___ _           _
+##│| __|_ ___ __  ___ _ _| |_| _ \ |_  _ __ _(_)_ _
+##│| _|\ \ / '_ \/ _ \ '_|  _|  _/ | || / _` | | ' \
+##│|___/_\_\ .__/\___/_|  \__|_| |_|\_,_\__, |_|_||_|
+##╰────────|_|──────────────────────────|___/──────────
+##[/codeblock]Skip paths listed in this addon's [code].exportignore[/code] during export.
 ##
+## Description.
+##[br][br]
+## More detail…
+
 ## Patterns are [method String.match] globs relative to the addon, or path
 ## prefixes when they end with [code]/[/code]. They never apply outside this
 ## addon. [code]*[/code] skips the whole addon. This script and its
@@ -11,9 +21,23 @@ extends EditorExportPlugin
 ## scene. They are found by a directory scan. Each [code].gd[/code] in that
 ## folder is copied into the pack here, without this script naming them.
 
+# ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
+# ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
+# ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
+# ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
+# ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
+func                        ________PROPERTIES_______              ()->void:pass
+
 # Globs from [code].exportignore[/code]. Cleared and loaded at each export begin.
 var _ignore_patterns:Array[String] = []
 
+
+#      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
+#     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
+#     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
+#     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
+#      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
+func                        ________OVERRIDES________              ()->void:pass
 
 func _get_name() -> String:
 	# Must sort before the built-in "GDScript" exporter. It remaps .gd
@@ -32,6 +56,36 @@ func _export_begin(
 	_add_hook_scripts()
 
 
+func _export_file(
+			path:String,
+			_type:String,
+			_features:PackedStringArray ) -> void:
+	var root := _addon_root()
+	if root.is_empty() or not path.begins_with(root):
+		return
+	var relative := path.trim_prefix(root)
+	if relative == "scripts/export_plugin.gd" or relative == "scripts/export_plugin.gd.uid":
+		skip()
+		return
+	for raw:String in _ignore_patterns:
+		var pattern := raw
+		if pattern.begins_with("./"):
+			pattern = pattern.trim_prefix("./")
+		if pattern.is_empty():
+			continue
+		var dir := pattern.trim_suffix("/")
+		if relative.match(pattern) or relative == dir \
+				or (not dir.is_empty() and relative.begins_with(dir + "/")):
+			skip()
+			return
+
+
+#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+func                        ________INTERNAL_________              ()->void:pass
 
 func _add_hook_scripts() -> void:
 	# The player scene does not name these scripts. The folder is scanned at run time.
@@ -91,27 +145,3 @@ func _load_ignore_file() -> void:
 		var line:String = file.get_line().strip_edges()
 		if line and not line.begins_with("#"):
 			_ignore_patterns.append(line)
-
-
-func _export_file(
-			path:String,
-			_type:String,
-			_features:PackedStringArray ) -> void:
-	var root := _addon_root()
-	if root.is_empty() or not path.begins_with(root):
-		return
-	var relative := path.trim_prefix(root)
-	if relative == "scripts/export_plugin.gd" or relative == "scripts/export_plugin.gd.uid":
-		skip()
-		return
-	for raw:String in _ignore_patterns:
-		var pattern := raw
-		if pattern.begins_with("./"):
-			pattern = pattern.trim_prefix("./")
-		if pattern.is_empty():
-			continue
-		var dir := pattern.trim_suffix("/")
-		if relative.match(pattern) or relative == dir \
-				or (not dir.is_empty() and relative.begins_with(dir + "/")):
-			skip()
-			return

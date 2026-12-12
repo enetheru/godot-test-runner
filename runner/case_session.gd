@@ -118,7 +118,6 @@ enum Status {
 	COMPLETED,
 }
 
-
 ## One menu row. [member name] is the label. [member trace] is the filename token.
 class LaunchDef extends RefCounted:
 	var host:Host
@@ -530,6 +529,25 @@ func phase_took( phase:Phase ) -> float:
 ## Add [param seconds] to the budget already stored for [param phase].
 func extend_phase( phase:Phase, seconds:float ) -> void:
 	phase_budget[ phase ] += seconds
+
+
+## True when [param host_tree] is showing the project main scene.
+## The player scene is the play host. A pack's main-scene setting points at it, and that does not count.
+static func scene_is_main( host_tree:SceneTree ) -> bool:
+	if player_scene:
+		return false
+
+	if host_tree == null \
+	or host_tree.current_scene == null:
+		return false
+
+	var started:String = str( ProjectSettings.get_setting( "application/run/main_scene", "" ) )
+	if started.begins_with( "uid://" ):
+		var id:int = ResourceUID.text_to_id( started )
+		if ResourceUID.has_id( id ):
+			started = ResourceUID.uid_to_path( started )
+
+	return host_tree.current_scene.scene_file_path == started
 
 #endregion Host
 
@@ -1123,6 +1141,18 @@ static func case_paths() -> PackedStringArray:
 	return _script_paths( from_env.split( ";" ) )
 
 
+# Discovery and the shell hand us mixed tokens. Only a project script or a project folder can be a case.
+static func _script_paths( items:PackedStringArray ) -> PackedStringArray:
+	var paths:Array[String] = []
+	for item:String in items:
+		var trimmed:String = item.trim_suffix( "/" )
+		if not trimmed.begins_with( "res://" ):
+			continue
+		if trimmed.ends_with( ".gd" ) or DirAccess.open( trimmed ) != null:
+			paths.append( trimmed )
+	return PackedStringArray( paths )
+
+
 ## A case flag may live on a base script. The nearest declaration wins.
 static func script_const( scr:Script, key:String, fallback:Variant ) -> Variant:
 	var current:Script = scr
@@ -1136,7 +1166,7 @@ static func script_const( scr:Script, key:String, fallback:Variant ) -> Variant:
 
 
 ## A bool constant on the case script, such as [code]OWN_PROCESS[/code].
-## [method TR_Case.features] is not one of these. Anything other than a bool is not set.
+## [method TR_Case._features] is not one of these. Anything other than a bool is not set.
 static func script_flag( scr:Script, key:String ) -> bool:
 	var found:Variant = script_const( scr, key, false )
 	if found is bool:
@@ -1146,12 +1176,12 @@ static func script_flag( scr:Script, key:String ) -> bool:
 	return false
 
 
-## [method TR_Case.features] on [param scr]. A missing script requires nothing.
+## [method TR_Case._features] on [param scr]. A missing script requires nothing.
 static func script_features( scr:Script ) -> int:
 	if scr == null:
 		return 0
 
-	var found:Variant = scr.call( &"features" )
+	var found:Variant = scr.call( &"_features" )
 	assert( found is int )
 	if found is int:
 		var mask:int = found
@@ -1308,7 +1338,7 @@ func                        __Report_________________              ()->void:pass
 # ╰────────|_|─────────────────
 
 ## True when [param id] may run [param scr].
-## [param flags] is the mask from [method TR_Case.features] or [method TR_Strategy.features].
+## [param flags] is the mask from [method TR_Case._features] or [method TR_Strategy._features].
 ## The script is not constructed.
 ## The editor runs any row. A case and a strategy use the same mask on every other host.
 ## [constant TR_Case.Flags.ASSERT] stays off [constant Launch.PLAY_RELEASE].
@@ -2179,46 +2209,4 @@ func _close_live_log() -> void:
 	_live_log.close()
 	_live_log = null
 
-
-## True when [param host_tree] is showing the project main scene.
-## The player scene is the play host. A pack's main-scene setting points at it, and that does not count.
-static func scene_is_main( host_tree:SceneTree ) -> bool:
-	if player_scene:
-		return false
-
-	if host_tree == null \
-	or host_tree.current_scene == null:
-		return false
-
-	var started:String = str( ProjectSettings.get_setting( "application/run/main_scene", "" ) )
-	if started.begins_with( "uid://" ):
-		var id:int = ResourceUID.text_to_id( started )
-		if ResourceUID.has_id( id ):
-			started = ResourceUID.uid_to_path( started )
-
-	return host_tree.current_scene.scene_file_path == started
-
 #endregion Record
-
-
-#region Paths - Paths from the command line or from CASE_PATHS.
-#MARK: Paths
-func                        __Paths__________________              ()->void:pass
-# │ ___      _   _
-# │| _ \__ _| |_| |_  ___
-# │|  _/ _` |  _| ' \(_-<
-# │|_| \__,_|\__|_||_/__/
-# ╰───────────────────────
-
-# Discovery and the shell hand us mixed tokens. Only a project script or a project folder can be a case.
-static func _script_paths( items:PackedStringArray ) -> PackedStringArray:
-	var paths:Array[String] = []
-	for item:String in items:
-		var trimmed:String = item.trim_suffix( "/" )
-		if not trimmed.begins_with( "res://" ):
-			continue
-		if trimmed.ends_with( ".gd" ) or DirAccess.open( trimmed ) != null:
-			paths.append( trimmed )
-	return PackedStringArray( paths )
-
-#endregion Paths

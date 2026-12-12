@@ -17,6 +17,7 @@ extends PanelContainer
 const CaseSession = preload( "uid://blrcpfnrs606p" )
 const Icons = preload( "res://addons/enetheru.test-runner/res/icons.tres" )
 const LaunchReport = preload( "res://addons/enetheru.test-runner/ui/launch_report.gd" )
+const Run = preload( "results_run.gd" )
 
 const ICON_SIZE:Vector2i = Vector2i( 24, 24 )
 const SHEET_GAP:float = 4.0
@@ -45,111 +46,6 @@ static var _launch_icons:Dictionary[int, Texture2D] = {}
 
 # CLOSE and DEBUG_RERUN at row size. Filled in _static_init.
 static var _icons:Dictionary[StringName, Texture2D] = {}
-
-# One execution of a launch type. The grid paints it. The log stays here for the inspector.
-class Run extends RefCounted:
-	var kind_id:int = -1
-	var status:String = ""
-	var output_text:String = ""
-	var running:bool = false
-	var sections:Array = []
-	var phases:Array = []
-	var hook_scripts:PackedStringArray = PackedStringArray()
-	var hooks:VBoxContainer
-	var refresh:Callable = Callable()
-
-	# Strategy or folder children, in walk order. A case leaves this empty.
-	var children:Array[TR_Result] = []
-
-	# Inspector timeline for this run. Lines land here, not on the card.
-	var report:RunReport
-
-	func set_content( next_status:String, text:String ) -> void:
-		status = next_status
-		output_text = text
-		if refresh.is_valid():
-			refresh.call()
-
-
-	# One more line on the open run. The sheet stays as it is.
-	func append_line( text:String ) -> void:
-		if output_text == "":
-			output_text = text
-		else:
-			output_text += "\n" + text
-		_note_report()
-
-
-	# Host output already carries its own breaks. The sheet stays as it is.
-	func append_output( text:String ) -> void:
-		output_text += text
-		_note_report()
-
-
-	# Keep the streamed log. A finish with an empty filtered log must not wipe it.
-	func keep_log( lines:Array ) -> void:
-		if output_text != "" or lines.is_empty():
-			return
-		var parts:PackedStringArray = PackedStringArray()
-		for line:Variant in lines:
-			var _added:bool = parts.append( str( line ) )
-		output_text = "\n".join( parts )
-
-
-	# The cell shows the final word. The report keeps the log and gains the phases.
-	func seal( word:String ) -> void:
-		status = word
-		if refresh.is_valid():
-			refresh.call()
-		if report == null:
-			return
-		report.fill( word, output_text, phases, sections, hook_scripts )
-
-
-	func _note_report() -> void:
-		if report != null:
-			report.set_log( output_text )
-
-
-	# The cell shows the phase while that phase is still running.
-	func show_phase( phase_name:String ) -> void:
-		status = phase_name
-		if refresh.is_valid():
-			refresh.call()
-		if report != null:
-			report.set_word( phase_name )
-
-	func set_sections( rows:Array ) -> void:
-		sections = rows.duplicate( true )
-
-	func take( row:TR_Result ) -> void:
-		set_sections( row.sections )
-		phases = row.phases.duplicate( true )
-		hook_scripts = row.hooks.duplicate()
-		children.clear()
-		for child:TR_Result in row.children:
-			children.append( child )
-
-	func set_running( on:bool ) -> void:
-		running = on
-		if refresh.is_valid():
-			refresh.call()
-
-	func status_word() -> String:
-		return status
-
-	func log_text() -> String:
-		return output_text
-
-	func hook_slot() -> Control:
-		return hooks
-
-	func cell_text() -> String:
-		if status != "":
-			return status
-		if running:
-			return "Running"
-		return "·"
 
 # Status line. Assigned when the card is ready.
 @onready var _label:RichTextLabel = $Elements/Label
@@ -244,6 +140,61 @@ func _on_path_meta( meta:Variant ) -> void:
 	if opened is Script:
 		var scr:Script = opened
 		EditorInterface.edit_script( scr, line, 0, true )
+
+
+func _on_sheet_scroll( value:float ) -> void:
+	_origin.position.x = -value
+
+
+func _on_run_wheel( event:InputEvent ) -> void:
+	if not _hbar.visible or not event is InputEventMouseButton:
+		return
+	var click:InputEventMouseButton = event
+	if click.button_index == MOUSE_BUTTON_WHEEL_UP:
+		_hbar.value -= 48.0
+	elif click.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		_hbar.value += 48.0
+
+
+# A running launch cancels the open job. An idle one asks to run again.
+func _on_kind_run( kind_id:int ) -> void:
+	if _kind_running( kind_id ):
+		run_cancel.emit()
+		return
+
+	kind_run.emit( _script_path, kind_id )
+
+
+func _on_launch_input( event:InputEvent, kind_id:int ) -> void:
+	if not event is InputEventMouseButton:
+		return
+	var click:InputEventMouseButton = event
+	if not click.pressed or click.button_index != MOUSE_BUTTON_LEFT:
+		return
+	_open_launch( kind_id )
+
+
+# A run cell opens that run in the inspector.
+func _on_run_chosen( _kind_id:int, run:Run ) -> void:
+	if not Engine.is_editor_hint():
+		return
+
+	_inspect_run( run )
+
+
+# A child button opens that child's report.
+func _on_child_chosen( child:TR_Result ) -> void:
+	if not Engine.is_editor_hint():
+		return
+
+	var run:Run = Run.new()
+	run.take( child )
+	var logged:String = "\n".join( PackedStringArray( child.output ) )
+	run.output_text = logged
+	run.status = TR_Result.label( child.status, child.runcode, logged, child.phase_name() )
+	var title:String = child.title if child.title != "" else child.path.get_file()
+	run.report = RunReport.from_run( child.path, title, run )
+	EditorInterface.inspect_object( run.report, "", true )
 
 
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
@@ -358,13 +309,6 @@ func open_report( run:Run ) -> RunReport:
 		var launch_name:String = CaseSession.launch_defs[ run.kind_id ].name
 		run.report.begin( _script_path, launch_name )
 	return run.report
-
-
-func _inspect_run( run:Run ) -> void:
-	if run.report == null:
-		var launch_name:String = CaseSession.launch_defs[ run.kind_id ].name
-		run.report = RunReport.from_run( _script_path, launch_name, run )
-	EditorInterface.inspect_object( run.report, "", true )
 
 
 func set_title( new_title:String ) -> void:
@@ -763,20 +707,6 @@ func _layout_sheet() -> void:
 	_laying_out = false
 
 
-func _on_sheet_scroll( value:float ) -> void:
-	_origin.position.x = -value
-
-
-func _on_run_wheel( event:InputEvent ) -> void:
-	if not _hbar.visible or not event is InputEventMouseButton:
-		return
-	var click:InputEventMouseButton = event
-	if click.button_index == MOUSE_BUTTON_WHEEL_UP:
-		_hbar.value -= 48.0
-	elif click.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-		_hbar.value += 48.0
-
-
 func _clear( box:Node ) -> void:
 	while box.get_child_count() > 0:
 		var child:Node = box.get_child( 0 )
@@ -860,44 +790,10 @@ func _child_cell( child:TR_Result ) -> Button:
 	return cell
 
 
-# A running launch cancels the open job. An idle one asks to run again.
-func _on_kind_run( kind_id:int ) -> void:
-	if _kind_running( kind_id ):
-		run_cancel.emit()
-		return
-
-	kind_run.emit( _script_path, kind_id )
-
-
-func _on_launch_input( event:InputEvent, kind_id:int ) -> void:
-	if not event is InputEventMouseButton:
-		return
-	var click:InputEventMouseButton = event
-	if not click.pressed or click.button_index != MOUSE_BUTTON_LEFT:
-		return
-	_open_launch( kind_id )
-
-
-# A run cell opens that run in the inspector.
-func _on_run_chosen( _kind_id:int, run:Run ) -> void:
-	if not Engine.is_editor_hint():
-		return
-
-	_inspect_run( run )
-
-
-# A child button opens that child's report.
-func _on_child_chosen( child:TR_Result ) -> void:
-	if not Engine.is_editor_hint():
-		return
-
-	var run:Run = Run.new()
-	run.take( child )
-	var logged:String = "\n".join( PackedStringArray( child.output ) )
-	run.output_text = logged
-	run.status = TR_Result.label( child.status, child.runcode, logged, child.phase_name() )
-	var title:String = child.title if child.title != "" else child.path.get_file()
-	run.report = RunReport.from_run( child.path, title, run )
+func _inspect_run( run:Run ) -> void:
+	if run.report == null:
+		var launch_name:String = CaseSession.launch_defs[ run.kind_id ].name
+		run.report = RunReport.from_run( _script_path, launch_name, run )
 	EditorInterface.inspect_object( run.report, "", true )
 
 

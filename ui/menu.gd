@@ -18,6 +18,9 @@ const StrategySession = preload("uid://yfn2jm4gvf36")
 const HostLaunch = preload( "uid://beiudomeovuew" )
 const ServiceScript = preload( "uid://dmaf85hvsuhon" )
 
+const _SCENE_DEBUG: int = 1
+const _SCENE_RELEASE: int = 2
+
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
@@ -49,8 +52,6 @@ var _context_popup: PopupMenu
 # Same lifetime as [_context_popup], for the scene submenu.
 var _scene_popup: PopupMenu
 
-const _SCENE_DEBUG: int = 1
-const _SCENE_RELEASE: int = 2
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
@@ -74,6 +75,12 @@ func _on_scene( id: int ) -> void:
 		var pid: int = HostLaunch.play_scene( debug, path )
 		if pid < 0:
 			push_error( "menu._on_scene: %s did not start" % path )
+
+
+func _on_editor_row( row: TR_Result ) -> void:
+	_store_editor_run( row.path, row )
+	CaseSession.report( row )
+	row.show()
 
 
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
@@ -219,12 +226,6 @@ func _run_editor( paths: PackedStringArray ) -> bool:
 	turn.arm()
 	await turn.idle
 	return _should_halt()
-
-
-func _on_editor_row( row: TR_Result ) -> void:
-	_store_editor_run( row.path, row )
-	CaseSession.report( row )
-	row.show()
 
 
 func _should_halt() -> bool:

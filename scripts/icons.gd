@@ -1,11 +1,26 @@
 @tool
 extends Resource
 
-## Named textures and the size cache.
+##[codeblock lang=text]
+##│ ___
+##│|_ _|__ ___ _ _  ___
+##│ | |/ _/ _ \ ' \(_-<
+##│|___\__\___/_||_/__/
+##╰──────────────────────
+##[/codeblock]Named textures and the size cache.
+##
 ## [member tex] is filled by res/icons.tres.
 ## Callers preload that resource. There is no class name.
+##[br]
+##[br][color=goldenrod]TODO[/color]: add a custom inspector
 
-# TODO add a custom inspector
+
+# ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
+# ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
+# ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
+# ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
+# ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
+func                        ________PROPERTIES_______              ()->void:pass
 
 ## Named textures. [code]res/icons.tres[/code] fills this when the resource loads.
 @export
@@ -14,6 +29,13 @@ var tex:Dictionary[StringName, Texture2D] = {}
 # First [method at_size] for a texture stores the resized copy here.
 var _sized_cache:Dictionary[String, Texture2D] = {}
 
+
+#         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
+#         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
+#         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
+#         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
+#         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
+func                        _________METHODS_________              ()->void:pass
 
 ## Texture from [member tex], or null if the key is missing.
 func get_tex( name:StringName ) -> Texture2D:

@@ -1,7 +1,13 @@
 @tool
 extends EditorInspectorPlugin
 
-## Custom inspector for the shared Test Runner options, and for each hook's options.
+##[codeblock lang=text]
+##│  ___       _        ___                      _
+##│ / _ \ _ __| |_ ___ |_ _|_ _  ____ __  ___ __| |_ ___ _ _
+##│| (_) | '_ \  _(_-<  | || ' \(_-< '_ \/ -_) _|  _/ _ \ '_|
+##│ \___/| .__/\__/__/ |___|_||_/__/ .__/\___\__|\__\___/_|
+##╰──────|_|───────────────────────|_|─────────────────────────
+##[/codeblock]Custom inspector for the shared Test Runner options, and for each hook's options.
 ##
 ## One plugin covers both. A hook resource opened on its own uses
 ## [method TR_HookOpts.property_editor]. The fold panel below the main
@@ -53,7 +59,13 @@ class LevelEditor extends EditorProperty:
 		_option.set_block_signals( false )
 
 
-## One hook's options. The heading stays when the body is folded.
+##[codeblock lang=text]
+##│ _  _          _     ___               _
+##│| || |___  ___| |__ | _ \__ _ _ _  ___| |
+##│| __ / _ \/ _ \ / / |  _/ _` | ' \/ -_) |
+##│|_||_\___/\___/_\_\ |_| \__,_|_||_\___|_|
+##╰───────────────────────────────────────────
+##[/codeblock]One hook's options. The heading stays when the body is folded.
 class HookPanel extends FoldableContainer:
 	func _init( script_path:String, cfg:TR_HookOpts ) -> void:
 		title = script_path.get_file().get_basename()

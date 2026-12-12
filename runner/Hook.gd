@@ -23,10 +23,6 @@ const CaseSession = preload("uid://blrcpfnrs606p")
 const Phase = CaseSession.Phase
 const Status = CaseSession.Status
 
-## [method pre] or [method post] has stored [member retcode].
-signal done( code:Error )
-
-
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
 # ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
@@ -42,6 +38,17 @@ var retcode:Error = OK
 
 # Owner that is not a case session.
 var _host:Object
+
+#            ███████ ██  ██████  ███    ██  █████  ██      ███████             #
+#            ██      ██ ██       ████   ██ ██   ██ ██      ██                  #
+#            ███████ ██ ██   ███ ██ ██  ██ ███████ ██      ███████             #
+#                 ██ ██ ██    ██ ██  ██ ██ ██   ██ ██           ██             #
+#            ███████ ██  ██████  ██   ████ ██   ██ ███████ ███████             #
+func                        _________SIGNALS_________              ()->void:pass
+
+## [method pre] or [method post] has stored [member retcode].
+signal done( code:Error )
+
 
 #       █████  ██████  ███████ ████████ ██████   █████   ██████ ████████       #
 #      ██   ██ ██   ██ ██         ██    ██   ██ ██   ██ ██         ██          #

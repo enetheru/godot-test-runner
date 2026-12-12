@@ -1,7 +1,13 @@
 @tool
 extends TR_Hook
 
-## Capture hook. The runner loads this script, calls [method pre] and [method post], and reads [member retcode].
+##[codeblock lang=text]
+##│ _____                    ___           _
+##│|_   _| _ __ _ __ _  _   / __|__ _ _ __| |_ _  _ _ _ ___
+##│  | || '_/ _` / _| || | | (__/ _` | '_ \  _| || | '_/ -_)
+##│  |_||_| \__,_\__|\_, |  \___\__,_| .__/\__|\_,_|_| \___|
+##╰──────────────────|__/────────────|_|──────────────────────
+##[/codeblock]Capture hook. The runner loads this script, calls [method pre] and [method post], and reads [member retcode].
 ##
 ## [method _pre] runs before setup. [method _post] runs after the procedure,
 ## including a timeout. Paths, the budget, and the phase times come from
@@ -106,12 +112,6 @@ var _handshake_open:bool = false
 # True while _pre or _post is waiting for the current server to leave.
 var _quiet_open:bool = false
 
-# Fired from the connect signal, or from the deadline when that signal does not come.
-signal _handshake_settled( ok:bool )
-
-# Fired when the server leaves, or from the deadline when it stays.
-signal _quiet_settled( dropped:bool )
-
 # Failure clock for the connect and quiet waits. A connect or a disconnect disarms it.
 # The node stays for the next case. Nothing frees it while a server is connected.
 var _deadline_timer:Timer
@@ -141,12 +141,6 @@ var _recording_closed:bool = false
 # Name-idle timer was started and paused before recording. Post only unpauses it.
 var _idle_ready:bool = false
 
-# Name-idle wait. One wake of the deadline, before the stop signal.
-signal _idle_settled
-
-# One slice of the reap wait. The process exiting ends the loop, not this signal.
-signal _reap_settled
-
 # Milliseconds when the Tracy server left. Zero until that is known.
 var _disconnect_msec:int = 0
 
@@ -155,6 +149,25 @@ var _procedure_end_msec:int = 0
 
 # True after the budget gap has been reported for this capture.
 var _gap_reported:bool = false
+
+#            ███████ ██  ██████  ███    ██  █████  ██      ███████             #
+#            ██      ██ ██       ████   ██ ██   ██ ██      ██                  #
+#            ███████ ██ ██   ███ ██ ██  ██ ███████ ██      ███████             #
+#                 ██ ██ ██    ██ ██  ██ ██ ██   ██ ██           ██             #
+#            ███████ ██  ██████  ██   ████ ██   ██ ███████ ███████             #
+func                        _________SIGNALS_________              ()->void:pass
+
+# Fired from the connect signal, or from the deadline when that signal does not come.
+signal _handshake_settled( ok:bool )
+
+# Fired when the server leaves, or from the deadline when it stays.
+signal _quiet_settled( dropped:bool )
+
+# Name-idle wait. One wake of the deadline, before the stop signal.
+signal _idle_settled
+
+# One slice of the reap wait. The process exiting ends the loop, not this signal.
+signal _reap_settled
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
@@ -205,12 +218,20 @@ func _on_server_disconnected() -> void:
 	_close_recording()
 
 
-#          ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████         #
-#         ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██              #
-#         ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████           #
-#         ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██              #
-#          ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████         #
-func                        ________OVERRIDE_________              ()->void:pass
+func _on_deadline_tick() -> void:
+	if not _deadline_fire.is_valid() \
+	or Time.get_ticks_msec() < _deadline_msec:
+		return
+
+	_fire_deadline()
+
+
+#      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
+#     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
+#     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
+#     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
+#      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
+func                        ________OVERRIDES________              ()->void:pass
 
 static func _hook_opts() -> GDScript:
 	return TracyOpts
@@ -731,6 +752,62 @@ func _message( text:String ) -> void:
 	_profiler.call( &'message', text )
 
 
+## The phase clock stores this when it cancels the open wait. Empty when this capture is not involved.
+func _clock_line() -> String:
+	# [method OS.kill] does not flush the trace. The phase clock uses it so the process cannot outlive the case.
+	var closed:int = _capture_pid
+	if closed < 0:
+		closed = _open_pid
+	if closed < 0:
+		closed = _prev_pid
+	if closed < 0 or not OS.is_process_running( closed ):
+		closed = -1
+	else:
+		var killed:Error = OS.kill( closed )
+		if killed != OK:
+			closed = -1
+		else:
+			# The process is gone before this returns. The profiler flag follows the socket,
+			# which the client thread drops after the kill. Do not return while it still says connected.
+			var deadline_msec:int = Time.get_ticks_msec() + 1000
+			while Engine.has_singleton( &'Profiler' ) and Profiler.is_server_connected():
+				if Time.get_ticks_msec() >= deadline_msec:
+					break
+				OS.delay_msec( 10 )
+	var server:bool = Engine.has_singleton( &'Profiler' ) and Profiler.is_server_connected()
+	var now_alive:bool = _prev_pid >= 0 and OS.is_process_running( _prev_pid )
+	var open_alive:bool = _open_pid >= 0 and OS.is_process_running( _open_pid )
+	if closed < 0 and _open_wait == "" and not server and not now_alive and not open_alive:
+		return ""
+
+	var left_s:float = 0.0
+	if _prev_launched_msec > 0 and _prev_window_sec > 0:
+		var end_msec:int = _prev_launched_msec + _prev_window_sec * 1000
+		var remain:int = end_msec - Time.get_ticks_msec()
+		if remain > 0:
+			left_s = float( remain ) / 1000.0
+
+	var wait:String = _open_wait
+	if wait == "":
+		wait = "none"
+	var text:String = "capture wait=%s server=%s prev=%d left_alive=%s now_alive=%s stop=%d window=%d left=%.1f disconnected=%s" % [
+		wait,
+		"yes" if server else "no",
+		_prev_pid,
+		"yes" if _prev_left_alive else "no",
+		"yes" if now_alive else "no",
+		_prev_stop,
+		_prev_window_sec,
+		left_s,
+		"yes" if _prev_disconnected else "no",
+	]
+	if _open_pid >= 0 and _open_pid != _prev_pid:
+		text += " open=%d open_alive=%s" % [ _open_pid, "yes" if open_alive else "no" ]
+	if closed >= 0:
+		text += " closed=%d" % closed
+	return text
+
+
 ## Capture text and the trace path for the result inspector. Empty when this hook did not capture.
 func _section() -> Dictionary:
 	if _trace_path.is_empty() and _capture_output == "":
@@ -741,6 +818,29 @@ func _section() -> Dictionary:
 		&"text": _capture_output,
 		&"trace": _trace_path,
 	}
+
+
+#         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
+#         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
+#         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
+#         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
+#         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
+func                        _________METHODS_________              ()->void:pass
+
+## Capture executable, Python, and both crop scripts all resolve to files.
+## [param source] is the resource already in hand. The inspector passes the edited object.
+static func is_configured( source:Object = null ) -> bool:
+	var configured:TracyOpts = source as TracyOpts
+	var capture:String = ""
+	var python:String = ""
+	var scripts:String = ""
+	if configured != null:
+		capture = configured.capture_exe
+		python = configured.python_exe
+		scripts = configured.capture_scripts
+	return not _saved_or_env( capture, "TRACY_CAPTURE", false ).is_empty() \
+		and not _saved_or_env( python, "TRACY_PYTHON", false ).is_empty() \
+		and not _saved_or_env( scripts, "TRACY_SCRIPTS", true ).is_empty()
 
 
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
@@ -800,62 +900,6 @@ func _seal_handoff() -> void:
 	_prev_window_sec = _window_sec
 	var connected:bool = Engine.has_singleton( &'Profiler' ) and Profiler.is_server_connected()
 	_prev_disconnected = not connected
-
-
-## The phase clock stores this when it cancels the open wait. Empty when this capture is not involved.
-func _clock_line() -> String:
-	# [method OS.kill] does not flush the trace. The phase clock uses it so the process cannot outlive the case.
-	var closed:int = _capture_pid
-	if closed < 0:
-		closed = _open_pid
-	if closed < 0:
-		closed = _prev_pid
-	if closed < 0 or not OS.is_process_running( closed ):
-		closed = -1
-	else:
-		var killed:Error = OS.kill( closed )
-		if killed != OK:
-			closed = -1
-		else:
-			# The process is gone before this returns. The profiler flag follows the socket,
-			# which the client thread drops after the kill. Do not return while it still says connected.
-			var deadline_msec:int = Time.get_ticks_msec() + 1000
-			while Engine.has_singleton( &'Profiler' ) and Profiler.is_server_connected():
-				if Time.get_ticks_msec() >= deadline_msec:
-					break
-				OS.delay_msec( 10 )
-	var server:bool = Engine.has_singleton( &'Profiler' ) and Profiler.is_server_connected()
-	var now_alive:bool = _prev_pid >= 0 and OS.is_process_running( _prev_pid )
-	var open_alive:bool = _open_pid >= 0 and OS.is_process_running( _open_pid )
-	if closed < 0 and _open_wait == "" and not server and not now_alive and not open_alive:
-		return ""
-
-	var left_s:float = 0.0
-	if _prev_launched_msec > 0 and _prev_window_sec > 0:
-		var end_msec:int = _prev_launched_msec + _prev_window_sec * 1000
-		var remain:int = end_msec - Time.get_ticks_msec()
-		if remain > 0:
-			left_s = float( remain ) / 1000.0
-
-	var wait:String = _open_wait
-	if wait == "":
-		wait = "none"
-	var text:String = "capture wait=%s server=%s prev=%d left_alive=%s now_alive=%s stop=%d window=%d left=%.1f disconnected=%s" % [
-		wait,
-		"yes" if server else "no",
-		_prev_pid,
-		"yes" if _prev_left_alive else "no",
-		"yes" if now_alive else "no",
-		_prev_stop,
-		_prev_window_sec,
-		left_s,
-		"yes" if _prev_disconnected else "no",
-	]
-	if _open_pid >= 0 and _open_pid != _prev_pid:
-		text += " open=%d open_alive=%s" % [ _open_pid, "yes" if open_alive else "no" ]
-	if closed >= 0:
-		text += " closed=%d" % closed
-	return text
 
 
 ## Put [param why] and the capture text on the case. The result line prints both.
@@ -1005,14 +1049,6 @@ func _fire_deadline() -> void:
 	_drop_iterated()
 	if fire.is_valid():
 		fire.call()
-
-
-func _on_deadline_tick() -> void:
-	if not _deadline_fire.is_valid() \
-	or Time.get_ticks_msec() < _deadline_msec:
-		return
-
-	_fire_deadline()
 
 
 ## Stop the deadline. The node stays for the next case.
@@ -1415,22 +1451,6 @@ func                        __Tools__________________              ()->void:pass
 # │  | |/ _ \/ _ \ (_-<
 # │  |_|\___/\___/_/__/
 # ╰─────────────────────
-
-## Capture executable, Python, and both crop scripts all resolve to files.
-## [param source] is the resource already in hand. The inspector passes the edited object.
-static func is_configured( source:Object = null ) -> bool:
-	var configured:TracyOpts = source as TracyOpts
-	var capture:String = ""
-	var python:String = ""
-	var scripts:String = ""
-	if configured != null:
-		capture = configured.capture_exe
-		python = configured.python_exe
-		scripts = configured.capture_scripts
-	return not _saved_or_env( capture, "TRACY_CAPTURE", false ).is_empty() \
-		and not _saved_or_env( python, "TRACY_PYTHON", false ).is_empty() \
-		and not _saved_or_env( scripts, "TRACY_SCRIPTS", true ).is_empty()
-
 
 ## A non-empty [param configured] path does not fall through to [param env_name].
 ## [method OS.execute] starts the path itself. A bare name on PATH is not enough.

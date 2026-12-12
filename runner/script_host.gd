@@ -1,9 +1,19 @@
 extends MainLoop
 
-## Script host. Point `-s` here, and pass case paths after `--`.
+##[codeblock lang=text]
+##│ ___         _      _   _  _        _
+##│/ __| __ _ _(_)_ __| |_| || |___ __| |_
+##│\__ \/ _| '_| | '_ \  _| __ / _ (_-<  _|
+##│|___/\__|_| |_| .__/\__|_||_\___/__/\__|
+##╰──────────────|_|─────────────────────────
+##[/codeblock]Script host. Point `-s` here, and pass case paths after `--`.
+##
+## Description.
+##[br][br]
+## More detail…
 ##
 ## This process has a loop and no scene tree. A case whose
-## [method TR_Case.features] mask includes [code]NEEDS_TREE[/code]
+## [method TR_Case._features] mask includes [code]NEEDS_TREE[/code]
 ## is refused before its body starts.
 ##
 ## [signal iterated] fires at the start of each later turn, after the
@@ -11,10 +21,6 @@ extends MainLoop
 
 const CaseSession = preload( "uid://blrcpfnrs606p" )
 const StrategySession = preload("uid://yfn2jm4gvf36")
-
-
-## Fired once per main-loop turn after the first. Capture awaits this.
-signal iterated
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -38,6 +44,17 @@ var _started: bool = false
 
 # True after the last path has been reported.
 var _quit: bool = false
+
+
+#            ███████ ██  ██████  ███    ██  █████  ██      ███████             #
+#            ██      ██ ██       ████   ██ ██   ██ ██      ██                  #
+#            ███████ ██ ██   ███ ██ ██  ██ ███████ ██      ███████             #
+#                 ██ ██ ██    ██ ██  ██ ██ ██   ██ ██           ██             #
+#            ███████ ██  ██████  ██   ████ ██   ██ ███████ ███████             #
+func                        _________SIGNALS_________              ()->void:pass
+
+## Fired once per main-loop turn after the first. Capture awaits this.
+signal iterated
 
 
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
@@ -71,6 +88,13 @@ func _process( _delta: float ) -> bool:
 	iterated.emit()
 	return _quit
 
+
+#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+func                        ________INTERNAL_________              ()->void:pass
 
 func _arm_turn() -> void:
 	_turn = StrategySession.Turn.new()

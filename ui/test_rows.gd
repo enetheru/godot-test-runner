@@ -1,7 +1,13 @@
 @tool
 extends RefCounted
 
-## Rows the test list keeps for one run.
+##[codeblock lang=text]
+##│ _____       _   ___
+##│|_   _|__ __| |_| _ \_____ __ _____
+##│  | |/ -_|_-<  _|   / _ \ V  V (_-<
+##│  |_|\___/__/\__|_|_\___/\_/\_//__/
+##╰─────────────────────────────────────
+##[/codeblock]Rows the test list keeps for one run.
 ##
 ## [code]TestDef[/code] is a folder. [code]TestResult[/code] is the latest
 ## run of one file, shown in an [InfoBox].
@@ -42,6 +48,7 @@ class TestResult extends RefCounted:
 	## OK, FAILED, or TIMEOUT. Empty until the run returns.
 	var status:Status = Status.UNKNOWN
 	var output:Array
+
 
 	func _to_string() -> String:
 		return JSON.stringify( {

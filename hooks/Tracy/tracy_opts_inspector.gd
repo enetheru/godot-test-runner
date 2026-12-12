@@ -1,7 +1,14 @@
 @tool
 extends RefCounted
 
-## Controls for the Tracy options resource.
+##[codeblock lang=text]
+##│ _____                 ___                      _
+##│|_   _| _ __ _ __ _  _|_ _|_ _  ____ __  ___ __| |_ ___ _ _
+##│  | || '_/ _` / _| || || || ' \(_-< '_ \/ -_) _|  _/ _ \ '_|
+##│  |_||_| \__,_\__|\_, |___|_||_/__/ .__/\___\__|\__\___/_|
+##╰──────────────────|__/────────────|_|─────────────────────────
+##[/codeblock]Controls for the Tracy options resource.
+##
 ## [method TR_HookOpts.property_editor] loads this from the same folder as
 ## [code]tracy_opts.gd[/code], and only in the editor.
 
@@ -12,14 +19,13 @@ const _LOCKED_TIP:String = "Set the Tracy capture executable, Python, and crop s
 const _NO_PROFILER_TIP:String = "This editor has no Profiler, so Tracy capture is unavailable."
 
 
-static func for_property( prop_name:String ) -> EditorProperty:
-	if prop_name == "enabled":
-		return Enabled.new()
-	if prop_name == "pad_s":
-		return Pad.new()
-	return null
-
-
+##[codeblock lang=text]
+##│ ___           _    _        _
+##│| __|_ _  __ _| |__| |___ __| |
+##│| _|| ' \/ _` | '_ \ / -_) _` |
+##│|___|_||_\__,_|_.__/_\___\__,_|
+##╰─────────────────────────────────
+##[/codeblock]Check box for the enabled flag.
 class Enabled extends EditorProperty:
 	# Switch. _init builds it.
 	var _check:CheckButton
@@ -85,6 +91,13 @@ class Enabled extends EditorProperty:
 		_check.set_pressed_no_signal( false )
 
 
+##[codeblock lang=text]
+##│ ___         _
+##│| _ \__ _ __| |
+##│|  _/ _` / _` |
+##│|_| \__,_\__,_|
+##╰─────────────────
+##[/codeblock]Slider for the capture pad, in seconds.
 class Pad extends EditorProperty:
 	# Pad slider. _init builds it.
 	var _slider:EditorSpinSlider
@@ -155,3 +168,18 @@ class Pad extends EditorProperty:
 		_slider.read_only = not capture_ready
 		_slider.tooltip_text = _READY_TIP if capture_ready else _LOCKED_TIP
 		_slider.set_value_no_signal( pad )
+
+
+#         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
+#         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
+#         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
+#         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
+#         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
+func                        _________METHODS_________              ()->void:pass
+
+static func for_property( prop_name:String ) -> EditorProperty:
+	if prop_name == "enabled":
+		return Enabled.new()
+	if prop_name == "pad_s":
+		return Pad.new()
+	return null

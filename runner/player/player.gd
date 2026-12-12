@@ -1,12 +1,29 @@
 extends Node
 
-## Play host. Run this scene and pass case paths after `--`.
+##[codeblock lang=text]
+##│ ___ _
+##│| _ \ |__ _ _  _ ___ _ _
+##│|  _/ / _` | || / -_) '_|
+##│|_| |_\__,_|\_, \___|_|
+##╰────────────|__/───────────
+##[/codeblock]Play host. Run this scene and pass case paths after `--`.
 ##
+## Description.
+##[br][br]
+## More detail…
+
 ## The tree is the game tree. Hint follows the executable, so an editor
 ## binary playing this scene reports hint false.
 
 const CaseSession = preload( "uid://blrcpfnrs606p" )
 const StrategySession = preload("uid://yfn2jm4gvf36")
+
+# ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
+# ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
+# ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
+# ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
+# ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
+func                        ________PROPERTIES_______              ()->void:pass
 
 # Kept until [signal StrategySession.Turn.idle]. A local would free it.
 var _turn: StrategySession.Turn

@@ -67,8 +67,6 @@ const S:String = "https://github.com/enetheru/godot-script-settings"
 const U:String = "https://raw.githubusercontent.com/enetheru/godot-script-settings/main/version.json"
 const VERSION_CHECK_ENABLED:bool = true
 
-static var online_version:Dictionary
-
 ## [enum PropertyHint] value to its global constant name.
 ## This build keeps global enums off ClassDB.
 const _HINT_NAMES:Dictionary = {
@@ -160,6 +158,8 @@ const _USAGE_BITS:Dictionary = {
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
 
+static var online_version:Dictionary
+
 # ProjectSettings path prefix (e.g. my-addon-name/).
 var _prefix:String
 
@@ -178,7 +178,12 @@ var _pushing:bool = false
 # TODO: per-setting callables when a setting changes.
 #var setting_func_map:Dictionary = {}
 
-# == SIGNALS ==
+#            ███████ ██  ██████  ███    ██  █████  ██      ███████             #
+#            ██      ██ ██       ████   ██ ██   ██ ██      ██                  #
+#            ███████ ██ ██   ███ ██ ██  ██ ███████ ██      ███████             #
+#                 ██ ██ ██    ██ ██  ██ ██ ██   ██ ██           ██             #
+#            ███████ ██  ██████  ██   ████ ██   ██ ███████ ███████             #
+func                        _________SIGNALS_________              ()->void:pass
 
 ## Emitted when a mapped ProjectSettings key changes ([param setting_name], [param value]).
 signal settings_changed( setting_name:StringName, value:Variant )
@@ -214,6 +219,7 @@ func                        ________OVERRIDES________              ()->void:pass
 
 static func _static_init() -> void:
 	if VERSION_CHECK_ENABLED and online_version.is_empty():
+		@warning_ignore("missing_await")
 		version_check()
 
 
@@ -461,39 +467,6 @@ func validate_settings() -> void:
 				% [ prop_name, str(prop_val), str(res_val) ] )
 
 
-#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
-#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
-#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
-#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
-#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
-func                        ________INTERNAL_________              ()->void:pass
-
-# signal helper method so i dont have to ignore outputs.
-func _connect_signal(
-			sig: Signal, cb: Callable, flags: int = 0,
-			ctx: String = "" ) -> void:
-	# FIXME, its a little more nuanced than this, check the CONNECT flags.
-	# we should be connecting when refcounted?
-	if sig.is_connected( cb ):
-		return
-	var err: int = sig.connect( cb, flags )
-	if err != OK:
-		push_error("Settings: connect failed (%s): code %d" % [ctx, err])
-
-
-# signal helper method so i dont ahave to repeat so much boilerplate.
-func _disconnect_signal( sig: Signal, cb: Callable ) -> void:
-	if sig.is_connected( cb ):
-		sig.disconnect( cb )
-
-
-#                 ███████ ████████  █████  ████████ ██  ██████                 #
-#                 ██         ██    ██   ██    ██    ██ ██                      #
-#                 ███████    ██    ███████    ██    ██ ██                      #
-#                      ██    ██    ██   ██    ██    ██ ██                      #
-#                 ███████    ██    ██   ██    ██    ██  ██████                 #
-func                        __________STATIC_________              ()->void:pass
-
 ## Scan project [code]addons[/code] for [code]plugin.cfg[/code] entries.[br]
 ## Each dict: [code]path[/code], [code]config[/code], [code]enabled[/code].[br]
 ##[br][color=yellow_green]NOTE[/color]: Uses engine project-root path form
@@ -614,3 +587,29 @@ static func version_check() -> void:
 		print_rich(
 				"[color=yellow][url=%s]Settings update available: %s → %s[/url][/color]"
 				% [ S, V, online_version.version ] )
+
+
+#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+func                        ________INTERNAL_________              ()->void:pass
+
+# signal helper method so i dont have to ignore outputs.
+func _connect_signal(
+			sig: Signal, cb: Callable, flags: int = 0,
+			ctx: String = "" ) -> void:
+	# FIXME, its a little more nuanced than this, check the CONNECT flags.
+	# we should be connecting when refcounted?
+	if sig.is_connected( cb ):
+		return
+	var err: int = sig.connect( cb, flags )
+	if err != OK:
+		push_error("Settings: connect failed (%s): code %d" % [ctx, err])
+
+
+# signal helper method so i dont ahave to repeat so much boilerplate.
+func _disconnect_signal( sig: Signal, cb: Callable ) -> void:
+	if sig.is_connected( cb ):
+		sig.disconnect( cb )

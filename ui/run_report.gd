@@ -2,6 +2,14 @@
 class_name RunReport
 extends Resource
 
+
+# ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
+# ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
+# ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
+# ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
+# ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
+func                        ________PROPERTIES_______              ()->void:pass
+
 ## Case script this run belongs to.
 @export var case_path:String = ""
 
@@ -21,6 +29,13 @@ extends Resource
 var entries:Array = []
 
 
+#      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
+#     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
+#     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
+#     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
+#      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
+func                        ________OVERRIDES________              ()->void:pass
+
 func _hide_script_from_inspector() -> bool:
 	return true
 
@@ -28,6 +43,13 @@ func _hide_script_from_inspector() -> bool:
 func _hide_metadata_from_inspector() -> bool:
 	return true
 
+
+#         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
+#         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
+#         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
+#         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
+#         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
+func                        _________METHODS_________              ()->void:pass
 
 ## Build the timeline from one stored run. Phases come first. Hook blocks follow, in the order they were recorded.
 static func from_run( script_path:String, launch_name:String, run:Object ) -> RunReport:
@@ -126,17 +148,24 @@ func fill( status_word:String, log_text:String, phase_rows:Array, blocks:Array, 
 	notify_property_list_changed()
 
 
-func _name_for( word:String ) -> void:
-	resource_name = launch
-	if word != "":
-		resource_name = "%s %s" % [ launch, word ]
-
-
 ## Entries sorted by [code]time[/code]. Equal times keep the order they were added.
 func time_order() -> Array:
 	var rows:Array = entries.duplicate()
 	rows.sort_custom( _earlier )
 	return rows
+
+
+#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+func                        ________INTERNAL_________              ()->void:pass
+
+func _name_for( word:String ) -> void:
+	resource_name = launch
+	if word != "":
+		resource_name = "%s %s" % [ launch, word ]
 
 
 static func _earlier( a:Variant, b:Variant ) -> bool:

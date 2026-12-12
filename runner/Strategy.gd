@@ -2,7 +2,14 @@
 class_name TR_Strategy
 extends RefCounted
 
-## A schedule of children. It does not extend [TR_Case].
+##[codeblock lang=text]
+##│ ___ _            _
+##│/ __| |_ _ _ __ _| |_ ___ __ _ _  _
+##│\__ \  _| '_/ _` |  _/ -_) _` | || |
+##│|___/\__|_| \__,_|\__\___\__, |\_, |
+##│                         |___/ |__/
+##╰──────────────────────────────────────
+##[/codeblock]A schedule of children. It does not extend [TR_Case].
 ##
 ## [method _children] names what a run walks. A child is a dictionary.
 ## [code]path[/code] is a case script, a strategy script, or a folder.
@@ -18,11 +25,12 @@ const CaseSession = preload("uid://blrcpfnrs606p")
 const Status = CaseSession.Status
 
 
-## Bits from [enum TR_Case.Flags]. A subclass replaces the whole mask.
-## The base mask is empty, so every host can run the strategy.
-static func features() -> int:
-	return 0
-
+#       █████  ██████  ███████ ████████ ██████   █████   ██████ ████████       #
+#      ██   ██ ██   ██ ██         ██    ██   ██ ██   ██ ██         ██          #
+#      ███████ ██████  ███████    ██    ██████  ███████ ██         ██          #
+#      ██   ██ ██   ██      ██    ██    ██   ██ ██   ██ ██         ██          #
+#      ██   ██ ██████  ███████    ██    ██   ██ ██   ██  ██████    ██          #
+func                        ________ABSTRACT_________              ()->void:pass
 
 @abstract
 func _title() -> String
@@ -34,6 +42,19 @@ func _description() -> String
 
 @abstract
 func _children() -> Array[Dictionary]
+
+
+#            ██    ██ ██ ██████  ████████ ██    ██  █████  ██                  #
+#            ██    ██ ██ ██   ██    ██    ██    ██ ██   ██ ██                  #
+#            ██    ██ ██ ██████     ██    ██    ██ ███████ ██                  #
+#             ██  ██  ██ ██   ██    ██    ██    ██ ██   ██ ██                  #
+#              ████   ██ ██   ██    ██     ██████  ██   ██ ███████             #
+func                        _________VIRTUAL_________              ()->void:pass
+
+## Bits from [enum TR_Case.Flags]. A subclass replaces the whole mask.
+## The base mask is empty, so every host can run the strategy.
+static func _features() -> int:
+	return 0
 
 
 ## True when [param got] is the [enum Status] this child was built to produce.

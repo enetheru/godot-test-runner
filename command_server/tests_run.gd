@@ -1,6 +1,18 @@
 @tool
 extends CommandServerTool
 
+##[codeblock lang=text]
+##│ _____       _        ___
+##│|_   _|__ __| |_ ___ | _ \_  _ _ _
+##│  | |/ -_|_-<  _(_-< |   / || | ' \
+##│  |_|\___/__/\__/__/ |_|_\\_,_|_||_|
+##╰──────────────────────────────────────
+##[/codeblock]Privileged: confirm dialog then the service runs the case scripts.
+##
+## Description.
+##[br][br]
+## More detail…
+
 # Privileged: confirm dialog then the service runs the case scripts.
 # Default sequential; [code]parallel[/code] matches TestRunner UI (launch all,
 # no await between suites). Do NOT await here — bare RefCounted coroutines are
@@ -14,6 +26,13 @@ const Service = preload( "../runner/service.gd" )
 const _ConfirmScene = preload( "../../enetheru.command-server/ui/confirm.tscn" )
 const _ConfirmScript = preload( "../../enetheru.command-server/ui/confirm.gd" )
 
+
+#      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
+#     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
+#     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
+#     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
+#      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
+func                        ________OVERRIDES________              ()->void:pass
 
 func get_command_name() -> String:
 	return "TESTS_RUN"
@@ -103,6 +122,13 @@ func begin_execute(
 				on_done.call( result_from_text( reply ) )
 	)
 
+
+#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+func                        ________INTERNAL_________              ()->void:pass
 
 func _begin( args:String, context:Dictionary, on_done:Callable ) -> void:
 	var parsed:Dictionary = arguments_from_line( args, "" )

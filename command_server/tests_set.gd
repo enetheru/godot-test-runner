@@ -5,6 +5,14 @@ const Common = preload( "uid://byjo8kv2agqny" )
 const Log = preload( "uid://br7jtx5cntuan" )
 
 
+#      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
+#     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
+#     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
+#     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
+#      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
+func                        ________OVERRIDES________              ()->void:pass
+
+
 func get_command_name() -> String:
 	return "TESTS_SET"
 
@@ -46,6 +54,14 @@ func arguments_from_line( line:String, _tail:String ) -> Dictionary:
 	if not parsed.get( &"lvl_set", false ):
 		return { &"error": "ERROR: Usage: " + get_usage() }
 	return { &"level": parsed.get( &"lvl", -1 ) }
+
+
+#         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
+#         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
+#         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
+#         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
+#         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
+func                        _________METHODS_________              ()->void:pass
 
 
 func execute( arguments:Dictionary, _context:Dictionary ) -> Dictionary:

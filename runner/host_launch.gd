@@ -1,7 +1,13 @@
 @tool
 extends RefCounted
 
-## Start one play or headless batch.
+##[codeblock lang=text]
+##│ _  _        _   _                      _
+##│| || |___ __| |_| |   __ _ _  _ _ _  __| |_
+##│| __ / _ (_-<  _| |__/ _` | || | ' \/ _| ' \
+##│|_||_\___/__/\__|____\__,_|\_,_|_||_\__|_||_|
+##╰───────────────────────────────────────────────
+##[/codeblock]Start one play or headless batch.
 ##
 ## Play Editor starts this executable on the player scene. A template row launches
 ## the configured binary with the reused pack. Either player starts with
@@ -19,6 +25,13 @@ const PLAYER_SCENE: String = "res://addons/enetheru.test-runner/runner/player/pl
 const SCRIPT_HOST: String = "res://addons/enetheru.test-runner/runner/script_host.gd"
 const _PIPE_READ: int = 4096
 
+
+#         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
+#         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
+#         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
+#         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
+#         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
+func                        _________METHODS_________              ()->void:pass
 
 ## Start the host for [param id].
 ## [param should_stop] is checked between frames of a template or headless child.
@@ -38,6 +51,68 @@ static func start(
 	OS.unset_environment( CaseSession.REPORT_ENV )
 	return outcome
 
+
+## Start [param scene_path] in the template binary and leave that process running.
+## [code]--scene[/code] is accepted because this binary was built with path overrides.
+## [code]-1[/code] when the binary is missing.
+static func play_scene( debug: bool, scene_path: String ) -> int:
+	var opts: TR_Opts = TR_Opts.shared() as TR_Opts
+	var which: String = "template_debug" if debug else "template_release"
+	var exe: String = opts.template_debug if debug else opts.template_release
+	if exe == "" or not FileAccess.file_exists( exe ):
+		printerr( "Set %s" % which )
+		return -1
+
+	var project: String = ProjectSettings.globalize_path( "res://" )
+	var args := PackedStringArray( [ "--path", project, "--scene", scene_path ] )
+	return OS.create_process( exe, args )
+
+
+## Walk [param paths] one launch batch at a time.
+## [param start_batch] receives the launch id and one batch, and returns whether it started.
+## [param on_batch] is awaited with the id and the paths whose results are ready.
+## [param should_stop] is checked between batches. True ends the walk and this returns true.
+static func walk( id: int, paths: PackedStringArray, start_batch: Callable, on_batch: Callable, should_stop: Callable ) -> bool:
+	var runnable: PackedStringArray = CaseSession.launch_paths( id, paths )
+	var queue: Array[PackedStringArray] = CaseSession.launch_batches( runnable )
+	var index: int = 0
+	while index < queue.size():
+		if _halted( should_stop ):
+			return true
+
+		var batch: PackedStringArray = queue[ index ]
+		index += 1
+		var started: bool = await _started( start_batch, id, batch )
+		if _halted( should_stop ):
+			if on_batch.is_valid():
+				await on_batch.call( id, batch )
+			return true
+
+		var missing: PackedStringArray = PackedStringArray()
+		if started and batch.size() > 1:
+			missing = CaseSession.unreported( batch )
+
+		var peel: bool = not missing.is_empty()
+		if on_batch.is_valid():
+			if peel:
+				var reported: PackedStringArray = _without( batch, missing )
+				if not reported.is_empty():
+					await on_batch.call( id, reported )
+			else:
+				await on_batch.call( id, batch )
+
+		if peel:
+			_requeue( queue, index, missing )
+
+	return false
+
+
+#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+func                        ________INTERNAL_________              ()->void:pass
 
 static func _start_host(
 		id: int,
@@ -143,22 +218,6 @@ static func _template(
 		args.append( path )
 
 	return await _await_process( exe, PackedStringArray( args ), output, should_stop, on_row, on_text )
-
-
-## Start [param scene_path] in the template binary and leave that process running.
-## [code]--scene[/code] is accepted because this binary was built with path overrides.
-## [code]-1[/code] when the binary is missing.
-static func play_scene( debug: bool, scene_path: String ) -> int:
-	var opts: TR_Opts = TR_Opts.shared() as TR_Opts
-	var which: String = "template_debug" if debug else "template_release"
-	var exe: String = opts.template_debug if debug else opts.template_release
-	if exe == "" or not FileAccess.file_exists( exe ):
-		printerr( "Set %s" % which )
-		return -1
-
-	var project: String = ProjectSettings.globalize_path( "res://" )
-	var args := PackedStringArray( [ "--path", project, "--scene", scene_path ] )
-	return OS.create_process( exe, args )
 
 
 ## Exit code of the script host.
@@ -290,45 +349,6 @@ static func _close_pipe( pipe: FileAccess ) -> void:
 
 static func _mark_project() -> void:
 	OS.set_environment( CaseSession.PROJECT_ENV, ProjectSettings.globalize_path( "res://" ) )
-
-
-## Walk [param paths] one launch batch at a time.
-## [param start_batch] receives the launch id and one batch, and returns whether it started.
-## [param on_batch] is awaited with the id and the paths whose results are ready.
-## [param should_stop] is checked between batches. True ends the walk and this returns true.
-static func walk( id: int, paths: PackedStringArray, start_batch: Callable, on_batch: Callable, should_stop: Callable ) -> bool:
-	var runnable: PackedStringArray = CaseSession.launch_paths( id, paths )
-	var queue: Array[PackedStringArray] = CaseSession.launch_batches( runnable )
-	var index: int = 0
-	while index < queue.size():
-		if _halted( should_stop ):
-			return true
-
-		var batch: PackedStringArray = queue[ index ]
-		index += 1
-		var started: bool = await _started( start_batch, id, batch )
-		if _halted( should_stop ):
-			if on_batch.is_valid():
-				await on_batch.call( id, batch )
-			return true
-
-		var missing: PackedStringArray = PackedStringArray()
-		if started and batch.size() > 1:
-			missing = CaseSession.unreported( batch )
-
-		var peel: bool = not missing.is_empty()
-		if on_batch.is_valid():
-			if peel:
-				var reported: PackedStringArray = _without( batch, missing )
-				if not reported.is_empty():
-					await on_batch.call( id, reported )
-			else:
-				await on_batch.call( id, batch )
-
-		if peel:
-			_requeue( queue, index, missing )
-
-	return false
 
 
 static func _started( start_batch: Callable, id: int, batch: PackedStringArray ) -> bool:

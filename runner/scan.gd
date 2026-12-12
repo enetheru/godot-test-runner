@@ -1,7 +1,13 @@
 @tool
 extends RefCounted
 
-## Folder walk. The service caches the result and the panel reads that cache.
+##[codeblock lang=text]
+##│ ___
+##│/ __| __ __ _ _ _
+##│\__ \/ _/ _` | ' \
+##│|___/\__\__,_|_||_|
+##╰─────────────────────
+##[/codeblock]Folder walk. The service caches the result and the panel reads that cache.
 ##
 ## Each dictionary has [code]name[/code], [code]folder_path[/code],
 ## [code]test_scripts[/code], and [code]children[/code]. A folder with no
@@ -23,12 +29,12 @@ func                        ________PROPERTIES_______              ()->void:pass
 static var _accept_file:Callable = func(_fd:Variant,_fn:Variant)->bool:return true
 
 
-#                 ███████ ████████  █████  ████████ ██  ██████                 #
-#                 ██         ██    ██   ██    ██    ██ ██                      #
-#                 ███████    ██    ███████    ██    ██ ██                      #
-#                      ██    ██    ██   ██    ██    ██ ██                      #
-#                 ███████    ██    ██   ██    ██    ██  ██████                 #
-func                        __________STATIC_________              ()->void:pass
+#         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
+#         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
+#         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
+#         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
+#         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
+func                        _________METHODS_________              ()->void:pass
 
 ## Nested folder dictionaries under [param test_path].
 static func collect_test_tree(

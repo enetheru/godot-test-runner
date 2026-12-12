@@ -1,7 +1,17 @@
 @tool
 extends RefCounted
 
-## Shared helpers for TESTS_* Command Server handlers.
+##[codeblock lang=text]
+##│ _____       _         ___
+##│|_   _|__ __| |_ ___  / __|___ _ __  _ __  ___ _ _
+##│  | |/ -_|_-<  _(_-< | (__/ _ \ '  \| '  \/ _ \ ' \
+##│  |_|\___/__/\__/__/  \___\___/_|_|_|_|_|_\___/_||_|
+##╰──────────────────────────────────────────────────────
+##[/codeblock]Shared helpers for TESTS_* Command Server handlers.
+##
+## Description.
+##[br][br]
+## More detail…
 
 const Log = preload( "uid://br7jtx5cntuan" )
 const Plugin = preload( "../plugin.gd" )
@@ -9,6 +19,13 @@ const Service = preload( "../runner/service.gd" )
 
 const SERVICE_MISSING := "ERROR: TestRunner service not available (enable enetheru.test-runner)"
 
+
+#         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
+#         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
+#         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
+#         ██  ██  ██ ██         ██    ██   ██ ██    ██ ██   ██      ██         #
+#         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
+func                        _________METHODS_________              ()->void:pass
 
 static func find_test_runner_plugin() -> Plugin:
 	if not Engine.is_editor_hint():
@@ -20,24 +37,6 @@ static func find_test_runner_plugin() -> Plugin:
 	if not is_instance_valid( tree ):
 		return null
 	return _find_plugin( tree.root )
-
-
-static func _find_plugin( n:Node ) -> Plugin:
-	var scr:Script = n.get_script()
-	if scr == Plugin:
-		return n as Plugin
-	if is_instance_valid( scr ):
-		var path:String = scr.resource_path
-		if path.ends_with( "enetheru.test-runner/plugin.gd" ) \
-		or path.ends_with( "test-runner/plugin.gd" ):
-			return n as Plugin
-
-	for c:Node in n.get_children():
-		var found:Plugin = _find_plugin( c )
-		if is_instance_valid( found ):
-			return found
-
-	return null
 
 
 static func get_service() -> Service:
@@ -129,3 +128,28 @@ static func parse_flags( args:String ) -> Dictionary:
 		&"play": play,
 		&"play_set": play_set,
 	}
+
+
+#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+func                        ________INTERNAL_________              ()->void:pass
+
+static func _find_plugin( n:Node ) -> Plugin:
+	var scr:Script = n.get_script()
+	if scr == Plugin:
+		return n as Plugin
+	if is_instance_valid( scr ):
+		var path:String = scr.resource_path
+		if path.ends_with( "enetheru.test-runner/plugin.gd" ) \
+		or path.ends_with( "test-runner/plugin.gd" ):
+			return n as Plugin
+
+	for c:Node in n.get_children():
+		var found:Plugin = _find_plugin( c )
+		if is_instance_valid( found ):
+			return found
+
+	return null

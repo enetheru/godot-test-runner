@@ -1,7 +1,18 @@
 @tool
 extends Node
 
-## Runs one batch for the test runner service.
+##[codeblock lang=text]
+##│ ___       _      _
+##│| _ ) __ _| |_ __| |_
+##│| _ \/ _` |  _/ _| ' \
+##│|___/\__,_|\__\__|_||_|
+##╰─────────────────────────
+##[/codeblock]Runs one batch for the test runner service.
+##
+## Description.
+##[br][br]
+## More detail…
+
 ## Sequential by default. Parallel launches every script without awaiting the previous.
 
 const CaseSession = preload("uid://blrcpfnrs606p")

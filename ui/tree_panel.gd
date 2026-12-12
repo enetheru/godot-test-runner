@@ -283,18 +283,6 @@ func _on_run_kind_index_pressed( index:int ) -> void:
 	_tree.set_filter( TestTree.FILTER_KINDS, _checked_run_ids() )
 	_apply_run_button()
 
-
-# The host menu is the options resource. The next editor open reads it back.
-func _keep_run_kinds() -> void:
-	var opts:TR_Opts = TR_Opts.shared()
-	if opts == null:
-		return
-
-	var ids:PackedInt32Array = PackedInt32Array()
-	for launch_id:CaseSession.Launch in _checked_run_ids():
-		var _added:bool = ids.append( launch_id )
-	opts.run_kinds = ids
-
 #endregion Tool events
 
 #region Service events - The service reports a walk, a row, or a new case list.
@@ -1112,6 +1100,18 @@ func _apply_run_button() -> void:
 	_run_btn.icon = _play_icon
 	_run_btn.disabled = picking
 	_run_btn.tooltip_text = "Check a run in the menu." if picking else "Start the checked runs for the rows on screen."
+
+
+# The host menu is the options resource. The next editor open reads it back.
+func _keep_run_kinds() -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
+		return
+
+	var ids:PackedInt32Array = PackedInt32Array()
+	for launch_id:CaseSession.Launch in _checked_run_ids():
+		var _added:bool = ids.append( launch_id )
+	opts.run_kinds = ids
 
 #endregion Tools
 

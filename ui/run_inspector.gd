@@ -4,7 +4,14 @@ extends EditorInspectorPlugin
 const RunReport = preload( "res://addons/enetheru.test-runner/ui/run_report.gd" )
 
 
-## One row of the timeline. The name stays left. The duration stays right.
+##[codeblock lang=text]
+##│ ___ _                 ___
+##│| _ \ |_  __ _ ___ ___| _ \_____ __ __
+##│|  _/ ' \/ _` (_-</ -_)   / _ \ V  V /
+##│|_| |_||_\__,_/__/\___|_|_\___/\_/\_/
+##╰────────────────────────────────────────
+##[/codeblock]One row of the timeline. The name stays left. The duration stays right.
+##
 ## A phase name uses the disabled font. The total uses the normal font.
 class PhaseRow extends HBoxContainer:
 	func _init( phase_name:String, duration:float, dim:bool = true ) -> void:
@@ -22,7 +29,13 @@ class PhaseRow extends HBoxContainer:
 		add_child( time_label )
 
 
-## Wrapped text under a short caption.
+##[codeblock lang=text]
+##│ ___ _         _
+##│| _ ) |___  __| |__
+##│| _ \ / _ \/ _| / /
+##│|___/_\___/\__|_\_\
+##╰─────────────────────
+##[/codeblock]Wrapped text under a short caption.
 class Block extends VBoxContainer:
 	func _init( caption:String, value:String ) -> void:
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -38,9 +51,29 @@ class Block extends VBoxContainer:
 		add_child( body )
 
 
-## Opens the trace named by a tracy-capture entry.
+##[codeblock lang=text]
+##│  ___               _____
+##│ / _ \ _ __  ___ _ |_   _| _ __ _ __ ___
+##│| (_) | '_ \/ -_) ' \| || '_/ _` / _/ -_)
+##│ \___/| .__/\___|_||_|_||_| \__,_\__\___|
+##╰──────|_|──────────────────────────────────
+##[/codeblock]Opens the trace named by a tracy-capture entry.
 class OpenTrace extends Button:
+	# ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
+	# ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
+	# ██████  ██████  ██    ██ ██████  █████   ██████     ██    ██ █████   ███████ #
+	# ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
+	# ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
+	func                        ________PROPERTIES_______              ()->void:pass
+
 	var _path:String = ""
+
+	#      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
+	#     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
+	#     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
+	#     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
+	#      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
+	func                        ________OVERRIDES________              ()->void:pass
 
 	func _init( path:String ) -> void:
 		_path = path
@@ -50,12 +83,26 @@ class OpenTrace extends Button:
 		if err != OK:
 			push_error( "run_inspector: Open trace connect failed (%s)" % error_string( err ) )
 
+	#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+	#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+	#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+	#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+	#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+	func                        ________INTERNAL_________              ()->void:pass
+
 	func _open() -> void:
 		var path:String = _path.replace( "/", "\\" ) if OS.get_name() == "Windows" else _path
 		var opened:Error = OS.shell_open( path )
 		if opened != OK:
 			push_error( "run_inspector: could not open the trace (%s)" % error_string( opened ) )
 
+
+#      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
+#     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
+#     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
+#     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
+#      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
+func                        ________OVERRIDES________              ()->void:pass
 
 func _can_handle( object:Object ) -> bool:
 	return object != null and object.get_script() == RunReport
@@ -93,6 +140,13 @@ func _parse_begin( object:Object ) -> void:
 func _parse_property( _object:Object, _type:Variant.Type, _name:String, _hint_type:PropertyHint, _hint_string:String, _usage_flags:int, _wide:bool ) -> bool:
 	return true
 
+
+#       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
+#       ██ ████   ██    ██    ██      ██   ██ ████   ██ ██   ██ ██             #
+#       ██ ██ ██  ██    ██    █████   ██████  ██ ██  ██ ███████ ██             #
+#       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
+#       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
+func                        ________INTERNAL_________              ()->void:pass
 
 # The sum sits under the phase rows, in the same columns as each phase.
 func _show_total( report:RunReport ) -> void:

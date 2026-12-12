@@ -1,7 +1,14 @@
 @tool
 extends Tree
 
-## The test list. The panel rebuilds it and starts runs.
+##[codeblock lang=text]
+##│ _____       _     _____
+##│|_   _|__ __| |_  |_   _| _ ___ ___
+##│  | |/ -_|_-<  _|   | || '_/ -_) -_)
+##│  |_|\___/__/\__|   |_||_| \___\___|
+##╰──────────────────────────────────────
+##[/codeblock]The test list. The panel rebuilds it and starts runs.
+##
 ## Clicks come back as signals.
 
 const CaseSession = preload("uid://blrcpfnrs606p")
@@ -142,22 +149,6 @@ func _on_gui_input( event:InputEvent ) -> void:
 				accept_event()
 
 
-# The stored status for this cell chooses run, cancel, or the inspector.
-func _press_kind( item:TreeItem, kind:int ) -> void:
-	var path:String = row_path( item )
-	var launch_id:int = RUN[ kind ]
-	var status:Status = _stored_status( path, kind )
-	if status == Status.INPROGRESS:
-		cancel_requested.emit()
-		return
-
-	if status == Status.PENDING:
-		run_requested.emit( item, launch_id )
-		return
-
-	inspect_requested.emit( path, launch_id )
-
-
 # FIXME Missing docstring
 func _on_collapsed( _item:TreeItem ) -> void:
 	if _folding \
@@ -257,6 +248,35 @@ func apply_filters() -> void:
 	_hold_fold = true
 	var _shown:bool = _filter_item( root, _list_glob( str( _filters.get( FILTER_TEXT, "" ) ) ) )
 	_hold_fold = false
+	_stripe_tree()
+
+
+## Drop cached host marks so a saved [method TR_Case._features] mask is read again.
+func drop_kind_cache() -> void:
+	_row_flags.clear()
+
+
+## Collapsed row paths. The root uses its title. Other rows use [method row_path].
+func folded_paths() -> PackedStringArray:
+	var found:Array[String] = []
+	var root:TreeItem = get_root()
+	if root != null:
+		_collect_folded( root, found )
+
+	return PackedStringArray( found )
+
+
+## Close the rows named in [param paths]. Every other row opens.
+func apply_folded( paths:PackedStringArray ) -> void:
+	var want:Dictionary = {}
+	for path:String in paths:
+		want[ path ] = true
+
+	_folding = true
+	var root:TreeItem = get_root()
+	if root != null:
+		_apply_folded_item( root, want )
+	_folding = false
 	_stripe_tree()
 
 
@@ -548,6 +568,22 @@ func status_text( status:Status ) -> String:
 #       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
+
+# The stored status for this cell chooses run, cancel, or the inspector.
+func _press_kind( item:TreeItem, kind:int ) -> void:
+	var path:String = row_path( item )
+	var launch_id:int = RUN[ kind ]
+	var status:Status = _stored_status( path, kind )
+	if status == Status.INPROGRESS:
+		cancel_requested.emit()
+		return
+
+	if status == Status.PENDING:
+		run_requested.emit( item, launch_id )
+		return
+
+	inspect_requested.emit( path, launch_id )
+
 
 # FIXME Missing docstring
 func _listen( sig:Signal, method:Callable ) -> void:
@@ -871,11 +907,6 @@ func _file_by_path_under( item:TreeItem, path:String ) -> TreeItem:
 	return null
 
 
-## Drop cached host marks so a saved [method TR_Case.features] mask is read again.
-func drop_kind_cache() -> void:
-	_row_flags.clear()
-
-
 # The resource at [param path], when it is a script.
 func _script_at( path:String ) -> Script:
 	var loaded:Resource = load( path )
@@ -885,7 +916,7 @@ func _script_at( path:String ) -> Script:
 	return null
 
 
-# features() is static, so the mask is read without constructing the case.
+# _features() is static, so the mask is read without constructing the case.
 func _flags_of( path:String, scr:Script ) -> int:
 	if _row_flags.has( path ):
 		return _row_flags[path]
@@ -1029,30 +1060,6 @@ func _fold_branch( item:TreeItem, collapsed:bool ) -> void:
 	item.collapsed = collapsed
 	for child:TreeItem in item.get_children():
 		_fold_branch( child, collapsed )
-
-
-## Collapsed row paths. The root uses its title. Other rows use [method row_path].
-func folded_paths() -> PackedStringArray:
-	var found:Array[String] = []
-	var root:TreeItem = get_root()
-	if root != null:
-		_collect_folded( root, found )
-
-	return PackedStringArray( found )
-
-
-## Close the rows named in [param paths]. Every other row opens.
-func apply_folded( paths:PackedStringArray ) -> void:
-	var want:Dictionary = {}
-	for path:String in paths:
-		want[ path ] = true
-
-	_folding = true
-	var root:TreeItem = get_root()
-	if root != null:
-		_apply_folded_item( root, want )
-	_folding = false
-	_stripe_tree()
 
 
 # FIXME Missing docstring

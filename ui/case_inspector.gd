@@ -17,8 +17,13 @@ const _CASE_NAME:StringName = &"TR_Case"
 # Global class name of a strategy script.
 const _STRATEGY_NAME:StringName = &"TR_Strategy"
 
-
-## Caption and the text under it.
+##[codeblock lang=text]
+##│ ___             _          _
+##│| _ \___ __ _ __| |___ _  _| |_
+##│|   / -_) _` / _` / _ \ || |  _|
+##│|_|_\___\__,_\__,_\___/\_,_|\__|
+##╰──────────────────────────────────
+##[/codeblock]Caption and the text under it.
 class Readout extends VBoxContainer:
 	func _init( caption:String, value:String ) -> void:
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -46,7 +51,6 @@ func                        ________OVERRIDES________              ()->void:pass
 
 func _can_handle( object:Object ) -> bool:
 	return can_show( object )
-
 
 
 func _parse_begin( object:Object ) -> void:
