@@ -5,6 +5,7 @@
 [ext_resource type="Texture2D" uid="uid://dngr7cckmvug" path="res://addons/enetheru.test-runner/res/circle-question.svg" id="3_help"]
 
 [node name="ResultsPanel" type="VBoxContainer" unique_id=1964148008]
+clip_contents = true
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
@@ -13,35 +14,42 @@ grow_vertical = 2
 size_flags_horizontal = 3
 script = ExtResource("1_l3avi")
 
-[node name="Tools" type="HBoxContainer" parent="."]
+[node name="Tools" type="HBoxContainer" parent="." unique_id=717637409]
+clip_contents = true
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="ClearResults" type="Button" parent="Tools"]
-layout_mode = 2
-theme_override_constants/icon_max_width = 24
-text = "Clear Results"
-icon = ExtResource("2_clear")
-
-[node name="Autoscroll" type="CheckBox" parent="Tools"]
-layout_mode = 2
-text = "Autoscroll"
-tooltip_text = "Follow the newest card. Scrolling or clicking a case turns this off."
-
-[node name="Inspector" type="CheckBox" parent="Tools"]
-layout_mode = 2
-text = "Inspector"
-tooltip_text = "Open the run report in the Inspector when a run starts."
-
-[node name="Spacer" type="Control" parent="Tools"]
-layout_mode = 2
-size_flags_horizontal = 3
-
-[node name="Help" type="Button" parent="Tools"]
+[node name="Help" type="Button" parent="Tools" unique_id=2128744360]
 layout_mode = 2
 theme_override_constants/icon_max_width = 24
 text = "Help"
 icon = ExtResource("3_help")
+
+[node name="Autoscroll" type="CheckBox" parent="Tools" unique_id=1434556643]
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Follow the newest card. Scrolling or clicking a case turns this off."
+text = "Autoscroll"
+text_overrun_behavior = 1
+
+[node name="Autoinspect" type="CheckBox" parent="Tools" unique_id=2034664374]
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Open the run report in the Inspector when a run starts."
+button_pressed = true
+text = "Autoinspect"
+text_overrun_behavior = 1
+
+[node name="ClearResults" type="Button" parent="Tools" unique_id=51413452]
+layout_mode = 2
+theme_override_constants/icon_max_width = 24
+text = "Clear"
+icon = ExtResource("2_clear")
+
+[node name="Options" type="Button" parent="Tools" unique_id=119862718]
+layout_mode = 2
+tooltip_text = "Open the options resource in the Inspector."
+text = "Options"
 
 [node name="ScrollContainer" type="ScrollContainer" parent="." unique_id=1523700994]
 layout_mode = 2
@@ -55,12 +63,12 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 8
 
-[node name="PopupPanel" type="PopupPanel" parent="."]
+[node name="PopupPanel" type="PopupPanel" parent="." unique_id=713919575]
 initial_position = 1
 size = Vector2i(760, 640)
 wrap_controls = false
 
-[node name="HelpText" type="RichTextLabel" parent="PopupPanel"]
+[node name="HelpText" type="RichTextLabel" parent="PopupPanel" unique_id=423674354]
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0

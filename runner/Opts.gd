@@ -103,6 +103,16 @@ static var _hook_order:Array[String] = []
 		emit_changed()
 
 
+## Hook scripts the menu left unchecked. A path that is not listed stays on.
+## Stored, and kept out of the options inspector.
+@export_storage var hook_skip:PackedStringArray = PackedStringArray():
+	set( value ):
+		if hook_skip == value:
+			return
+		hook_skip = value
+		emit_changed()
+
+
 @export_category( "Logging" )
 ## Inclusive [constant Log.Level]. Notice is quiet. The numbers are that enum.
 @export_enum( "Notice:15", "Info:31", "Debug:63", "Trace:127" ) var lvl:int = Log.Level.DEFAULT:

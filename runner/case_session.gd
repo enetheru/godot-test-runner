@@ -1569,13 +1569,20 @@ func _hook_from_script( gd:GDScript, forced:bool ) -> Variant:
 
 
 # The same script must not be loaded twice. A forced path is one the case asked for.
+# The hook menu stores the ones it left off. Those stay out of the options list.
 func _load_hook_paths( seen:Dictionary, paths:PackedStringArray, forced:bool ) -> String:
+	var menu_skip:PackedStringArray = PackedStringArray()
+	if not forced:
+		var listed:TR_Opts = TR_Opts.shared()
+		if listed != null:
+			menu_skip = listed.hook_skip
+
 	for path:String in paths:
 		if path.is_empty() \
 		or seen.has( path ):
 			continue
 		if not forced \
-		and hook_skip.has( path ):
+		and ( hook_skip.has( path ) or menu_skip.has( path ) ):
 			continue
 
 		# Load [param path]. An empty string means the hook declined.

@@ -43,7 +43,7 @@ func                        ________PROPERTIES_______              ()->void:pass
 @onready var _autoscroll: CheckBox = $Tools/Autoscroll
 
 # Open the run report in the Inspector when a run starts.
-@onready var _inspect: CheckBox = $Tools/Inspector
+@onready var _autoinspect: CheckBox = $Tools/Autoinspect
 
 # The popup has to take the click. Passthrough was landing every press on the editor.
 @onready var _help_popup: PopupPanel = $PopupPanel
@@ -112,7 +112,7 @@ signal result_cleared( path:String )
 #             ███████   ████   ███████ ██   ████    ██    ███████              #
 func                        __________EVENTS_________              ()->void:pass
 
-#region Tool events - Clear and Help.
+#region Tool events - Help, Clear, the view checks, and the options resource.
 #MARK: Tool events
 func                        __Tool_events____________              ()->void:pass
 # │ _____         _                   _
@@ -120,12 +120,6 @@ func                        __Tool_events____________              ()->void:pass
 # │  | |/ _ \/ _ \ | / -_) V / -_) ' \  _(_-<
 # │  |_|\___/\___/_| \___|\_/\___|_||_\__/__/
 # ╰───────────────────────────────────────────
-
-# Clear lives on the service. This button only asks.
-func _on_clear_pressed() -> void:
-	if is_instance_valid( _service ):
-		_service.clear_results()
-
 
 # The popup has to take the click. Passthrough was landing every press on the editor.
 func _on_help_pressed() -> void:
@@ -142,8 +136,22 @@ func _on_help_pressed() -> void:
 	_help_text.call_deferred( "grab_focus" )
 
 
-# Turning Inspector on shows the run that is open. Turning it off leaves the Inspector.
-func _on_inspect_toggled( on:bool ) -> void:
+# Clear lives on the service. This button only asks.
+func _on_clear_pressed() -> void:
+	if is_instance_valid( _service ):
+		_service.clear_results()
+
+
+# The options resource is edited in the inspector.
+func _on_options_pressed() -> void:
+	if not Engine.is_editor_hint():
+		return
+
+	EditorInterface.inspect_object( TR_Opts.shared() )
+
+
+# Turning Autoinspect on shows the run that is open. Turning it off leaves the Inspector.
+func _on_autoinspect_toggled( on:bool ) -> void:
 	_keep_checks()
 	if not on or not Engine.is_editor_hint():
 		return
@@ -332,25 +340,46 @@ func _on_results_cleared() -> void:
 #      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
 func                        ________OVERRIDES________              ()->void:pass
 
-## Connect Clear and Help before the first result arrives.
+## Connect Help, Clear, and Options before the first result arrives.
 func _ready() -> void:
 	# Before the toggled signals, so restoring a check does not write it back.
 	_apply_checks()
 
+	var help_btn:Button = $Tools/Help
+	_connect( help_btn.pressed, _on_help_pressed, "Help" )
+
 	var clear_btn:Button = $Tools/ClearResults
 	_connect( clear_btn.pressed, _on_clear_pressed, "Clear" )
 
-	var help_btn:Button = $Tools/Help
-	_connect( help_btn.pressed, _on_help_pressed, "Help" )
+	var options_btn:Button = $Tools/Options
+	_connect( options_btn.pressed, _on_options_pressed, "Options" )
 
 	if _autoscroll != null:
 		_connect( _autoscroll.toggled, _on_autoscroll_toggled, "Autoscroll" )
 
-	if _inspect != null:
-		_connect( _inspect.toggled, _on_inspect_toggled, "Inspector" )
+	if _autoinspect != null:
+		_connect( _autoinspect.toggled, _on_autoinspect_toggled, "Autoinspect" )
 
 	var bar:VScrollBar = scroll_container.get_v_scroll_bar()
 	_connect( bar.value_changed, _on_user_scroll, "scroll" )
+
+
+## The header is wider than a narrow pane. The split can move, and the pane clips.
+func _get_minimum_size() -> Vector2:
+	var height:float = 0.0
+	var gap:float = float( get_theme_constant( &"separation" ) )
+	var seen:int = 0
+	for child:Node in get_children():
+		if not child is Control:
+			continue
+		var control:Control = child
+		if not control.visible:
+			continue
+		if seen > 0:
+			height += gap
+		height += control.get_combined_minimum_size().y
+		seen += 1
+	return Vector2( 0, height )
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -493,10 +522,10 @@ func _finish_host_run( run:InfoBox.Run, row:TR_Result ) -> void:
 		_running = null
 
 
-# Open the report when Inspector is on. The report exists either way, so lines have somewhere to land.
+# Open the report when Autoinspect is on. The report exists either way, so lines have somewhere to land.
 func _show_report( card:InfoBox, run:InfoBox.Run ) -> void:
 	var report:RunReport = card.open_report( run )
-	if _inspect == null or not _inspect.button_pressed or not Engine.is_editor_hint():
+	if _autoinspect == null or not _autoinspect.button_pressed or not Engine.is_editor_hint():
 		return
 
 	EditorInterface.inspect_object( report, "", true )
@@ -655,8 +684,8 @@ func _apply_checks() -> void:
 	if _autoscroll != null:
 		_autoscroll.button_pressed = opts.autoscroll
 
-	if _inspect != null:
-		_inspect.button_pressed = opts.inspector
+	if _autoinspect != null:
+		_autoinspect.button_pressed = opts.inspector
 
 
 # A scroll that clears Autoscroll, and either toggle, land here.
@@ -668,8 +697,8 @@ func _keep_checks() -> void:
 	if _autoscroll != null and opts.autoscroll != _autoscroll.button_pressed:
 		opts.autoscroll = _autoscroll.button_pressed
 
-	if _inspect != null and opts.inspector != _inspect.button_pressed:
-		opts.inspector = _inspect.button_pressed
+	if _autoinspect != null and opts.inspector != _autoinspect.button_pressed:
+		opts.inspector = _autoinspect.button_pressed
 
 
 # Connect once. A second ready must not stack the same callback.

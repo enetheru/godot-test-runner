@@ -4,7 +4,7 @@ This panel runs the case scripts under each cases folder. That list is cases_dir
 
 ## Play
 
-The button reads Play while the list is idle. It starts every run checked in the menu after Reload, one run after another. An empty selection uses every row still on screen. A selection uses those rows.
+The button reads Play while the list is idle. It starts every run checked in the launch menu, one run after another. That menu's button shows how many runs are checked. An empty selection uses every row still on screen. A selection uses those rows.
 
 EditorScript runs those rows in this editor, one script at a time, and writes each result into the list. During that walk the button reads Cancel. The script already running finishes, and Cancel drops the later scripts. Once pressed, the button reads Cancelling and stays inactive until the walk ends, then it reads Play again.
 
@@ -14,13 +14,17 @@ Play and Headless share one executable across the cases in that run. A play laun
 
 Scans the folders again and rebuilds the list.
 
+## Hooks
+
+Checked hooks run with each case. The menu stays open while the checks change. The button shows how many hooks are checked. Unchecked hooks stay off until they are checked again. A case can still name a hook of its own.
+
 ## Filter
 
-Matches row names, and it ignores case. A word matches anywhere in the name. `*` matches any stretch of text, and `?` matches one character. A matching folder name shows that folder's rows. The run menu after Reload also filters the list: a row stays when one checked run can start it. Test scripts stay while EditorScript is checked. Case scripts stay for EditorScript and for Play. A case that needs a scene tree, or a window, stays off the list when Headless is the only checked run. Run uses the rows still on screen.
+Matches row names, and it ignores case. A word matches anywhere in the name. `*` matches any stretch of text, and `?` matches one character. A matching folder name shows that folder's rows. The launch menu also filters the list: a row stays when one checked run can start it. Test scripts stay while EditorScript is checked. Case scripts stay for EditorScript and for Play. A case that needs a scene tree, or a window, stays off the list when Headless is the only checked run. Run uses the rows still on screen.
 
 ## Level
 
-Each run adds its own card, and earlier cards stay in the list. The status word is the card title, colored from the result theme, with the script name beside it. The log is the run report in the Inspector. Inspector, next to Autoscroll, opens that report when a run starts. ERROR and WARNING labels in that log take their colors from the result theme. A failure line is a link to that script. A failure's log is the reason that case failed. A pass includes its log when the level includes Info. The Status column and each run cell show the result word: OK, FAILED, WARNING, TIMEOUT, CANCELLED, or REFUSED. A failure in another phase leads with that phase, such as SETUP FAILED or CLEANUP FAILED. A run still in progress reads INPROGRESS on the row, and the cell keeps that kind's icon. Each run kind is an icon in the column title. A green check or a red cross is that kind's result. Clicking a cell that has not run starts that run. Clicking a finished cell opens that run in the Inspector. Clicking a cell that is still running cancels it. The replay button beside a launch name shows a cross while that run is still going, and clicking it cancels the open job. The status beside that name is this launch's result. A strategy adds a button for each child. A case shows that status alone. A kind the row cannot run shows a minus, and its tooltip says that run is not available for this test. A script without `@tool` shows that minus in the EditorScript column.
+Each run adds its own card, and earlier cards stay in the list. The status word is the card title, colored from the result theme, with the script name beside it. The log is the run report in the Inspector. Autoinspect, next to Autoscroll, opens that report when a run starts. ERROR and WARNING labels in that log take their colors from the result theme. A failure line is a link to that script. A failure's log is the reason that case failed. A pass includes its log when the level includes Info. The Status column and each run cell show the result word: OK, FAILED, WARNING, TIMEOUT, CANCELLED, or REFUSED. A failure in another phase leads with that phase, such as SETUP FAILED or CLEANUP FAILED. A run still in progress reads INPROGRESS on the row, and the cell keeps that kind's icon. Each run kind is an icon in the column title. A green check or a red cross is that kind's result. Clicking a cell that has not run starts that run. Clicking a finished cell opens that run in the Inspector. Clicking a cell that is still running cancels it. The replay button beside a launch name shows a cross while that run is still going, and clicking it cancels the open job. The status beside that name is this launch's result. A strategy adds a button for each child. A case shows that status alone. A kind the row cannot run shows a minus, and its tooltip says that run is not available for this test. A script without `@tool` shows that minus in the EditorScript column.
 
 ## Clear Results
 
@@ -28,7 +32,7 @@ Clears the result boxes and the row status.
 
 ## Options
 
-Opens the options resource in the Inspector. Level lists every ceiling, from Silent through Trace. Each hook script found in the hook folders shows that hook's own settings under it.
+Opens the options resource in the Inspector. The log menu on the test header sets the ceiling, from Silent through Trace, and this resource lists the same ceilings. Each hook script found in the hook folders shows that hook's own settings under it.
 
 ## Rows
 

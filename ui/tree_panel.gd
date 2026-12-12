@@ -21,6 +21,7 @@ const CaseSession = preload( "uid://blrcpfnrs606p" )
 const CaseMenu = preload( "uid://bmxtuig6f1i7d" )
 const TestRows = preload( "uid://dk7mtestrows1" )
 const Service = preload( "uid://dmaf85hvsuhon" )
+const Log = preload( "uid://br7jtx5cntuan" )
 
 ## Row built from one discovered folder.
 const TestDef = TestRows.TestDef
@@ -46,6 +47,12 @@ func                        ________PROPERTIES_______              ()->void:pass
 
 # Checked hosts for the next Play. Hidden outside the editor.
 @onready var _run_kind:MenuButton = $Tools/RunKind
+
+# Checked hooks for the next run. Hidden outside the editor.
+@onready var _hook_menu:MenuButton = $Tools/Hooks
+
+# Log ceiling. The selected row is the options resource.
+@onready var _log_level:OptionButton = $Tools/LogLevel
 
 # Icon swapped off the Play button while a walk can be cancelled.
 var _play_icon:Texture2D
@@ -254,7 +261,7 @@ func _on_case_popup_hide() -> void:
 
 #endregion Menu events
 
-#region Tool events - Play, the host checks, reload, and the options resource.
+#region Tool events - Play, the launch checks, the hook checks, reload, and the log ceiling.
 #MARK: Tool events
 func                        __Tool_events____________              ()->void:pass
 # │ _____         _                   _
@@ -281,13 +288,6 @@ func _on_reload_pressed() -> void:
 		_service.reload()
 
 
-# The options resource is edited in the inspector.
-func _on_options_pressed() -> void:
-	if not Engine.is_editor_hint():
-		return
-	EditorInterface.inspect_object( TR_Opts.shared() )
-
-
 # A checked host changes which rows can run, and the title of this menu.
 func _on_run_kind_index_pressed( index:int ) -> void:
 	var popup:PopupMenu = _run_kind.get_popup()
@@ -296,6 +296,26 @@ func _on_run_kind_index_pressed( index:int ) -> void:
 	_refresh_run_kind_title()
 	_tree.set_filter( TestTree.FILTER_KINDS, _checked_run_ids() )
 	_apply_run_button()
+
+
+# A checked hook is on the next run. The menu stays open.
+func _on_hooks_index_pressed( index:int ) -> void:
+	var popup:PopupMenu = _hook_menu.get_popup()
+	popup.toggle_item_checked( index )
+	_keep_hooks()
+	_refresh_hooks_title()
+
+
+# The options resource is the ceiling the service copies.
+func _on_log_level_selected( index:int ) -> void:
+	if index < 0 or index >= Log.CEILINGS.size():
+		return
+
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
+		return
+
+	opts.lvl = Log.CEILINGS[ index ]
 
 #endregion Tool events
 
@@ -310,6 +330,7 @@ func                        __Service_events_________              ()->void:pass
 
 # Reload only when the folder list moved. Other option edits are not a new scan.
 func _on_case_folders_changed() -> void:
+	_sync_log_level()
 	var paths:PackedStringArray = TR_Opts.cases_roots()
 	if paths == _case_paths:
 		return
@@ -373,6 +394,8 @@ func _ready() -> void:
 	_play_icon = _run_btn.icon
 	_bind_tools()
 	_build_run_kinds()
+	_build_hooks()
+	_build_log_level()
 	if not is_instance_valid( _service ):
 		_bind_editor_service.call_deferred()
 	_connect( _filter.filter_changed, _on_filter_changed, "filter_changed" )
@@ -396,6 +419,30 @@ func _exit_tree() -> void:
 
 	if is_instance_valid( _run_kind ):
 		_disconnect( _run_kind.get_popup().index_pressed, _on_run_kind_index_pressed )
+
+	if is_instance_valid( _hook_menu ):
+		_disconnect( _hook_menu.get_popup().index_pressed, _on_hooks_index_pressed )
+
+	if is_instance_valid( _log_level ):
+		_disconnect( _log_level.item_selected, _on_log_level_selected )
+
+
+## The header is wider than a narrow pane. The split can move, and the pane clips.
+func _get_minimum_size() -> Vector2:
+	var height:float = 0.0
+	var gap:float = float( get_theme_constant( &"separation" ) )
+	var seen:int = 0
+	for child:Node in get_children():
+		if not child is Control:
+			continue
+		var control:Control = child
+		if not control.visible:
+			continue
+		if seen > 0:
+			height += gap
+		height += control.get_combined_minimum_size().y
+		seen += 1
+	return Vector2( 0, height )
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -799,6 +846,7 @@ func regenerate_tree() -> void:
 	_tree.apply_folded( folded )
 	_tree.apply_filters()
 	marks_changed.emit( _marked_file_paths() )
+	_build_hooks()
 
 
 ## One branch for every discovered case. An empty scan leaves the tree empty.
@@ -1011,9 +1059,6 @@ func _bind_tools() -> void:
 	var reload_btn:Button = $Tools/Reload
 	_connect( reload_btn.pressed, _on_reload_pressed, "Reload" )
 
-	var options_btn:Button = $Tools/Options
-	_connect( options_btn.pressed, _on_options_pressed, "Options" )
-
 
 # The saved checks are restored. EditorScript is the default.
 func _build_run_kinds() -> void:
@@ -1052,28 +1097,18 @@ func _add_run_kind( popup:PopupMenu, label:String, id:int, on:bool ) -> void:
 	popup.set_item_checked( index, on )
 
 
-# One checked host shows its name. Several show a count.
+# The title is the count. One checked row does not take over the button.
 func _refresh_run_kind_title() -> void:
 	if _run_kind == null:
 		return
 
-	var labels:Array[String] = []
+	var count:int = 0
 	var popup:PopupMenu = _run_kind.get_popup()
 	for index:int in popup.item_count:
-		if not popup.is_item_checked( index ):
-			continue
+		if popup.is_item_checked( index ):
+			count += 1
 
-		labels.append( popup.get_item_text( index ) )
-
-	if labels.is_empty():
-		_run_kind.text = "No run"
-		return
-
-	if labels.size() == 1:
-		_run_kind.text = labels[0]
-		return
-
-	_run_kind.text = "%d runs" % labels.size()
+	_run_kind.text = "%d runs" % count
 
 
 # Only checked hosts. Outside the editor the menu is hidden, so nothing is checked.
@@ -1100,6 +1135,9 @@ func _apply_run_button() -> void:
 
 	if _run_kind != null:
 		_run_kind.disabled = active
+
+	if _hook_menu != null:
+		_hook_menu.disabled = active
 
 	if halting:
 		_run_btn.text = "Cancelling"
@@ -1132,6 +1170,119 @@ func _keep_run_kinds() -> void:
 	for launch_id:CaseSession.Launch in _checked_run_ids():
 		var _added:bool = ids.append( launch_id )
 	opts.run_kinds = ids
+
+
+# The saved skips are restored. A hook that is not listed stays on.
+func _build_hooks() -> void:
+	if _hook_menu == null:
+		return
+
+	if not Engine.is_editor_hint():
+		_hook_menu.visible = false
+		return
+
+	var skipped:PackedStringArray = PackedStringArray()
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts != null:
+		skipped = opts.hook_skip
+
+	var popup:PopupMenu = _hook_menu.get_popup()
+	popup.clear()
+	# The menu draws the mark. It does not change it.
+	popup.hide_on_item_selection = false
+	popup.hide_on_checkable_item_selection = false
+	var id:int = 0
+	for path:String in TR_Opts.hook_paths():
+		var label:String = path.get_file().get_basename()
+		_add_hook( popup, label, path, id, not skipped.has( path ) )
+		id += 1
+	_connect( popup.index_pressed, _on_hooks_index_pressed, "hooks" )
+
+	_refresh_hooks_title()
+
+
+# The item id is the row. The path is metadata, because a path is not an int.
+func _add_hook( popup:PopupMenu, label:String, path:String, id:int, on:bool ) -> void:
+	popup.add_item( label, id )
+	var index:int = popup.get_item_index( id )
+	popup.set_item_as_checkable( index, true )
+	popup.set_item_checked( index, on )
+	popup.set_item_metadata( index, path )
+	popup.set_item_tooltip( index, path )
+
+
+# The title is the count. One checked hook does not take over the button.
+func _refresh_hooks_title() -> void:
+	if _hook_menu == null:
+		return
+
+	var count:int = 0
+	var popup:PopupMenu = _hook_menu.get_popup()
+	for index:int in popup.item_count:
+		if popup.is_item_checked( index ):
+			count += 1
+
+	_hook_menu.text = "%d hooks" % count
+
+
+# The hook menu is the options resource. The next editor open reads it back.
+func _keep_hooks() -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null or _hook_menu == null:
+		return
+
+	var skipped:PackedStringArray = PackedStringArray()
+	var popup:PopupMenu = _hook_menu.get_popup()
+	for index:int in popup.item_count:
+		if popup.is_item_checked( index ):
+			continue
+
+		var path_v:Variant = popup.get_item_metadata( index )
+		if not path_v is String:
+			continue
+
+		var path:String = path_v
+		if path.is_empty():
+			continue
+
+		var _added:bool = skipped.append( path )
+
+	opts.hook_skip = skipped
+
+
+# The saved ceiling is restored. The list is the same one the inspector draws.
+func _build_log_level() -> void:
+	if _log_level == null:
+		return
+
+	if not Engine.is_editor_hint():
+		_log_level.visible = false
+		return
+
+	_log_level.clear()
+	for mask:int in Log.CEILINGS:
+		_log_level.add_item( Log.level_label( mask ) )
+	_sync_log_level()
+	_connect( _log_level.item_selected, _on_log_level_selected, "log_level" )
+
+
+# The inspector and this menu share the options resource.
+func _sync_log_level() -> void:
+	if _log_level == null or _log_level.item_count == 0:
+		return
+
+	var opts:TR_Opts = TR_Opts.shared()
+	var mask:int = Log.Level.DEFAULT
+	if opts != null:
+		mask = opts.lvl
+
+	var idx:int = Log.CEILINGS.find( mask )
+	if idx < 0:
+		idx = 0
+
+	_log_level.set_block_signals( true )
+	_log_level.select( idx )
+	_log_level.set_block_signals( false )
 
 #endregion Tools
 

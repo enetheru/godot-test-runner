@@ -9,9 +9,11 @@
 [ext_resource type="Texture2D" uid="uid://slb2bsjrbqwn" path="res://addons/enetheru.test-runner/res/menu-down.svg" id="4_down"]
 
 [node name="TreePanel" type="VBoxContainer" unique_id=34295805]
+clip_contents = true
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
+offset_right = -542.0
 grow_horizontal = 2
 grow_vertical = 2
 size_flags_horizontal = 3
@@ -20,8 +22,89 @@ size_flags_stretch_ratio = 0.5
 script = ExtResource("1_6q0yi")
 
 [node name="Tools" type="HBoxContainer" parent="." unique_id=1373310744]
+clip_contents = true
+layout_mode = 2
+
+[node name="Reload" type="Button" parent="Tools" unique_id=630426735]
+layout_mode = 2
+tooltip_text = "Reload tests."
+theme_override_constants/icon_max_width = 24
+icon = ExtResource("3_reload")
+
+[node name="RunKind" type="MenuButton" parent="Tools" unique_id=1830907017]
 layout_mode = 2
 size_flags_horizontal = 3
+tooltip_text = "Checked runs start from Play. The list shows the rows those runs can start."
+theme_type_variation = &"Button"
+theme_override_constants/icon_max_width = 24
+text = "5 runs"
+icon = ExtResource("4_down")
+flat = false
+text_overrun_behavior = 1
+icon_alignment = 2
+item_count = 5
+popup/item_0/text = "EditorScript"
+popup/item_0/checkable = 1
+popup/item_0/checked = true
+popup/item_0/id = 0
+popup/item_1/text = "Play Editor"
+popup/item_1/checkable = 1
+popup/item_1/checked = true
+popup/item_1/id = 1
+popup/item_2/text = "Play template_debug"
+popup/item_2/checkable = 1
+popup/item_2/checked = true
+popup/item_2/id = 2
+popup/item_3/text = "Play template_release"
+popup/item_3/checkable = 1
+popup/item_3/checked = true
+popup/item_3/id = 3
+popup/item_4/text = "Headless -s"
+popup/item_4/checkable = 1
+popup/item_4/checked = true
+popup/item_4/id = 4
+
+[node name="Hooks" type="MenuButton" parent="Tools" unique_id=1682473887]
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Checked hooks run with each case. A case can still name its own."
+theme_type_variation = &"Button"
+theme_override_constants/icon_max_width = 24
+text = "1 hooks"
+icon = ExtResource("4_down")
+flat = false
+text_overrun_behavior = 1
+icon_alignment = 2
+item_count = 1
+popup/item_0/text = "TracyCapture"
+popup/item_0/checkable = 1
+popup/item_0/checked = true
+popup/item_0/id = 0
+
+[node name="LogLevel" type="OptionButton" parent="Tools" unique_id=1089622798]
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Log ceiling for the next run. Silent through Trace."
+text_overrun_behavior = 1
+selected = 7
+fit_to_longest_item = false
+item_count = 8
+popup/item_0/text = "Silent"
+popup/item_0/id = 0
+popup/item_1/text = "Critical"
+popup/item_1/id = 1
+popup/item_2/text = "Error"
+popup/item_2/id = 2
+popup/item_3/text = "Warning"
+popup/item_3/id = 3
+popup/item_4/text = "Notice"
+popup/item_4/id = 4
+popup/item_5/text = "Info"
+popup/item_5/id = 5
+popup/item_6/text = "Debug"
+popup/item_6/id = 6
+popup/item_7/text = "Trace"
+popup/item_7/id = 7
 
 [node name="Run" type="Button" parent="Tools" unique_id=352482804]
 layout_mode = 2
@@ -35,48 +118,6 @@ theme_override_colors/icon_disabled_color = Color(1, 1, 1, 1)
 theme_override_constants/icon_max_width = 24
 text = "Play"
 icon = ExtResource("2_run")
-
-[node name="Reload" type="Button" parent="Tools" unique_id=630426735]
-layout_mode = 2
-theme_override_constants/icon_max_width = 24
-text = "Reload Tests"
-icon = ExtResource("3_reload")
-
-[node name="RunKind" type="MenuButton" parent="Tools" unique_id=1830907017]
-layout_mode = 2
-tooltip_text = "Checked runs start from Play. The list shows the rows those runs can start."
-theme_type_variation = &"Button"
-theme_override_constants/icon_max_width = 24
-text = "EditorScript"
-icon = ExtResource("4_down")
-flat = false
-icon_alignment = 2
-item_count = 5
-popup/item_0/text = "EditorScript"
-popup/item_0/checkable = 1
-popup/item_0/checked = true
-popup/item_0/id = 0
-popup/item_1/text = "Play Editor"
-popup/item_1/checkable = 1
-popup/item_1/id = 1
-popup/item_2/text = "Play template_debug"
-popup/item_2/checkable = 1
-popup/item_2/id = 2
-popup/item_3/text = "Play template_release"
-popup/item_3/checkable = 1
-popup/item_3/id = 3
-popup/item_4/text = "Headless -s"
-popup/item_4/checkable = 1
-popup/item_4/id = 4
-
-[node name="Spacer" type="Control" parent="Tools" unique_id=1167119311]
-layout_mode = 2
-size_flags_horizontal = 3
-
-[node name="Options" type="Button" parent="Tools" unique_id=95863379]
-layout_mode = 2
-tooltip_text = "Open the options resource in the Inspector."
-text = "Options"
 
 [node name="FilterRow" parent="." unique_id=1183744007 instance=ExtResource("2_uhqn0")]
 layout_mode = 2
