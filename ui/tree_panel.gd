@@ -816,6 +816,11 @@ func clear_run_status() -> void:
 	_tree.clear_status()
 
 
+## Drop one script's row result. The other rows stay.
+func clear_path_status( path:String ) -> void:
+	_tree.forget( path )
+
+
 # The tree marks are a copy. The defs still hold the last results.
 func _clear_stored_results( defs:Array ) -> void:
 	for def_v:Variant in defs:

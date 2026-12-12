@@ -48,7 +48,7 @@ static var _launch_icons:Dictionary[int, Texture2D] = {}
 static var _icons:Dictionary[StringName, Texture2D] = {}
 
 # Status line. Assigned when the card is ready.
-@onready var _label:RichTextLabel = $Elements/Label
+@onready var _label:RichTextLabel = %Label
 
 # Script path under the header. Hidden until the header is opened.
 @onready var _path_label:RichTextLabel = $Elements/Path
@@ -96,6 +96,9 @@ signal kind_run( path:String, kind_id:int )
 ## The run button while that launch is still going. The open job stops.
 signal run_cancel
 
+## Remove was pressed. The list drops this card.
+signal removed
+
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
@@ -121,6 +124,11 @@ func _on_header_input( event:InputEvent ) -> void:
 	_paint_header()
 	_queue_refit()
 	accept_event()
+
+
+# Remove drops this card from the results list.
+func _on_remove_pressed() -> void:
+	removed.emit()
 
 
 ## [param meta] is [code]res://path[/code] or [code]res://path:line[/code].
@@ -245,10 +253,27 @@ func _ready() -> void:
 	if not _run_view.gui_input.is_connected( _on_run_wheel ):
 		@warning_ignore( "return_value_discarded" )
 		_run_view.gui_input.connect( _on_run_wheel )
+
+	var remove_btn:Button = $Elements/HBoxContainer/Remove
+	remove_btn.tooltip_text = "Remove this result."
+	_fit_remove_icon()
+	if not remove_btn.pressed.is_connected( _on_remove_pressed ):
+		@warning_ignore( "return_value_discarded" )
+		remove_btn.pressed.connect( _on_remove_pressed )
+
 	# The 2D view has no run yet. A stand-in shows the path, the description, and a tab panel.
 	# A card the dock builds is not the scene being edited, so this stays off in real use.
 	if is_part_of_edited_scene():
 		_show_editor_sample()
+
+
+
+func _notification( what:int ) -> void:
+	if what != NOTIFICATION_THEME_CHANGED \
+	or not is_node_ready():
+		return
+
+	_fit_remove_icon()
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
@@ -384,6 +409,16 @@ func _paint_header() -> void:
 		_label.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	else:
 		_label.mouse_default_cursor_shape = Control.CURSOR_ARROW
+
+
+# The header cross matches the title font. The run icons stay at 24.
+func _fit_remove_icon() -> void:
+	var remove_btn:Button = $Elements/HBoxContainer/Remove
+	var title_px:int = _label.get_theme_font_size( &"normal_font_size" )
+	if title_px <= 0:
+		title_px = 16
+
+	remove_btn.icon = Icons.at_size( Icons.get_tex( &"CLOSE" ), Vector2i( title_px, title_px ) )
 
 
 # Wrapping is on and fit_content is off, so a long line is not a minimum width.

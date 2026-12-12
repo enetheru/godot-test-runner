@@ -506,6 +506,17 @@ func clear_status() -> void:
 	_repaint_files( root )
 
 
+## Drop the stored status for one script and repaint that row.
+func forget( path:String ) -> void:
+	if path == "":
+		return
+
+	var _dropped_status:bool = _kind_status.erase( path )
+	var _dropped_text:bool = _kind_text.erase( path )
+
+	repaint_path( path )
+
+
 ## Store one kind's status. [param text] is the column word once that kind has finished.
 func remember(
 		path:String,

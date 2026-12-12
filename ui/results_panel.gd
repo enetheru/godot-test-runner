@@ -101,6 +101,9 @@ signal case_run( path:String, kind_id:int )
 ## The replay button on a running row. The tree stops the open job.
 signal run_cancel
 
+## No card remains for this case. The tree clears that row's result.
+signal result_cleared( path:String )
+
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
@@ -185,6 +188,25 @@ func _on_card_chosen( additive:bool, card:InfoBox ) -> void:
 		return
 
 	case_picked.emit( card.script_path(), additive )
+
+
+# Remove drops this card. A later run of the same case builds a new one.
+func _on_card_removed( card:InfoBox ) -> void:
+	var path:String = card.script_path()
+	if _active == card:
+		_active = null
+
+	if _latest == card:
+		_latest = null
+
+	list.remove_child( card )
+	card.queue_free()
+
+	if path == "" \
+	or _newest( path ) != null:
+		return
+
+	result_cleared.emit( path )
 
 #endregion Tool events
 
@@ -537,6 +559,7 @@ func _adopt( card:InfoBox ) -> void:
 	_connect( card.chosen, _on_card_chosen.bind( card ), "card click" )
 	_connect( card.kind_run, _on_kind_run, "kind run" )
 	_connect( card.run_cancel, _on_run_cancel, "run cancel" )
+	_connect( card.removed, _on_card_removed.bind( card ), "card remove" )
 	_paint_cards()
 
 
