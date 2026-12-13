@@ -537,10 +537,13 @@ func _post() -> Error:
 	_disarm_deadline()
 	_open_wait = "idle"
 	var ready_at:int = Time.get_ticks_msec() + _TOOL_READY_MSEC
-	while Time.get_ticks_msec() < ready_at:
+	var still_starting:Callable = func() -> bool:
+		if Time.get_ticks_msec() >= ready_at:
+			return false
 		if _capture_pid >= 0 and not OS.is_process_running( _capture_pid ):
-			break
-		await _sleep_slice( _REAP_SLICE_S )
+			return false
+		return true
+	await _sleep_slice( _REAP_SLICE_S, still_starting )
 	_open_wait = ""
 	_arm_profiler = false
 	if _profiler != null:
@@ -553,17 +556,22 @@ func _post() -> Error:
 		_close_recording()
 	else:
 		_open_wait = "reap"
-		var stop_sent:bool = false
-		var passes:int = 0
-		var sleep_noted:bool = false
+		var reap:Dictionary = {
+			&"stop_sent": false,
+			&"passes": 0,
+			&"sleep_noted": false,
+		}
 		# The write handler is installed only after WaitForConnection returns.
 		# A signal before that kills the process and skips the file. Let the
 		# client disconnect end the loop first.
 		var signal_at:int = Time.get_ticks_msec() + _TOOL_READY_MSEC
-		while OS.is_process_running( _capture_pid ):
+		await _sleep_slice( _REAP_SLICE_S, func() -> bool:
+			if not OS.is_process_running( _capture_pid ):
+				return false
+
 			_hold_capture_text()
-			if not stop_sent and _capture_server_up() and Time.get_ticks_msec() >= signal_at:
-				stop_sent = true
+			if not reap.stop_sent and _capture_server_up() and Time.get_ticks_msec() >= signal_at:
+				reap.stop_sent = true
 				# Ctrl+C sets the capture tool's disconnect flag. The tool writes the file after that, then exits.
 				_stop_exit = -1
 				var configured:String = opts.python_exe
@@ -591,9 +599,10 @@ func _post() -> Error:
 						session._note( "stop exit=%d pid=%d python=\"%s\" %s" % [ exit_code, _capture_pid, stop_python, detail ] )
 			_note_reap()
 			if not OS.is_process_running( _capture_pid ):
-				break
-			if not sleep_noted:
-				sleep_noted = true
+				return false
+
+			if not reap.sleep_noted:
+				reap.sleep_noted = true
 				# Which clock this sleep is waiting on.
 				var reap_clock:String = "immediate"
 				if session != null and session.scene_tree != null:
@@ -601,13 +610,15 @@ func _post() -> Error:
 				elif _use_iterated:
 					reap_clock = "iterated"
 				session._note( "reap sleep %s" % reap_clock )
-			passes += 1
-			await _sleep_slice( _REAP_SLICE_S )
+			reap.passes = reap.passes + 1
+			return true
+		)
 		_note_reap()
 		_hold_capture_text()
 		if session != null:
+			var passes:int = reap.passes
 			session._note( "reap woke passes=%d" % passes )
-			if not stop_sent:
+			if not reap.stop_sent:
 				var server_up:bool = _capture_server_up()
 				session._note( "reap ended without stop server=%s" % [ "yes" if server_up else "no" ] )
 		_open_wait = ""
@@ -1282,23 +1293,29 @@ func _capture_server_up() -> bool:
 	return Profiler.is_server_connected()
 
 
-func _sleep_slice( wait_s:float ) -> void:
-	# A scene tree timer does not tick while an editor script is running.
-	# [method SceneTree.create_timer] still fires when the tree is paused.
-	if session != null and session.scene_tree != null:
-		var woke:SceneTreeTimer = session.scene_tree.create_timer( maxf( wait_s, 0.001 ), true )
-		await woke.timeout
-		return
+# One call for the whole wait. The next call overlaps this slice and opens another fiber.
+func _sleep_slice( wait_s:float, waiting:Callable ) -> void:
+	while true:
+		var keep:bool = waiting.call()
+		if not keep:
+			return
 
-	# The name-idle deadline emits [signal iterated] and resumes post on that stack.
-	# Arming another listener there is undone when the emit ends. Wait for the next turn.
-	if _use_iterated and _host_loop != null:
-		var sig:Signal = Signal( _host_loop, &'iterated' )
-		await sig
-		return
+		# A scene tree timer does not tick while an editor script is running.
+		# [method SceneTree.create_timer] still fires when the tree is paused.
+		if session != null and session.scene_tree != null:
+			var woke:SceneTreeTimer = session.scene_tree.create_timer( maxf( wait_s, 0.001 ), true )
+			await woke.timeout
+			continue
 
-	_arm_deadline( wait_s, _resolve_reap )
-	await _reap_settled
+		# The name-idle deadline emits [signal iterated] and resumes post on that stack.
+		# Arming another listener there is undone when the emit ends. Wait for the next turn.
+		if _use_iterated and _host_loop != null:
+			var sig:Signal = Signal( _host_loop, &'iterated' )
+			await sig
+			continue
+
+		_arm_deadline( wait_s, _resolve_reap )
+		await _reap_settled
 
 
 func _resolve_reap() -> void:
