@@ -227,6 +227,9 @@ var case_path:String = ""
 ## Trace filename token: editorscript, play_editor, play_debug, play_release, or headless.
 var run_kind:String = ""
 
+## Strategy child name. Empty when this run is not a named child. The trace filename includes it.
+var child_name:String = ""
+
 # >=================================< Hooks >==================================<
 
 ## Hooks for this run. Empty skips [method TR_Hook.pre] and [method TR_Hook.post].

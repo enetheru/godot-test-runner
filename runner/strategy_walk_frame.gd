@@ -208,6 +208,7 @@ func _next_child( turn:Turn ) -> int:
 
 	if child.get( &"case" ) is TR_Case:
 		session = walk._prepared( path )
+		session.child_name = str( child.get( &"name", "" ) ).strip_edges()
 		case_body = child.case
 		phase = Phase.AFTER_CHILD
 		turn._launch( session, case_body )
@@ -230,6 +231,7 @@ func _next_child( turn:Turn ) -> int:
 
 func _open_strategy_file( turn:Turn, child_path:String ) -> int:
 	session = walk._prepared( child_path )
+	session.child_name = str( child.get( &"name", "" ) ).strip_edges()
 	case_body = walk._instantiate( session, child_path )
 	if case_body == null:
 		session.refuse( "not a case", child_path )

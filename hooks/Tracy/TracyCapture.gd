@@ -12,8 +12,10 @@ extends TR_Hook
 ## [method _pre] runs before setup. [method _post] runs after the procedure,
 ## including a timeout. Paths, the budget, and the phase times come from
 ## [member session]. The executable, Python, and pad come from this hook's
-## options. The trace is the script's name, the run kind, and [code].tracy[/code],
-## in that script's folder.
+## options. The trace is written beside the run logs, in
+## [code]user://test_runner_results[/code]. The file name is the case path,
+## the child name when this run is a strategy child, the run kind, and
+## [code].tracy[/code].
 ## The crop is [code]trim_tracy_tail.py[/code] then [code]shift_tracy_start.py[/code]
 ## [code]--trim-init[/code]. Another Tracy server already attached refuses
 ## the connection. [signal Profiler.server_disconnected] is watched until the
@@ -26,9 +28,6 @@ const TracyOpts = preload( "tracy_opts.gd" )
 
 # After silence, before the socket drops. Five of the client's 10 ms idle polls.
 const _NAME_IDLE_MSEC:int = 50
-
-# Process start beside the connect wait. Pre may also wait out a server that is already attached.
-const _LAUNCH_SLACK_S:float = 1.0
 
 # One Python process on the main thread. Post runs the stop signal, then each crop script.
 const _PYTHON_STEP_S:float = 2.0
@@ -237,9 +236,8 @@ static func _hook_opts() -> GDScript:
 	return TracyOpts
 
 
-## Pre covers a server that is already attached and this capture connecting.
-## Post covers the name idle, the stop, the file closing, and the crop.
-## Both add that wait onto the seconds the case already stored.
+## Pre covers this capture connecting. Post covers the name idle, the stop,
+## the file closing, and the crop. Both add that wait onto the seconds the case already stored.
 func _bind_host( owner:Object ) -> void:
 	super._bind_host( owner )
 	_bind_opts()
@@ -247,7 +245,7 @@ func _bind_host( owner:Object ) -> void:
 		return
 
 	var connect_s:float = opts.connect_wait_s
-	var pre_s:float = connect_s + connect_s + _LAUNCH_SLACK_S
+	var pre_s:float = connect_s
 	var tools:int = 1
 	if opts.capture_crop:
 		tools += 2
@@ -332,21 +330,28 @@ func _pre() -> Error:
 		return ERR_FILE_NOT_FOUND
 
 	var script_path:String = _script_path()
-	# Trace file name. The run kind keeps each launch's file.
+	# Same folder as the run log. The path keeps cases apart. The child name
+	# keeps strategy children apart. The run kind keeps each launch apart.
 	var kind:String = "editorscript"
 	if session != null and not session.run_kind.is_empty():
 		kind = session.run_kind
-	var capture_file:String = "%s.%s.tracy" % [ script_path.get_basename(), kind ]
-	# Native path beside the script. A pack has no project directory, so [code]CASE_PROJECT[/code] supplies it.
-	var native:String = ProjectSettings.globalize_path( capture_file )
-	if native.is_absolute_path():
-		_trace_path = native
-	else:
-		var project_root:String = OS.get_environment( "CASE_PROJECT" )
-		if project_root.is_empty():
-			_trace_path = native
-		else:
-			_trace_path = project_root.path_join( native )
+	var child:String = ""
+	if session != null:
+		child = session.child_name.replace( "/", "_" ).replace( "\\", "_" )
+	var rel:String = script_path.trim_prefix( "res://" ).get_basename()
+	rel = rel.replace( "/", "_" ).replace( "\\", "_" )
+	var capture_file:String = "%s.%s.tracy" % [ rel, kind ]
+	if not child.is_empty():
+		capture_file = "%s.%s.%s.tracy" % [ rel, child, kind ]
+	var folder:String = ProjectSettings.globalize_path( "user://test_runner_results" )
+	var mk:Error = DirAccess.make_dir_recursive_absolute( folder )
+	if mk != OK and not DirAccess.dir_exists_absolute( folder ):
+		session._lvl = Log.Level.ERROR
+		if (session._log_mask & Log.Level.EXCLUSIVE_ERROR) != 0:
+			session.rec( "could not create the results folder" )
+		_restore_profiler()
+		return ERR_CANT_CREATE
+	_trace_path = folder.path_join( capture_file )
 	session._lvl = Log.Level.NOTICE
 	if (session._log_mask & Log.Level.EXCLUSIVE_NOTICE) != 0:
 		session.rec( "script %s" % script_path )
@@ -415,14 +420,13 @@ func _pre() -> Error:
 		if _handshake_open:
 			var handshake_deadline:float = Time.get_ticks_msec() + wait_s * 1000.0
 			if session != null and session.scene_tree != null:
-				while _handshake_open and Time.get_ticks_msec() < handshake_deadline:
-					await _sleep_slice( _REAP_SLICE_S )
-					if _handshake_open and _capture_server_up():
-						_on_server_connected()
-				connected = not _handshake_open
-				if _handshake_open:
-					_handshake_open = false
-					connected = false
+				# Wake on the connect signal. A 100 ms slice keeps recording
+				# frames after the tool has already connected.
+				var woke:SceneTreeTimer = session.scene_tree.create_timer( wait_s, true )
+				var timeout_err:int = woke.timeout.connect( _resolve_handshake.bind( false ), CONNECT_ONE_SHOT )
+				if timeout_err != OK:
+					push_error( "TracyCapture handshake timer failed (%s)" % error_string( timeout_err ) )
+				connected = await _handshake_settled
 			elif _use_iterated and _host_loop != null:
 				var handshake_sig:Signal = Signal( _host_loop, &'iterated' )
 				while _handshake_open and Time.get_ticks_msec() < handshake_deadline:
@@ -440,8 +444,8 @@ func _pre() -> Error:
 			# settle runs on the next turn, after that mark.
 			connected = await _handshake_settled
 		_open_wait = ""
-	# A settle can resume in the same turn that queued the enable. Setup would
-	# then run while the engine is still silenced, and the trace would miss it.
+	# The deferred settle can resume before the frame mark applies the enable.
+	# One host turn crosses that mark. A 100 ms slice records idle frames first.
 	if connected \
 	and _arm_profiler \
 	and not _opts_fallback \
@@ -450,7 +454,12 @@ func _pre() -> Error:
 		var enabled:Variant = _profiler.call( &'is_enabled' )
 		while not (enabled is bool and enabled) \
 		and Time.get_ticks_msec() < enable_deadline:
-			await _sleep_slice( _REAP_SLICE_S )
+			if session != null and session.scene_tree != null:
+				await session.scene_tree.process_frame
+			elif _use_iterated and _host_loop != null:
+				await Signal( _host_loop, &'iterated' )
+			else:
+				break
 			enabled = _profiler.call( &'is_enabled' )
 		connected = enabled is bool and enabled
 	if not connected:
@@ -534,7 +543,8 @@ func _post() -> Error:
 		await _sleep_slice( _REAP_SLICE_S )
 	_open_wait = ""
 	_arm_profiler = false
-	_profiler.call( &'set_enabled', false )
+	if _profiler != null:
+		_profiler.call( &'set_enabled', false )
 
 	# Stay until tracy-capture has left. Drain its output each look so a full pipe cannot hold it open.
 	# A connected server is asked to disconnect first, so it writes the file.
