@@ -19,6 +19,7 @@ const StrategySession = preload("strategy_session.gd")
 const Turn = preload("strategy_turn.gd")
 
 const Status = CaseSession.Status
+const RunHost = CaseSession.RunHost
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -28,7 +29,7 @@ const Status = CaseSession.Status
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
 
-var host:CaseSession.Host = CaseSession.Host.EDITOR
+var host:RunHost = RunHost.EDITOR
 
 ## Scene tree for a tree host. Null on the script host.
 var scene_tree:SceneTree
@@ -152,7 +153,7 @@ static func row_files( folder:String ) -> Array[String]:
 static func run_editor(
 			script:GDScript,
 			host_tree:SceneTree,
-			run_host:CaseSession.Host = CaseSession.Host.EDITOR,
+			run_host:RunHost = RunHost.EDITOR,
 			path:String = "",
 			on_note:Callable = Callable() ) -> TR_Result:
 	var where:String = path if path != "" else script.resource_path
@@ -163,7 +164,7 @@ static func run_editor(
 ## [Turn] starts the case on a later turn. This call waits for [signal Turn.idle].
 static func run_recorded(
 			path:String,
-			run_host:CaseSession.Host,
+			run_host:RunHost,
 			host_tree:SceneTree = null,
 			on_note:Callable = Callable() ) -> TR_Result:
 	var turn := Turn.new()

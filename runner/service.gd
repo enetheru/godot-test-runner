@@ -32,6 +32,7 @@ const RESULTS_DIR:String = "user://test_runner_results"
 const DEFAULT_CASE_PATH:String = TR_Opts.DEFAULT_CASES_DIR
 
 const Status = CaseSession.Status
+const RunHost = CaseSession.RunHost
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -660,7 +661,7 @@ func _run_path( script_path:String, slot:Control ) -> TR_Result:
 		return _refused( script_path, "Cannot instantiate '%s'" % script_path )
 
 	var ran:TR_Result
-	var host:CaseSession.Host = CaseSession.Host.EDITOR if Engine.is_editor_hint() else CaseSession.Host.PLAY
+	var host:RunHost = RunHost.EDITOR if Engine.is_editor_hint() else RunHost.PLAY
 	var tell:Callable = _queue_progress.bind( script_path )
 	if CaseSession.is_case_path( script_path ):
 		ran = await CaseSession.run_editor( script, get_tree(), host, script_path, slot, tell )

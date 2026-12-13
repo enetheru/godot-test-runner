@@ -17,6 +17,7 @@ extends Node
 
 const CaseSession = preload( "uid://blrcpfnrs606p" )
 const StrategySession = preload("uid://yfn2jm4gvf36")
+const RunHost = CaseSession.RunHost
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
@@ -42,7 +43,7 @@ func _ready() -> void:
 	var paths: PackedStringArray = CaseSession.case_paths()
 	if paths.is_empty():
 		var session := CaseSession.new()
-		session.host = CaseSession.Host.PLAY
+		session.host = RunHost.PLAY
 		session.refuse( "no path" )
 		CaseSession.report( session.record() )
 		get_tree().quit()
@@ -50,7 +51,7 @@ func _ready() -> void:
 
 	# Leave _ready before the first case. A timer added during entry is rejected.
 	_turn = StrategySession.Turn.new()
-	_turn.host = CaseSession.Host.PLAY
+	_turn.host = RunHost.PLAY
 	_turn.tree = get_tree()
 	for path: String in paths:
 		_turn.add_path( path )

@@ -15,6 +15,7 @@ extends EditorContextMenuPlugin
 
 const CaseSession = preload( "uid://blrcpfnrs606p" )
 const StrategySession = preload("uid://yfn2jm4gvf36")
+const RunHost = CaseSession.RunHost
 
 const HostLaunch = preload( "uid://beiudomeovuew" )
 const ServiceScript = preload( "uid://dmaf85hvsuhon" )
@@ -152,7 +153,7 @@ func make_run_menu( paths: PackedStringArray, title: String = "" ) -> PopupMenu:
 func run_path( path: String ) -> void:
 	var tree: SceneTree = EditorInterface.get_base_control().get_tree()
 	var row: TR_Result = await StrategySession.run_recorded(
-			path, CaseSession.Host.EDITOR, tree )
+			path, RunHost.EDITOR, tree )
 	_store_editor_run( path, row )
 	CaseSession.report( row )
 	row.show()
@@ -214,7 +215,7 @@ func _editor_item_menu( title: String ) -> PopupMenu:
 
 func _run_editor( paths: PackedStringArray ) -> bool:
 	var turn := StrategySession.Turn.new()
-	turn.host = CaseSession.Host.EDITOR
+	turn.host = RunHost.EDITOR
 	turn.tree = EditorInterface.get_base_control().get_tree()
 	turn.should_stop = _should_halt
 	for path: String in paths:

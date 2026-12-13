@@ -18,6 +18,7 @@ const Icons = preload( "../res/icons.tres" )
 
 const TestDef = TestRows.TestDef
 const Status = CaseSession.Status
+const RunHost = CaseSession.RunHost
 
 const RUN_ICON_SIZE:Vector2i = Vector2i( 24, 24 )
 
@@ -428,7 +429,7 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 	or StrategySession.is_strategy_script( scr ):
 		flags = _flags_of( path, scr )
 
-	if CaseSession.launch_defs[ kind_id ].host == CaseSession.Host.EDITOR:
+	if CaseSession.launch_defs[ kind_id ].host == RunHost.EDITOR:
 		if not ResourceLoader.exists( path ):
 			return true
 
@@ -1048,7 +1049,7 @@ func _host_allows( item:TreeItem ) -> bool:
 
 	var editor_checked:bool = false
 	for kind_id:int in _filter_kinds():
-		if CaseSession.launch_defs[ kind_id ].host == CaseSession.Host.EDITOR:
+		if CaseSession.launch_defs[ kind_id ].host == RunHost.EDITOR:
 			editor_checked = true
 			continue
 

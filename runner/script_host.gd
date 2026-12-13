@@ -21,6 +21,7 @@ extends MainLoop
 
 const CaseSession = preload( "uid://blrcpfnrs606p" )
 const StrategySession = preload("uid://yfn2jm4gvf36")
+const RunHost = CaseSession.RunHost
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -71,7 +72,7 @@ func _initialize() -> void:
 		return
 
 	var session := CaseSession.new()
-	session.host = CaseSession.Host.SCRIPT
+	session.host = RunHost.SCRIPT
 	session.refuse( "no path" )
 	CaseSession.report( session.record() )
 
@@ -98,7 +99,7 @@ func                        ________INTERNAL_________              ()->void:pass
 
 func _arm_turn() -> void:
 	_turn = StrategySession.Turn.new()
-	_turn.host = CaseSession.Host.SCRIPT
+	_turn.host = RunHost.SCRIPT
 	for path: String in _paths:
 		_turn.add_path( path )
 

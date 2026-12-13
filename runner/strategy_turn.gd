@@ -3,6 +3,7 @@ extends RefCounted
 const CaseSession = preload("case_session.gd")
 const StrategySession = preload("strategy_session.gd")
 const _WalkFrame = preload("strategy_walk_frame.gd")
+const RunHost = CaseSession.RunHost
 
 
 class _BodyJob:
@@ -20,7 +21,7 @@ class _BodyJob:
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
 
-var host:CaseSession.Host = CaseSession.Host.EDITOR
+var host:RunHost = RunHost.EDITOR
 
 var tree:SceneTree
 

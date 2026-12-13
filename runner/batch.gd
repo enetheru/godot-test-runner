@@ -17,6 +17,7 @@ extends Node
 
 const CaseSession = preload("uid://blrcpfnrs606p")
 const StrategySession = preload("uid://yfn2jm4gvf36")
+const RunHost = CaseSession.RunHost
 
 const TR_Service = preload( "uid://dmaf85hvsuhon" )
 
@@ -225,10 +226,10 @@ func _run_loaded( script:GDScript, entry:Dictionary ) -> Dictionary:
 	var ran:TR_Result
 	if CaseSession.is_case_script( script ):
 		ran = await CaseSession.run_editor(
-				script, scene_tree, CaseSession.Host.EDITOR, path )
+				script, scene_tree, RunHost.EDITOR, path )
 	else:
 		ran = await StrategySession.run_editor(
-				script, scene_tree, CaseSession.Host.EDITOR, path )
+				script, scene_tree, RunHost.EDITOR, path )
 	return _took( entry, ran )
 
 

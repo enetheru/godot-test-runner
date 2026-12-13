@@ -15,7 +15,7 @@ extends RefCounted
 const CaseSession = preload("case_session.gd")
 
 const Status = CaseSession.Status
-const Host = CaseSession.Host
+const RunHost = CaseSession.RunHost
 const Launch = CaseSession.Launch
 
 
@@ -33,7 +33,7 @@ var status:Status = Status.UNKNOWN
 var runcode:int = FAILED
 
 ## Process that ran this record.
-var host:CaseSession.Host = CaseSession.Host.EDITOR
+var host:RunHost = RunHost.EDITOR
 
 ## Menu row that started this run.
 var launch:Launch = Launch.EDITORSCRIPT
@@ -132,10 +132,10 @@ func phase_name() -> String:
 func line() -> String:
 	var host_name:String = "editor"
 	match host:
-		Host.PLAY:
+		RunHost.PLAY:
 			host_name = "play"
 
-		Host.SCRIPT:
+		RunHost.SCRIPT:
 			host_name = "script"
 
 	var launch_name:String = str( launch )
@@ -172,7 +172,7 @@ func show() -> void:
 static func from_run(
 		run_status:Status,
 		run_code:int,
-		run_host:CaseSession.Host,
+		run_host:RunHost,
 		run_launch:Launch,
 		run_hint:bool,
 		run_path:String,
@@ -237,7 +237,7 @@ static func from_dict( raw:Dictionary ) -> TR_Result:
 	elif code_v is float:
 		var code_f:float = code_v
 		row.runcode = int( code_f )
-	row.host = raw.get( &"host", Host.EDITOR )
+	row.host = raw.get( &"host", RunHost.EDITOR )
 	var launch_v:Variant = raw.get( &"launch", Launch.EDITORSCRIPT )
 	if launch_v is int:
 		var launch_i:int = launch_v

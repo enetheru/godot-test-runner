@@ -71,13 +71,13 @@ const PROJECT_ENV:String = "CASE_PROJECT"
 const CASE_ROOT:String = TR_Opts.DEFAULT_CASES_DIR
 
 ## Process that owns this record. [enum Launch] is the menu row that starts it.
-enum Host {
+enum RunHost {
 	EDITOR,
 	PLAY,
 	SCRIPT,
 }
 
-## Menu row and launch id. [enum Host] is the process that row starts.
+## Menu row and launch id. [enum RunHost] is the process that row starts.
 enum Launch {
 	EDITORSCRIPT,
 	PLAY_EDITOR,
@@ -120,11 +120,11 @@ enum Status {
 
 ## One menu row. [member name] is the label. [member trace] is the filename token.
 class LaunchDef extends RefCounted:
-	var host:Host
+	var host:RunHost
 	var name:String
 	var trace:String
 
-	func _init( row_host:Host, row_name:String, row_trace:String ) -> void:
+	func _init( row_host:RunHost, row_name:String, row_trace:String ) -> void:
 		host = row_host
 		name = row_name
 		trace = row_trace
@@ -139,8 +139,8 @@ func                        ________PROPERTIES_______              ()->void:pass
 
 # >==================================< Host >==================================<
 
-## Process running this record. [enum Host.EDITOR] until the host replaces it.
-var host:Host = Host.EDITOR
+## Process running this record. [enum RunHost.EDITOR] until the host replaces it.
+var host:RunHost = RunHost.EDITOR
 
 ## Scene tree for a tree host. Null on the script host.
 var scene_tree:SceneTree
@@ -208,11 +208,11 @@ var phase_budget:Dictionary = {
 
 ## Rows for [enum Launch]. Filled once, because a [LaunchDef] cannot be a const.
 static var launch_defs:Dictionary[Launch, LaunchDef] = {
-	Launch.EDITORSCRIPT: LaunchDef.new( Host.EDITOR, "EditorScript", "editorscript" ),
-	Launch.PLAY_EDITOR: LaunchDef.new( Host.PLAY, "Play Editor", "play_editor" ),
-	Launch.PLAY_DEBUG: LaunchDef.new( Host.PLAY, "Play template_debug", "play_debug" ),
-	Launch.PLAY_RELEASE: LaunchDef.new( Host.PLAY, "Play template_release", "play_release" ),
-	Launch.HEADLESS: LaunchDef.new( Host.SCRIPT, "Headless -s", "headless" ),
+	Launch.EDITORSCRIPT: LaunchDef.new( RunHost.EDITOR, "EditorScript", "editorscript" ),
+	Launch.PLAY_EDITOR: LaunchDef.new( RunHost.PLAY, "Play Editor", "play_editor" ),
+	Launch.PLAY_DEBUG: LaunchDef.new( RunHost.PLAY, "Play template_debug", "play_debug" ),
+	Launch.PLAY_RELEASE: LaunchDef.new( RunHost.PLAY, "Play template_release", "play_release" ),
+	Launch.HEADLESS: LaunchDef.new( RunHost.SCRIPT, "Headless -s", "headless" ),
 }
 
 ## Menu row that started this process. Feature tags choose the play row.
@@ -834,7 +834,7 @@ func refuse( why:String, script_path:String = "" ) -> void:
 static func run_editor(
 			script:GDScript,
 			host_tree:SceneTree,
-			run_host:CaseSession.Host = CaseSession.Host.EDITOR,
+			run_host:RunHost = RunHost.EDITOR,
 			path:String = "",
 			slot:Control = null,
 			on_note:Callable = Callable() ) -> TR_Result:
@@ -915,10 +915,10 @@ func run( case:TR_Case ) -> void:
 	var why:String = ""
 	match mask:
 		_ when (mask & TR_Case.Flags.EDITOR_ONLY) != 0 \
-		and host != Host.EDITOR:
+		and host != RunHost.EDITOR:
 			why = "editor_only"
 		_ when (mask & TR_Case.Flags.PLAY_ONLY) != 0 \
-		and host != Host.PLAY:
+		and host != RunHost.PLAY:
 			why = "play_only"
 		_ when (mask & TR_Case.Flags.NEEDS_MAIN_SCENE) != 0 \
 		and not main_scene_started:
@@ -1373,8 +1373,8 @@ func                        __Report_________________              ()->void:pass
 ## [constant TR_Case.Flags.PLAY_ONLY] stays on a play host.
 ## The script host also refuses [constant TR_Case.Flags.NEEDS_TREE], [constant TR_Case.Flags.NEEDS_WINDOW], and [constant TR_Case.Flags.NEEDS_MAIN_SCENE].
 static func launch_allows( id:Launch, scr:Script, flags:int ) -> bool:
-	var which:CaseSession.Host = launch_defs[ id ].host
-	if which == Host.EDITOR:
+	var which:RunHost = launch_defs[ id ].host
+	if which == RunHost.EDITOR:
 		return true
 
 	if not is_case_script( scr ) and not StrategySession.is_strategy_script( scr ):
@@ -1413,11 +1413,11 @@ static func path_runs( id:Launch, path:String ) -> bool:
 
 ## Menu row for a process that has already started.
 ## The child is not given [enum Launch]. Play rows come from the export feature tags.
-static func detect_launch( which:Host ) -> Launch:
-	if which == Host.SCRIPT:
+static func detect_launch( which:RunHost ) -> Launch:
+	if which == RunHost.SCRIPT:
 		return Launch.HEADLESS
 
-	if which == Host.EDITOR:
+	if which == RunHost.EDITOR:
 		return Launch.EDITORSCRIPT
 
 	if OS.has_feature( "template_release" ):
@@ -1431,8 +1431,8 @@ static func detect_launch( which:Host ) -> Launch:
 
 # One mask for a case and a strategy. The editor runs any mask.
 static func running_allows( id:Launch, flags:int ) -> bool:
-	var which:Host = launch_defs[ id ].host
-	if which == Host.EDITOR:
+	var which:RunHost = launch_defs[ id ].host
+	if which == RunHost.EDITOR:
 		return true
 
 	if id == Launch.PLAY_RELEASE \
@@ -1443,9 +1443,9 @@ static func running_allows( id:Launch, flags:int ) -> bool:
 		return false
 
 	if (flags & TR_Case.Flags.PLAY_ONLY) != 0:
-		return which == Host.PLAY
+		return which == RunHost.PLAY
 
-	if which == Host.SCRIPT:
+	if which == RunHost.SCRIPT:
 		return (flags & TR_Case.Flags.NEEDS_TREE) == 0 \
 			and (flags & TR_Case.Flags.NEEDS_WINDOW) == 0 \
 			and (flags & TR_Case.Flags.NEEDS_MAIN_SCENE) == 0
