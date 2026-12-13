@@ -29,13 +29,16 @@ class Readout extends VBoxContainer:
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-		var name_label := Label.new()
-		name_label.text = caption
-		name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child( name_label )
+		if not caption.is_empty():
+			var name_label := Label.new()
+			name_label.text = caption
+			name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			add_child( name_label )
 
-		var body := Label.new()
+		var body := RichTextLabel.new()
 		body.text = value
+		body.bbcode_enabled = true
+		body.fit_content = true
 		body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		body.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -70,8 +73,7 @@ func _parse_begin( object:Object ) -> void:
 		title = plan._title().strip_edges()
 		description = plan._description().strip_edges()
 
-	add_custom_control( Readout.new( "Title", title ) )
-	add_custom_control( Readout.new( "Description", description ) )
+	add_custom_control( Readout.new( title, description ) )
 
 
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
