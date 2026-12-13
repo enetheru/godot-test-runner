@@ -41,8 +41,8 @@ func                        ________PROPERTIES_______              ()->void:pass
 # Last loaded options resource.
 static var _shared:Self
 
-# True while a saved options file is being written.
-static var _writing:bool = false
+# Instance ids being written. Saving one file must not skip another.
+static var _writing:Dictionary = {}
 
 # Instance id → user:// file. Kept off the resource so the saved file does not carry it.
 static var _files:Dictionary = {}
@@ -190,24 +190,28 @@ static func shared() -> Self:
 
 ## Load [param file_name] from [code]user://addons/test-runner[/code].
 ## [param owner] is the script the file must use.
-## [param current] is the cached resource. A missing file becomes [method GDScript.new].
-## The editor copy is written back, so play and headless load the same values.
+## [param current] is the cached resource. A missing file becomes [method GDScript.new]
+## and the editor writes it, so play and headless load the same values.
+## A file that loads with the wrong script stays on disk.
 static func load_saved( current:Resource, file_name:String, owner:GDScript ) -> Resource:
 	if current != null \
 	and is_instance_valid( current ):
 		return current
 
 	var path:String = _OPTS_DIR.path_join( file_name )
-	var loaded:Resource = load( path ) if FileAccess.file_exists( path ) else null
+	if not FileAccess.file_exists( path ):
+		var made:Resource = owner.new()
+		_remember( made, path )
+		return made
+
+	var loaded:Resource = load( path )
 	if loaded != null \
 	and loaded.get_script() == owner:
 		_remember( loaded, path )
 		return loaded
 
-	push_error( "opts missing %s" % path )
-	var made:Resource = owner.new()
-	_remember( made, path )
-	return made
+	push_error( "opts unusable %s" % path )
+	return owner.new()
 
 
 # Play and headless are other processes. They read the file this process edits.
@@ -231,13 +235,13 @@ static func _remember( res:Resource, path:String ) -> void:
 static func _store( res:Resource ) -> void:
 	var id:int = res.get_instance_id()
 	assert( _files.has( id ) )
-	if _writing:
+	if _writing.has( id ):
 		return
 
 	var path:String = str( _files[ id ] )
-	_writing = true
+	_writing[ id ] = true
 	var err:Error = _write_opts( res, path )
-	_writing = false
+	_writing.erase( id )
 	if err != OK:
 		push_warning( "TR_Opts._store: save failed %s (%s)" % [ path, error_string( err ) ] )
 
