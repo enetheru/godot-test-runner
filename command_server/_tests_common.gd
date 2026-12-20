@@ -58,8 +58,6 @@ static func bool_arg( arguments:Dictionary, key:StringName, default_v:bool = fal
 	var v:Variant = default_v
 	if arguments.has( key ):
 		v = arguments[key]
-	elif arguments.has( String( key ) ):
-		v = arguments[String( key )]
 	return v if v is bool else default_v
 
 
@@ -67,8 +65,6 @@ static func string_arg( arguments:Dictionary, key:StringName, default_v:String =
 	var v:Variant = default_v
 	if arguments.has( key ):
 		v = arguments[key]
-	elif arguments.has( String( key ) ):
-		v = arguments[String( key )]
 	return str( v ) if v != null else default_v
 
 

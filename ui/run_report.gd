@@ -189,7 +189,7 @@ func fill( status_word:String, log_lines:Array, phase_rows:Array, blocks:Array, 
 		var msec:int = origin
 		if block.has( &"msec" ):
 			msec = _whole( block[ &"msec" ] )
-		_add( StringName( str( block.get( &"name", "hook" ) ) ), _seconds( msec, origin ), 0.0, info, TR_Result.line_n( block ), true )
+		_add( str( block.get( &"name", "hook" ) ), _seconds( msec, origin ), 0.0, info, TR_Result.line_n( block ), true )
 
 	notify_property_list_changed()
 
@@ -211,7 +211,7 @@ func add_piece( piece:Dictionary ) -> void:
 	var time_s:float = _seconds( msec, _origin_msec )
 	var kind:String = str( piece.get( &"kind", "" ) )
 	if kind == "section":
-		_add( StringName( str( piece.get( &"name", "hook" ) ) ), time_s, 0.0, _section_info( piece ), TR_Result.line_n( piece ), true )
+		_add( str( piece.get( &"name", "hook" ) ), time_s, 0.0, _section_info( piece ), TR_Result.line_n( piece ), true )
 		return
 
 	_add( &"line", time_s, 0.0, { &"text": TR_Result.line_text( piece ) }, TR_Result.line_n( piece ), true )
