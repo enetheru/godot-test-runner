@@ -699,6 +699,39 @@ func TEST_OP( val1:Variant, op:int, val2:Variant, desc:String = "" ) -> void:
 	runcode = FAILED
 
 
+## Drop one captured assertion that contains [param message].
+## A debug guard the case calls on purpose. Any other assertion still fails the run.
+func accept_assert( message:String ) -> void:
+	if _errors == null:
+		return
+
+	var stored:Variant = _errors.get( &"lines" )
+	if not stored is Array:
+		return
+
+	var kept:Array[String] = []
+	var dropped:bool = false
+	for line:Variant in stored:
+		var text:String = str( line )
+		if not dropped and text.contains( message ):
+			dropped = true
+			continue
+
+		kept.append( text )
+
+	_errors.set( &"lines", kept )
+	if not dropped:
+		return
+
+	var still:bool = false
+	for text:String in kept:
+		if text.contains( "Assertion failed" ):
+			still = true
+			break
+
+	_errors.set( &"asserted", still )
+
+
 # Store [param msg] as a Godot error line and send that line to the editor output.
 # The first line is [code]file:line - message[/code]. Later lines stay as written.
 func _note_fail( msg:String ) -> void:

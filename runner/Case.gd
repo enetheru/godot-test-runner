@@ -12,8 +12,8 @@ extends RefCounted
 ##
 ## The session owns the result, the budget, and the hooks. The host owns
 ## the clock. This script is not an editor script, a node, or a main loop.
-## `@tool` is only the editor's permission to call the body. Without it the
-## editor builds a placeholder and the session refuses the case.
+## Play hosts construct the body without `@tool`. EditorScript needs `@tool`.
+## Without it the editor builds a placeholder and that host refuses the case.
 ##[br][br]
 ## A case that needs a different host overrides [method _features] and
 ## returns bits from [enum Flags]. No bits means every host can run it.
