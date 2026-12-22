@@ -213,17 +213,17 @@ static func output_folder() -> String:
 		if not chosen.is_empty():
 			path = chosen
 
-	if path != "res://" and path != "user://" and path.ends_with( "/" ):
-		path = path.trim_suffix( "/" )
+	# user:// and res:// contain ":/", so is_absolute_path() is true for them.
+	# An external program cannot open that string. Globalize first.
+	if path.begins_with( "user://" ) or path.begins_with( "res://" ):
+		path = ProjectSettings.globalize_path( path )
+	elif not path.is_absolute_path():
+		path = ProjectSettings.globalize_path( "res://" ).path_join( path )
 
-	if path.is_absolute_path():
-		return path
-
-	var globalized:String = ProjectSettings.globalize_path( path )
-	if globalized.is_absolute_path():
-		return globalized
-
-	return ProjectSettings.globalize_path( "res://" ).path_join( globalized )
+	var drive:bool = path.ends_with( ":/" ) or path.ends_with( ":\\" )
+	if not drive and ( path.ends_with( "/" ) or path.ends_with( "\\" ) ):
+		path = path.trim_suffix( "/" ).trim_suffix( "\\" )
+	return path
 
 #region Saved - The cached options file.
 #MARK: Saved

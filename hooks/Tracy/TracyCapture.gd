@@ -335,6 +335,8 @@ func _pre() -> Error:
 	if session != null:
 		beside = session.result_path
 		child = session.child_name.replace( "/", "_" ).replace( "\\", "_" )
+	if beside.begins_with( "user://" ) or beside.begins_with( "res://" ):
+		beside = ProjectSettings.globalize_path( beside )
 	var folder:String = TR_Opts.output_folder()
 	var capture_file:String = "trace.tracy"
 	if not beside.is_empty():
@@ -346,18 +348,19 @@ func _pre() -> Error:
 		else:
 			capture_file = "%s.%s.tracy" % [ stem, child ]
 		var rel_dir:String = beside.get_base_dir()
-		if beside.is_absolute_path():
+		if not rel_dir.is_empty():
 			folder = rel_dir
-		elif not rel_dir.is_empty():
-			folder = folder.path_join( rel_dir )
-	var mk:Error = DirAccess.make_dir_recursive_absolute( folder )
-	if mk != OK and not DirAccess.dir_exists_absolute( folder ):
+	_trace_path = folder.path_join( capture_file )
+	if _trace_path.begins_with( "user://" ) or _trace_path.begins_with( "res://" ):
+		_trace_path = ProjectSettings.globalize_path( _trace_path )
+	var trace_dir:String = _trace_path.get_base_dir()
+	var mk:Error = DirAccess.make_dir_recursive_absolute( trace_dir )
+	if mk != OK and not DirAccess.dir_exists_absolute( trace_dir ):
 		session._lvl = Log.Level.ERROR
 		if (session._log_mask & Log.Level.EXCLUSIVE_ERROR) != 0:
 			session.rec( "could not create the results folder" )
 		_restore_profiler()
 		return ERR_CANT_CREATE
-	_trace_path = folder.path_join( capture_file )
 	session._lvl = Log.Level.NOTICE
 	if (session._log_mask & Log.Level.EXCLUSIVE_NOTICE) != 0:
 		session.rec( "script %s" % script_path )
