@@ -411,6 +411,10 @@ func add_target_properties() -> void:
 		if not ( usage & PROPERTY_USAGE_EDITOR ):
 			ProjectSettings.set_as_internal( setting_full, true )
 
+		# Everyday rows carry this flag. Project Settings keeps its own copy.
+		if usage & PROPERTY_USAGE_EDITOR_BASIC_SETTING:
+			ProjectSettings.set_as_basic( setting_full, true )
+
 
 ## Pull ProjectSettings values into the target; emit [signal settings_changed].
 func update_target() -> void:

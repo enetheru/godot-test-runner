@@ -204,6 +204,15 @@ static var _hook_order:Array[String] = []
 func                        _________METHODS_________              ()->void:pass
 
 
+## The inspector shows these rows while Advanced is off.
+func _validate_property( property:Dictionary ) -> void:
+	var prop_name:String = property.name
+	match prop_name:
+		"autoscroll", "inspector", "run_kinds", "lvl", "output_dir", "result_pattern":
+			var usage:int = property.usage
+			property.usage = usage | PROPERTY_USAGE_EDITOR_BASIC_SETTING
+
+
 ## Absolute folder for run logs and the live log.
 static func output_folder() -> String:
 	var path:String = DEFAULT_OUTPUT_DIR
