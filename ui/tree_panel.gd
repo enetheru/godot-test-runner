@@ -386,6 +386,16 @@ func _on_test_finished( path:String, row:TR_Result, info_text:String ) -> void:
 	_store_status( path, CaseSession.Launch.EDITORSCRIPT, row, info_text )
 
 
+# One case in the open host finished. Paint that cell before the process exits.
+func _on_host_row( kind_id:int, row:TR_Result ) -> void:
+	var path:String = ""
+	var text:String = ""
+	if row != null:
+		path = row.path
+		text = "\n".join( TR_Result.plain( row.output ) )
+	_store_status( path, kind_id, row, text )
+
+
 # Paint the batch, then record the column when TESTS_RUN asked to stop on a miss.
 func _on_host_batch( kind_id:int, paths:PackedStringArray ) -> void:
 	var by_path:Dictionary = {}
@@ -486,6 +496,7 @@ func bind_service( svc:Service ) -> void:
 	if is_instance_valid( _service ):
 		_disconnect( _service.test_started, _on_test_started )
 		_disconnect( _service.test_finished, _on_test_finished )
+		_disconnect( _service.host_row, _on_host_row )
 		_disconnect( _service.host_batch, _on_host_batch )
 		_disconnect( _service.selection_started, _sync_run )
 		_disconnect( _service.selection_halted, _sync_run )
@@ -499,6 +510,7 @@ func bind_service( svc:Service ) -> void:
 
 	_connect( svc.test_started, _on_test_started, "test_started" )
 	_connect( svc.test_finished, _on_test_finished, "test_finished" )
+	_connect( svc.host_row, _on_host_row, "host_row" )
 	_connect( svc.host_batch, _on_host_batch, "host_batch" )
 	_connect( svc.selection_started, _sync_run, "selection_started" )
 	_connect( svc.selection_halted, _sync_run, "selection_halted" )
