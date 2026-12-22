@@ -60,7 +60,7 @@ var _opts_inspector:EditorInspectorPlugin
 # Custom inspector for a case or strategy script.
 var _case_inspector:EditorInspectorPlugin
 
-# Opens a trace from a run report. Added in [method _enter_tree].
+# Inspector for a run report. Added in [method _enter_tree].
 var _run_inspector:EditorInspectorPlugin
 
 # Skips this addon during export.

@@ -244,8 +244,8 @@ func _open_strategy_file( turn:Turn, child_path:String ) -> int:
 
 
 func _took_strategy( got:TR_Result, _extra_sections:Array ) -> void:
-	# The child line carries its own hook block. Absorbing it stacks one
-	# tracy-capture section on the strategy for every child.
+	# The child line carries its own hook block. Absorbing it stacks that
+	# block on the strategy for every child.
 	var expect:CaseSession.Status = CaseSession.read_expect( child )
 	var expect_phase:int = CaseSession.read_expect_phase( child )
 	var hook_plant:bool = child.get( &"hook_plant", false )

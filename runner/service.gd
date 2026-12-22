@@ -28,7 +28,6 @@ const HostLaunch = preload( "uid://beiudomeovuew" )
 const Batch = preload( "batch.gd" )
 
 const LAST_JSON_PATH:String = "user://test_runner_last.json"
-const RESULTS_DIR:String = "user://test_runner_results"
 const DEFAULT_CASE_PATH:String = TR_Opts.DEFAULT_CASES_DIR
 
 const Status = CaseSession.Status
@@ -41,9 +40,6 @@ const RunHost = CaseSession.RunHost
 # ██      ██   ██ ██    ██ ██      ██      ██   ██    ██    ██ ██           ██ #
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
-
-# Distinguishes runs that finish in the same second.
-static var _run_seq:int = 0
 
 ## Defaults. A caller can replace the paths and the ceiling before a run.
 ## Folders of TR_Case scripts.
@@ -362,14 +358,18 @@ func report_finished( results:Dictionary ) -> void:
 
 
 ## Write the batch json and log. Called by the runner after each script.
+## [param run_id] is an absolute path, or a path under the output folder.
 func store_results( results:Dictionary, run_id:String ) -> void:
-	var abs_dir:String = ProjectSettings.globalize_path( RESULTS_DIR )
-	var mk:Error = DirAccess.make_dir_recursive_absolute( abs_dir )
-	if mk != OK and not DirAccess.dir_exists_absolute( abs_dir ):
-		push_warning( "TestRunnerService: cannot create %s" % RESULTS_DIR )
+	var stem:String = run_id
+	if not stem.is_absolute_path():
+		stem = TR_Opts.output_folder().path_join( stem )
+	var json_path:String = stem + ".json"
+	var text_path:String = stem + ".log"
+	var folder:String = json_path.get_base_dir()
+	var mk:Error = DirAccess.make_dir_recursive_absolute( folder )
+	if mk != OK and not DirAccess.dir_exists_absolute( folder ):
+		push_warning( "TestRunnerService: cannot create %s" % folder )
 
-	var json_path:String = RESULTS_DIR.path_join( "%s.json" % run_id )
-	var text_path:String = RESULTS_DIR.path_join( "%s.log" % run_id )
 	results.log_path = json_path
 
 	var json_text:String = JSON.stringify( results, "\t" )
@@ -389,16 +389,18 @@ static func editor_service() -> Node:
 	return scene_tree.root.find_child( "TestRunnerService", true, false )
 
 
-## Write one editor run into [constant RESULTS_DIR]. A batch writes its own file.
-## The file name carries the script path, so a folder listing names the case.
+## Write one editor run into [method TR_Opts.output_folder]. A batch writes its own file.
+## [member TR_Opts.result_pattern] names the folders under the output folder.
+## The stored path is absolute.
 func store_editor_run( script_path:String, row:TR_Result ) -> void:
-	var stamp:String = Time.get_datetime_string_from_system( false, true )
-	stamp = stamp.replace( ":", "-" ).replace( " ", "_" )
-	_run_seq += 1
-	var run_id:String = "run_%s_%d" % [ stamp, _run_seq ]
-	var slug:String = _path_slug( script_path )
-	if slug != "":
-		run_id = "%s_%s" % [ run_id, slug ]
+	var run_id:String = row.output_path
+	if run_id.is_empty():
+		var runner:String = CaseSession.launch_defs[ row.launch ].token
+		run_id = CaseSession.reserve_result( script_path, runner )
+	if run_id.is_empty():
+		push_warning( "TestRunnerService: result pattern refused" )
+		return
+
 	var passed:bool = row.runcode == OK
 	var entry:Dictionary = {
 		&"path": script_path,
@@ -910,9 +912,20 @@ func _scan_cases() -> Array:
 		var files:Array[String] = StrategySession.row_files( root )
 		var tree:Array[Dictionary] = TestScan.collect_test_tree(
 				root, max_scan_depth, StrategySession.is_row_name, _folder_filter )
+		var label:String = root.get_file()
+		if label.is_empty():
+			label = root
+		else:
+			# The full path when two folders share that name.
+			var copies:int = 0
+			for other:String in roots:
+				if other.get_file() == label:
+					copies += 1
+			if copies > 1:
+				label = root
 		out.append( {
 			&"root": root,
-			&"label": TR_Opts.case_leaf( root, roots ),
+			&"label": label,
 			&"files": files,
 			&"tree": tree,
 		} )
@@ -984,17 +997,6 @@ func _result_lvl( results:Dictionary ) -> int:
 	if got is int:
 		return got
 	return Log.Level.DEFAULT
-
-
-# res://cases/regression/sanity.gd becomes cases_regression_sanity.
-func _path_slug( script_path:String ) -> String:
-	var rel:String = script_path.trim_prefix( "res://" )
-	rel = rel.get_basename()
-	rel = rel.replace( "/", "_" ).replace( "\\", "_" ).replace( ":", "-" )
-	rel = rel.replace( "*", "_" ).replace( "?", "_" ).replace( "\"", "" )
-	rel = rel.replace( "<", "_" ).replace( ">", "_" ).replace( "|", "_" )
-	rel = rel.replace( " ", "_" )
-	return rel
 
 
 #region Report

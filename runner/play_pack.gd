@@ -86,9 +86,8 @@ static func _export( debug: bool, global: String, main_scene: String ) -> bool:
 	return true
 
 
-# Files newer than the pack. The runner's own writes are not a rebuild:
-# project.godot, because the export restores the main scene, and a .tracy
-# capture written beside a case.
+# Files newer than the pack. project.godot is not a rebuild:
+# the export restores the main scene.
 static func _dirty_files( pack_time:int ) -> PackedStringArray:
 	var found: Array[String] = []
 	_collect_dirty( "res://", "", pack_time, found )
@@ -124,4 +123,4 @@ static func _collect_dirty(
 
 
 static func _runner_write( file_name:String ) -> bool:
-	return file_name == "project.godot" or file_name.ends_with( ".tracy" )
+	return file_name == "project.godot"

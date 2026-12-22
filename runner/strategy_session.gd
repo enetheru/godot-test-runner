@@ -52,6 +52,9 @@ var _child_rows:Array[TR_Result] = []
 
 var case_path:String = ""
 
+# Absolute path of this walk's json and log, without the extension.
+var output_path:String = ""
+
 ## Menu row that started this process.
 var launch:CaseSession.Launch = CaseSession.Launch.EDITORSCRIPT
 
@@ -182,6 +185,7 @@ func record() -> TR_Result:
 	var row:TR_Result = TR_Result.from_run(
 			status, runcode, host, launch, hint, case_path,
 			output, sections, extra )
+	row.output_path = output_path
 	for child:TR_Result in _child_rows:
 		row.children.append( child )
 	return row
@@ -204,6 +208,7 @@ func _begin( path:String ) -> void:
 	case_path = path
 	hint = Engine.is_editor_hint()
 	launch = CaseSession.detect_launch( host )
+	output_path = CaseSession.reserve_result( path, CaseSession.launch_defs[ launch ].token )
 
 
 func _case_file( path:String ) -> bool:
@@ -256,6 +261,7 @@ func _prepared( path:String ) -> CaseSession:
 	else:
 		session.attach_loop()
 
+	session.result_path = output_path
 	return session
 
 

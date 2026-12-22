@@ -118,16 +118,16 @@ enum Status {
 	COMPLETED,
 }
 
-## One menu row. [member name] is the label. [member trace] is the filename token.
+## One menu row. [member name] is the label. [member token] is the short launch name.
 class LaunchDef extends RefCounted:
 	var host:RunHost
 	var name:String
-	var trace:String
+	var token:String
 
-	func _init( row_host:RunHost, row_name:String, row_trace:String ) -> void:
+	func _init( row_host:RunHost, row_name:String, row_token:String ) -> void:
 		host = row_host
 		name = row_name
-		trace = row_trace
+		token = row_token
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -224,10 +224,14 @@ var hint:bool = false
 ## TR_Case script path.
 var case_path:String = ""
 
-## Trace filename token: editorscript, play_editor, play_debug, play_release, or headless.
+## Launch token: editorscript, play_editor, play_debug, play_release, or headless.
 var run_kind:String = ""
 
-## Strategy child name. Empty when this run is not a named child. The trace filename includes it.
+## Absolute path of this run's json and log, without the extension.
+## A walk may set this before the case starts. Empty means this case reserves its own.
+var result_path:String = ""
+
+## Strategy child name. Empty when this run is not a named child.
 var child_name:String = ""
 
 # >=================================< Hooks >==================================<
@@ -1098,6 +1102,7 @@ func record() -> TR_Result:
 	var row:TR_Result = TR_Result.from_run(
 			status, runcode, host, launch, hint, case_path,
 			output, sections, extra, reason )
+	row.output_path = result_path
 	row.phase = status_phase
 	# One row per phase that started. Order is [enum Phase].
 	var phases:Array = []
@@ -1488,8 +1493,7 @@ static func running_allows( id:Launch, flags:int ) -> bool:
 
 ## Lines written as the case runs. A crash leaves this file behind.
 static func live_log_file() -> String:
-	var folder:String = ProjectSettings.globalize_path( "user://test_runner_results" )
-	return folder.path_join( "live.log" )
+	return TR_Opts.output_folder().path_join( "live.log" )
 
 
 ## One file for every host. The panel reads it while the process runs, and again when it exits.
@@ -1595,18 +1599,139 @@ func                        __Open___________________              ()->void:pass
 # │ \___/| .__/\___|_||_|
 # ╰──────|_|──────────────
 
-# The report and the trace name need the path and the kind before the case changes the budget.
+## Absolute path for one run, without an extension. Empty when the pattern is refused.
+static func reserve_result( script_path:String, runner:String ) -> String:
+	var stamp:String = Time.get_datetime_string_from_system( false, true )
+	stamp = stamp.replace( ":", "-" ).replace( " ", "_" )
+	var pattern:String = TR_Opts.DEFAULT_RESULT_PATTERN
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts != null and not opts.result_pattern.strip_edges().is_empty():
+		pattern = opts.result_pattern.strip_edges()
+
+	var has_seq:bool = pattern.contains( "{seq}" )
+	var rel:String = _result_rel( script_path, runner, stamp, "", pattern )
+	if rel.is_empty():
+		return ""
+
+	var root:String = TR_Opts.output_folder()
+	var run_id:String = root.path_join( rel )
+	# A second file with this name must not replace the first.
+	var base:String = run_id
+	var clash:int = 1
+	while FileAccess.file_exists( run_id + ".json" ):
+		clash += 1
+		var seq_text:String = "_%d" % clash
+		var next_id:String = base + seq_text
+		if has_seq:
+			var next_rel:String = _result_rel( script_path, runner, stamp, seq_text, pattern )
+			if next_rel.is_empty():
+				return ""
+			next_id = root.path_join( next_rel )
+		if next_id.is_empty() or next_id == run_id:
+			return ""
+		run_id = next_id
+
+	return run_id
+
+
+# Called again with _N when that json already exists, so {seq} can carry the suffix.
+static func _result_rel(
+		script_path:String,
+		runner:String,
+		stamp:String,
+		seq_text:String,
+		pattern:String ) -> String:
+	var text:String = pattern.strip_edges().replace( "\\", "/" )
+	if text.is_empty():
+		text = TR_Opts.DEFAULT_RESULT_PATTERN
+	if text.begins_with( "/" ) or ( text.length() >= 2 and text.substr( 1, 1 ) == ":" ):
+		return ""
+
+	var script_name:String = script_path.get_file().get_basename()
+	if script_name.is_empty():
+		script_name = "run"
+
+	var rel_dir:String = script_path.trim_prefix( "res://" ).get_base_dir().replace( "\\", "/" )
+	if rel_dir == ".":
+		rel_dir = ""
+
+	var flat:String = script_name
+	if not rel_dir.is_empty():
+		flat = "%s-%s" % [ rel_dir.replace( "/", "-" ), script_name ]
+
+	var date:String = stamp
+	var clock:String = ""
+	var split_at:int = stamp.find( "_" )
+	if split_at >= 0:
+		date = stamp.substr( 0, split_at )
+		clock = stamp.substr( split_at + 1 )
+
+	var tags:Dictionary = {
+		"dir": rel_dir,
+		"name": script_name,
+		"flat": flat,
+		"runner": runner,
+		"date": date,
+		"clock": clock,
+		"time": stamp,
+		"seq": seq_text,
+	}
+	var built:String = ""
+	var i:int = 0
+	while i < text.length():
+		var open:int = text.find( "{", i )
+		if open < 0:
+			built += text.substr( i )
+			break
+
+		built += text.substr( i, open - i )
+		var close:int = text.find( "}", open + 1 )
+		if close < 0:
+			built += text.substr( open )
+			break
+
+		var key:String = text.substr( open + 1, close - open - 1 )
+		if tags.has( key ):
+			built += str( tags[ key ] )
+		else:
+			built += text.substr( open, close - open + 1 )
+		i = close + 1
+
+	built = built.replace( "\\", "/" )
+	var kept:Array[String] = []
+	for part:String in built.split( "/", false ):
+		if part == "." or part == "..":
+			return ""
+
+		var clean:String = part.replace( "<", "" ).replace( ">", "" ).replace( ":", "" )
+		clean = clean.replace( "\"", "" ).replace( "|", "" ).replace( "?", "" ).replace( "*", "" )
+		clean = clean.strip_edges()
+		while clean.ends_with( "." ):
+			clean = clean.trim_suffix( "." )
+		if clean.is_empty():
+			continue
+
+		kept.append( clean )
+
+	if kept.is_empty():
+		return ""
+	return "/".join( kept )
+
+
+# The report needs the path and the kind before the case changes the budget.
 func _prepare( script_path:String = "" ) -> void:
 	launch = detect_launch( host )
 	hint = Engine.is_editor_hint()
 	if script_path != "":
 		case_path = script_path
-	run_kind = launch_defs[ launch ].trace
+	run_kind = launch_defs[ launch ].token
+	if result_path.is_empty():
+		result_path = reserve_result( case_path, run_kind )
 	# Truncate the live log at the start of this case and keep it open.
 	if _live_log != null:
 		return
 
-	var folder:String = ProjectSettings.globalize_path( "user://test_runner_results" )
+	var folder:String = TR_Opts.output_folder()
 	var mk:Error = DirAccess.make_dir_recursive_absolute( folder )
 	if mk != OK and not DirAccess.dir_exists_absolute( folder ):
 		return
@@ -2209,12 +2334,12 @@ func _release_hooks() -> void:
 		var row:Dictionary = got
 		var title:String = str( row.get( &"name", "" ) ).strip_edges()
 		var text:String = str( row.get( &"text", "" ) ).strip_edges()
-		var trace:String = str( row.get( &"trace", "" ) ).strip_edges()
-		if title == "" or ( text == "" and trace == "" ):
+		if title == "" and text == "":
 			continue
-		var block:Dictionary = { &"name": title, &"text": text, &"kind": &"section" }
-		if trace != "":
-			block[ &"trace" ] = trace
+		var block:Dictionary = row.duplicate( true )
+		block[ &"name" ] = title
+		block[ &"text" ] = text
+		block[ &"kind" ] = &"section"
 		var scr:Script = hook.get_script()
 		if scr != null and scr.resource_path != "":
 			block[ &"builder" ] = scr.resource_path

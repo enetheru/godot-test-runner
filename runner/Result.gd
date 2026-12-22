@@ -47,6 +47,9 @@ var reason:String = ""
 ## Case, strategy, or folder path.
 var path:String = ""
 
+## Absolute path of the json and log, without the extension. Empty when the pattern was refused.
+var output_path:String = ""
+
 ## [enum CaseSession.Phase] that produced [member status]. [constant CaseSession.Phase.RUN] is not written on the label.
 var phase:CaseSession.Phase = CaseSession.Phase.RUN
 
@@ -56,7 +59,7 @@ var extra:Dictionary = {}
 ## Log lines in the order they were written. Each entry is [code]text[/code], [code]msec[/code], and [code]n[/code].
 var output:Array = []
 
-## Hook blocks. Each entry is [code]name[/code], [code]text[/code], [code]msec[/code], and [code]n[/code]. [code]trace[/code] is optional.
+## Hook blocks. Each entry is [code]name[/code], [code]text[/code], [code]msec[/code], and [code]n[/code]. A hook may add its own fields.
 var sections:Array = []
 
 ## Phases that started. [code]name[/code], [code]duration[/code], [code]code[/code], and [code]msec[/code] when the phase opened.
@@ -214,6 +217,7 @@ func to_dict() -> Dictionary:
 		&"hint": hint,
 		&"reason": reason,
 		&"path": path,
+		&"output_path": output_path,
 		&"phase": phase,
 		&"extra": extra.duplicate( true ),
 		&"output": lines,
@@ -249,6 +253,7 @@ static func from_dict( raw:Dictionary ) -> TR_Result:
 	row.hint = hint_v if hint_v is bool else false
 	row.reason = str( raw.get( &"reason", "" ) )
 	row.path = str( raw.get( &"path", "" ) )
+	row.output_path = str( raw.get( &"output_path", "" ) )
 	var phase_v:Variant = raw.get( &"phase", CaseSession.Phase.RUN )
 	if phase_v is int:
 		var phase_i:int = phase_v

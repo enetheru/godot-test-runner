@@ -12,10 +12,9 @@ extends TR_Hook
 ## [method _pre] runs before setup. [method _post] runs after the procedure,
 ## including a timeout. Paths, the budget, and the phase times come from
 ## [member session]. The executable, Python, and pad come from this hook's
-## options. The trace is written beside the run logs, in
-## [code]user://test_runner_results[/code]. The file name is the case path,
-## the child name when this run is a strategy child, the run kind, and
-## [code].tracy[/code].
+## options. The trace is written beside that run's result. The file name
+## is the result's, plus the child name when this run is a strategy child,
+## and [code].tracy[/code].
 ## The crop is [code]trim_tracy_tail.py[/code] then [code]shift_tracy_start.py[/code]
 ## [code]--trim-init[/code]. Another Tracy server already attached refuses
 ## the connection. [signal Profiler.server_disconnected] is watched until the
@@ -330,20 +329,27 @@ func _pre() -> Error:
 		return ERR_FILE_NOT_FOUND
 
 	var script_path:String = _script_path()
-	# Same folder as the run log. The path keeps cases apart. The child name
-	# keeps strategy children apart. The run kind keeps each launch apart.
-	var kind:String = "editorscript"
-	if session != null and not session.run_kind.is_empty():
-		kind = session.run_kind
+	# Beside this run's result. A strategy child already carries the walk's path.
+	var beside:String = ""
 	var child:String = ""
 	if session != null:
+		beside = session.result_path
 		child = session.child_name.replace( "/", "_" ).replace( "\\", "_" )
-	var rel:String = script_path.trim_prefix( "res://" ).get_basename()
-	rel = rel.replace( "/", "_" ).replace( "\\", "_" )
-	var capture_file:String = "%s.%s.tracy" % [ rel, kind ]
-	if not child.is_empty():
-		capture_file = "%s.%s.%s.tracy" % [ rel, child, kind ]
-	var folder:String = ProjectSettings.globalize_path( "user://test_runner_results" )
+	var folder:String = TR_Opts.output_folder()
+	var capture_file:String = "trace.tracy"
+	if not beside.is_empty():
+		var stem:String = beside.get_file()
+		if stem.is_empty():
+			stem = "trace"
+		if child.is_empty():
+			capture_file = "%s.tracy" % stem
+		else:
+			capture_file = "%s.%s.tracy" % [ stem, child ]
+		var rel_dir:String = beside.get_base_dir()
+		if beside.is_absolute_path():
+			folder = rel_dir
+		elif not rel_dir.is_empty():
+			folder = folder.path_join( rel_dir )
 	var mk:Error = DirAccess.make_dir_recursive_absolute( folder )
 	if mk != OK and not DirAccess.dir_exists_absolute( folder ):
 		session._lvl = Log.Level.ERROR

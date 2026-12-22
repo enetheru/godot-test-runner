@@ -72,7 +72,7 @@ func settings_prefix() -> String:
 ## Editor for [param prop_name]. Null keeps the default control.
 ##
 ## The companion script is optional. It sits beside this script:
-## [code]tracy_opts.gd[/code] looks for [code]tracy_opts_inspector.gd[/code]
+## [code]hook_opts.gd[/code] looks for [code]hook_opts_inspector.gd[/code]
 ## in the same folder. When that file is absent, the addon's [code]ui[/code]
 ## folder is used. The file is loaded only in the editor, and only once,
 ## so a nested inspector does not load it again.

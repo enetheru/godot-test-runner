@@ -237,14 +237,10 @@ func time_order() -> Array:
 func                        ________INTERNAL_________              ()->void:pass
 
 static func _section_info( block:Dictionary ) -> Dictionary:
-	var info:Dictionary = {
-		&"text": str( block.get( &"text", "" ) ),
-		&"name": str( block.get( &"name", "" ) ),
-		&"builder": str( block.get( &"builder", "" ) ),
-	}
-	var trace:String = str( block.get( &"trace", "" ) ).strip_edges()
-	if trace != "":
-		info[ &"trace" ] = trace
+	var info:Dictionary = block.duplicate( true )
+	info[ &"text" ] = str( block.get( &"text", "" ) )
+	info[ &"name" ] = str( block.get( &"name", "" ) )
+	info[ &"builder" ] = str( block.get( &"builder", "" ) )
 	return info
 
 

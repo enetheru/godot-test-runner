@@ -21,6 +21,12 @@ const PREFIX:String = "plugin/test_runner"
 
 const DEFAULT_CASES_DIR:String = "res://tests"
 
+## Run logs and the live log. An empty [member output_dir] uses this.
+const DEFAULT_OUTPUT_DIR:String = "user://test_runner_results"
+
+## Relative path of one run under the output folder. An empty [member result_pattern] uses this.
+const DEFAULT_RESULT_PATTERN:String = "{dir}/{name}/{runner}/{time}"
+
 # Nested hook folders stop here. The same cap as the case walk.
 const _MAX_HOOK_SCAN_DEPTH:int = 32
 
@@ -123,6 +129,31 @@ static var _hook_order:Array[String] = []
 		emit_changed()
 
 
+@export_category( "Output" )
+## Folder for run logs and the live log.
+## A [code]user://[/code] path, a [code]res://[/code] path, or an absolute path.
+## Empty uses [constant DEFAULT_OUTPUT_DIR].
+@export_global_dir var output_dir:String = DEFAULT_OUTPUT_DIR:
+	set( value ):
+		if output_dir == value:
+			return
+		output_dir = value
+		emit_changed()
+
+
+## Relative path of a run's json and log. Slashes are folders.
+## Empty uses [constant DEFAULT_RESULT_PATTERN].
+## Tags are [code]{dir}[/code], [code]{name}[/code], [code]{flat}[/code],
+## [code]{runner}[/code], [code]{date}[/code], [code]{clock}[/code],
+## [code]{time}[/code], and [code]{seq}[/code].
+@export var result_pattern:String = DEFAULT_RESULT_PATTERN:
+	set( value ):
+		if result_pattern == value:
+			return
+		result_pattern = value
+		emit_changed()
+
+
 @export_category( "Discovery" )
 ## Folders of TR_Case scripts. An empty list uses [constant DEFAULT_CASES_DIR].
 @export_dir var cases_dirs:PackedStringArray = PackedStringArray( [ DEFAULT_CASES_DIR ] ):
@@ -172,6 +203,28 @@ static var _hook_order:Array[String] = []
 #         ██      ██ ███████    ██    ██   ██  ██████  ██████  ███████         #
 func                        _________METHODS_________              ()->void:pass
 
+
+## Absolute folder for run logs and the live log.
+static func output_folder() -> String:
+	var path:String = DEFAULT_OUTPUT_DIR
+	var opts:Self = shared()
+	if opts != null:
+		var chosen:String = opts.output_dir.strip_edges()
+		if not chosen.is_empty():
+			path = chosen
+
+	if path != "res://" and path != "user://" and path.ends_with( "/" ):
+		path = path.trim_suffix( "/" )
+
+	if path.is_absolute_path():
+		return path
+
+	var globalized:String = ProjectSettings.globalize_path( path )
+	if globalized.is_absolute_path():
+		return globalized
+
+	return ProjectSettings.globalize_path( "res://" ).path_join( globalized )
+
 #region Saved - The cached options file.
 #MARK: Saved
 func                        __Saved__________________              ()->void:pass
@@ -220,7 +273,7 @@ static func _remember( res:Resource, path:String ) -> void:
 	if _files.has( id ):
 		return
 
-	var err:Error = res.changed.connect( _store.bind( res ) )
+	var err:Error = res.changed.connect( _store.bind( res ) ) as Error
 	if err != OK:
 		push_error( "TR_Opts._remember: connect failed (%s)" % error_string( err ) )
 		return
@@ -348,22 +401,6 @@ static func cases_roots() -> PackedStringArray:
 	if out.is_empty():
 		out.append( DEFAULT_CASES_DIR )
 	return PackedStringArray( out )
-
-
-## Last path segment. The full path when two folders share that name.
-static func case_leaf( root:String, roots:PackedStringArray ) -> String:
-	var leaf:String = root.get_file()
-	if leaf.is_empty():
-		return root
-
-	var copies:int = 0
-	for other:String in roots:
-		if other.get_file() == leaf:
-			copies += 1
-
-	if copies > 1:
-		return root
-	return leaf
 
 #endregion Cases
 
