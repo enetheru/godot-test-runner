@@ -195,11 +195,12 @@ static func _template(
 		printerr( "Set %s" % which )
 		return -1
 
-	# export_pack opens the editor progress dialog. This launch is often still
-	# inside call_deferred, and that dialog refuses to open during the flush.
+	# export_pack parents the editor progress dialog. process_frame resumes
+	# inside SceneTree::process, and that add_child kills the editor.
+	# frame_post_draw runs after the tick has returned.
 	var tree: SceneTree = _editor_tree()
 	if tree != null:
-		await tree.process_frame
+		await RenderingServer.frame_post_draw
 
 	var pack: String = str( PlayPack.ensure( debug, PLAYER_SCENE ) )
 	if pack == "":
