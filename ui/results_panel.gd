@@ -104,6 +104,9 @@ signal run_cancel
 ## No card remains for this case. The tree clears that row's result.
 signal result_cleared( path:String )
 
+## One run put back on the list. The tree paints that column.
+signal result_shown( path:String, kind_id:int, row:TR_Result )
+
 
 #             ███████ ██    ██ ███████ ███    ██ ████████ ███████              #
 #             ██      ██    ██ ██      ████   ██    ██    ██                   #
@@ -214,6 +217,7 @@ func _on_card_removed( card:InfoBox ) -> void:
 	or _newest( path ) != null:
 		return
 
+	Service.forget_shown( path )
 	result_cleared.emit( path )
 
 #endregion Tool events
@@ -418,6 +422,35 @@ func bind_service( svc:Service ) -> void:
 	_connect( svc.host_line, _on_host_line, "host_line" )
 	_connect( svc.host_batch, _on_host_batch, "host_batch" )
 	_connect( svc.results_cleared, _on_results_cleared, "results_cleared" )
+
+
+## The list from the last session.
+## A list that already has cards, or a run that is open, stays as it is.
+func restore_shown() -> void:
+	if list.get_child_count() > 0:
+		return
+
+	if is_instance_valid( _service ) and _service.selection_active():
+		return
+
+	for item:Variant in Service.shown_runs():
+		if not item is Dictionary:
+			continue
+
+		var packed:Dictionary = item
+		var path:String = str( packed.get( &"path", "" ) )
+		var row_v:Variant = packed.get( &"row", null )
+		if path == "" or not row_v is TR_Result:
+			continue
+
+		var row:TR_Result = row_v
+		var launch:int = row.launch
+		var card:InfoBox = _case_card( path )
+		var run:InfoBox.Run = card.add_run( launch )
+		_finish_host_run( run, row )
+		result_shown.emit( path, launch, row )
+
+	_paint_cards()
 
 
 ## Blue cards follow these file paths. An empty list leaves every card unselected.

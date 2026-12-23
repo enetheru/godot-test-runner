@@ -29,6 +29,9 @@ const Batch = preload( "batch.gd" )
 const HookCatalog = preload( "hook_catalog.gd" )
 
 const LAST_JSON_PATH:String = "user://test_runner_last.json"
+
+## Name of the shown list inside [method TR_Opts.output_folder].
+const SHOWN_JSON_NAME:String = "test_runner_shown.json"
 const DEFAULT_CASE_PATH:String = TR_Opts.DEFAULT_CASES_DIR
 
 const Status = CaseSession.Status
@@ -191,9 +194,11 @@ func reload() -> void:
 
 
 ## Clear last batch results (in-memory). Does not delete log files.
+## The results list stays empty the next time the editor opens.
 func clear_results() -> void:
 	last_results = {}
 	last_log_path = ""
+	clear_shown()
 	results_cleared.emit()
 
 
@@ -319,7 +324,8 @@ func halt() -> void:
 
 
 ## Run one editor script. [signal test_started] and [signal test_finished] carry the UI.
-func process_test( script_path:String ) -> void:
+## The returned row is the one those signals already delivered.
+func process_test( script_path:String ) -> TR_Result:
 	var heading:Dictionary = _case_heading( script_path )
 	var hooks:Dictionary = {}
 	test_started.emit( script_path, str( heading.title ), str( heading.description ), hooks )
@@ -331,6 +337,7 @@ func process_test( script_path:String ) -> void:
 
 	var ran:TR_Result = await _run_path( script_path, slot )
 	test_finished.emit( script_path, ran, _info_text( ran ) )
+	return ran
 
 
 ## Run each path. True when [method halt] stopped the walk early.
@@ -342,7 +349,7 @@ func process_selection( paths:PackedStringArray ) -> bool:
 			stopped = true
 			break
 
-		await process_test( script_path )
+		var _row:TR_Result = await process_test( script_path )
 
 	if _halt_selection:
 		stopped = true
@@ -403,22 +410,7 @@ func store_editor_run( script_path:String, row:TR_Result ) -> void:
 		return
 
 	var passed:bool = row.runcode == OK
-	var entry:Dictionary = {
-		&"path": script_path,
-		&"group": group_for_path( script_path ),
-		&"retcode": row.runcode,
-		&"status": row.status,
-		&"phase": row.phase,
-		&"output": row.output,
-		&"reason": row.reason,
-		&"host": row.host,
-		&"launch": row.launch,
-		&"hint": row.hint,
-		&"extra": row.extra,
-	}
-	if not row.sections.is_empty():
-		entry.sections = row.sections
-
+	var entry:Dictionary = stored_entry( script_path, row, group_for_path( script_path ) )
 	var results:Dictionary = {
 		&"ok": passed,
 		&"ran": 1,
@@ -434,6 +426,222 @@ func store_editor_run( script_path:String, row:TR_Result ) -> void:
 	store_results( results, run_id )
 	last_results = results
 	last_log_path = str( results.log_path )
+	if last_log_path != "":
+		remember_shown( script_path, row.launch, last_log_path )
+
+
+## The test entry [method store_editor_run] writes. [code]retcode[/code] stays for the log.
+## Phases, hooks, and children stay on the entry so a later open can rebuild the card.
+static func stored_entry( script_path:String, row:TR_Result, group:String ) -> Dictionary:
+	var entry:Dictionary = row.to_dict()
+	entry[ &"path" ] = script_path
+	entry[ &"group" ] = group
+	entry[ &"retcode" ] = row.runcode
+	return entry
+
+
+## Absolute path of the shown list. One list per output folder.
+static func shown_path() -> String:
+	return TR_Opts.output_folder().path_join( SHOWN_JSON_NAME )
+
+
+## Keep [param json_path] as the latest run of [param script_path] for [param launch_id].
+## The case stays where it first appeared. An empty [param file_path] uses [method shown_path].
+static func remember_shown( script_path:String, launch_id:int, json_path:String, file_path:String = "" ) -> void:
+	assert( script_path != "" )
+	assert( json_path != "" )
+	var list_path:String = _shown_file( file_path )
+	var cases:Array = _read_shown_cases( list_path )
+	var case_row:Dictionary = {}
+	var found:bool = false
+	for item:Variant in cases:
+		if not item is Dictionary:
+			continue
+
+		var row:Dictionary = item
+		if str( row.get( &"path", "" ) ) != script_path:
+			continue
+
+		case_row = row
+		found = true
+		break
+
+	if not found:
+		case_row = { &"path": script_path, &"launches": [] }
+		cases.append( case_row )
+
+	var launches_v:Variant = case_row.get( &"launches", [] )
+	var launches:Array = []
+	if launches_v is Array:
+		launches = launches_v
+
+	var replaced:bool = false
+	for launch_item:Variant in launches:
+		if not launch_item is Dictionary:
+			continue
+
+		var launch_row:Dictionary = launch_item
+		if _shown_launch( launch_row ) != launch_id:
+			continue
+
+		launch_row[ &"json" ] = json_path
+		replaced = true
+		break
+
+	if not replaced:
+		launches.append( { &"launch": launch_id, &"json": json_path } )
+		case_row[ &"launches" ] = launches
+
+	_write_shown_cases( list_path, cases )
+
+
+## Drop every launch of [param script_path]. The result files stay.
+## An empty [param file_path] uses [method shown_path].
+static func forget_shown( script_path:String, file_path:String = "" ) -> void:
+	assert( script_path != "" )
+	var list_path:String = _shown_file( file_path )
+	var cases:Array = _read_shown_cases( list_path )
+	var kept:Array = []
+	for item:Variant in cases:
+		if not item is Dictionary:
+			continue
+
+		var row:Dictionary = item
+		if str( row.get( &"path", "" ) ) == script_path:
+			continue
+
+		kept.append( row )
+
+	_write_shown_cases( list_path, kept )
+
+
+## The shown list becomes empty. Result files stay.
+## An empty [param file_path] uses [method shown_path].
+static func clear_shown( file_path:String = "" ) -> void:
+	_write_shown_cases( _shown_file( file_path ), [] )
+
+
+## One dictionary per launch still on screen, in list order.
+## Keys are [code]path[/code], [code]launch[/code], and [code]row[/code].
+## An empty [param file_path] uses [method shown_path].
+static func shown_runs( file_path:String = "" ) -> Array:
+	var runs:Array = []
+	for item:Variant in _read_shown_cases( _shown_file( file_path ) ):
+		if not item is Dictionary:
+			continue
+
+		var case_row:Dictionary = item
+		var script_path:String = str( case_row.get( &"path", "" ) )
+		var launches_v:Variant = case_row.get( &"launches", [] )
+		if script_path == "" or not launches_v is Array:
+			continue
+
+		var launches:Array = launches_v
+		for launch_item:Variant in launches:
+			if not launch_item is Dictionary:
+				continue
+
+			var launch_row:Dictionary = launch_item
+			var row:TR_Result = result_from_file( str( launch_row.get( &"json", "" ) ) )
+			if row.path == "":
+				continue
+
+			var launch_id:int = _shown_launch( launch_row )
+			row.launch = launch_id as CaseSession.Launch
+			runs.append( {
+				&"path": script_path,
+				&"launch": launch_id,
+				&"row": row,
+			} )
+
+	return runs
+
+
+## The first test entry in a result json.
+## An empty [member TR_Result.path] means the file could not be read.
+static func result_from_file( json_path:String ) -> TR_Result:
+	var missing:TR_Result = TR_Result.new()
+	if json_path == "" or not FileAccess.file_exists( json_path ):
+		return missing
+
+	var parsed:Variant = JSON.parse_string( FileAccess.get_file_as_string( json_path ) )
+	if not parsed is Dictionary:
+		return missing
+
+	var results:Dictionary = parsed
+	var tests_v:Variant = results.get( &"tests", [] )
+	if not tests_v is Array:
+		return missing
+
+	var tests:Array = tests_v
+	if tests.is_empty() or not tests[ 0 ] is Dictionary:
+		return missing
+
+	var entry:Dictionary = tests[ 0 ]
+	return TR_Result.from_dict( entry )
+
+
+# An empty path is the list in the output folder. A probe passes its own file.
+static func _shown_file( file_path:String ) -> String:
+	if file_path != "":
+		return file_path
+	return shown_path()
+
+
+# Cases in the order they first appeared. Missing or broken files are an empty list.
+static func _read_shown_cases( file_path:String ) -> Array:
+	if not FileAccess.file_exists( file_path ):
+		return []
+
+	var parsed:Variant = JSON.parse_string( FileAccess.get_file_as_string( file_path ) )
+	if not parsed is Dictionary:
+		return []
+
+	var payload:Dictionary = parsed
+	var cases_v:Variant = payload.get( &"cases", [] )
+	if cases_v is Array:
+		return cases_v
+
+	return []
+
+
+# [param cases] is the list [method _read_shown_cases] returns.
+static func _write_shown_cases( file_path:String, cases:Array ) -> void:
+	var folder:String = file_path.get_base_dir()
+	if folder.begins_with( "user://" ) or folder.begins_with( "res://" ):
+		folder = ProjectSettings.globalize_path( folder )
+	if folder != "" and not DirAccess.dir_exists_absolute( folder ):
+		var mk:Error = DirAccess.make_dir_recursive_absolute( folder )
+		if mk != OK and not DirAccess.dir_exists_absolute( folder ):
+			push_warning( "TestRunnerService: cannot create %s" % folder )
+			return
+
+	var text:String = JSON.stringify( { &"cases": cases }, "\t" )
+	var access:FileAccess = FileAccess.open( file_path, FileAccess.WRITE )
+	if access == null:
+		push_warning(
+				"TestRunnerService: failed to write %s: %s"
+				% [ file_path, error_string( FileAccess.get_open_error() ) ]
+		)
+		return
+
+	var stored:bool = access.store_string( text )
+	access.close()
+	if not stored:
+		push_warning( "TestRunnerService: failed to write %s" % file_path )
+
+
+# JSON stores launch ids as floats. The list compares them as ints.
+static func _shown_launch( row:Dictionary ) -> int:
+	var value:Variant = row.get( &"launch", 0 )
+	if value is int:
+		return value
+
+	if value is float:
+		var number:float = value
+		return int( number )
+
+	return 0
 
 
 ## Group whose folder contains [param script_path]. The parent folder name otherwise.

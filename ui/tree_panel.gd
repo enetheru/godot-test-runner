@@ -683,7 +683,7 @@ func _walk_editor( files:Array, should_halt:Callable ) -> bool:
 			continue
 		if not _tree.kind_allows( CaseSession.Launch.EDITORSCRIPT, item ):
 			continue
-		await _service.process_test( _tree.row_path( item ) )
+		var _row:TR_Result = await _service.process_test( _tree.row_path( item ) )
 		var path:String = _tree.row_path( item )
 		if _break_on_fail \
 		and _column_record( _column_kind_id, path, _report_row( path ) ):
@@ -895,6 +895,12 @@ func clear_run_status() -> void:
 ## Drop one script's row result. The other rows stay.
 func clear_path_status( path:String ) -> void:
 	_tree.forget( path )
+
+
+## Paint one restored run. The word matches the results cell.
+func show_stored( path:String, kind_id:int, row:TR_Result ) -> void:
+	var logged:String = "\n".join( TR_Result.plain( row.output ) )
+	_store_status( path, kind_id, row, logged )
 
 
 # The tree marks are a copy. The defs still hold the last results.

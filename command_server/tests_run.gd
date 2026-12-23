@@ -241,9 +241,9 @@ func _show_confirm_dialog(
 	if paths.size() > max_show:
 		preview.append( "  … +%d more" % ( paths.size() - max_show ) )
 	var mode_line:String = (
-			"Runs in parallel on the editor main thread (same as TestRunner UI)."
+			"Runs in parallel on the editor main thread. Each case is a card on the Test Runner panel."
 			if opts.get( "parallel", false )
-			else "Runs sequentially on the editor main thread (default)."
+			else "Runs sequentially on the editor main thread. Each case is a card on the Test Runner panel."
 	)
 	var play_mode:String = str( opts.get( "play", "" ) )
 	if not play_mode.is_empty():

@@ -15,10 +15,6 @@ extends Node
 
 ## Sequential by default. Parallel launches every script without awaiting the previous.
 
-const CaseSession = preload("uid://blrcpfnrs606p")
-const StrategySession = preload("uid://yfn2jm4gvf36")
-const RunHost = CaseSession.RunHost
-
 const TR_Service = preload( "uid://dmaf85hvsuhon" )
 
 
@@ -67,11 +63,13 @@ func start(
 		&"tests": [],
 	}
 
+	# The panel and the tree listen to the selection the service opens here.
+	service.begin_selection()
 	if use_parallel:
-		_run_parallel( paths, use_lvl, results, run_id, on_done )
+		_run_parallel( paths, results, run_id, on_done )
 	else:
-		await _run_sequential( paths, use_lvl, results, run_id )
-		_finish( results, on_done )
+		var stopped:bool = await _run_sequential( paths, results, run_id )
+		_finish( results, on_done, stopped )
 
 
 #       ██ ███    ██ ████████ ███████ ██████  ███    ██  █████  ██             #
@@ -81,35 +79,34 @@ func start(
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
 
+# Each script is one [method TR_Service.process_test]. Cancel stops before the next one.
+# True when the walk stopped early.
 func _run_sequential(
 			paths:PackedStringArray,
-			use_lvl:int,
 			results:Dictionary,
-			run_id:String ) -> void:
+			run_id:String ) -> bool:
 	var total:int = paths.size()
 	var i:int = 0
 	for path:String in paths:
+		if service.is_halting():
+			return true
+
 		i += 1
-		var entry:Dictionary = await _run_one( path, use_lvl )
+		var ran:TR_Result = await service.process_test( path )
+		var entry:Dictionary = _record( results, path, ran )
 		var tests_arr:Array = results.tests
 		tests_arr.append( entry )
-		results.ran = results.ran + 1
-		if entry.retcode == OK:
-			results.passed = results.passed + 1
-		else:
-			results.failed = results.failed + 1
-			results.ok = false
 		service.report_progress( i, total, entry )
 		# Persist after each test so a crash mid-batch keeps partial progress.
 		service.store_results( results, run_id )
 
+	return false
 
-## Parallel batch: same launch model as TestRunner UI process_selection.
-## Why flag exists: sequential-only could not prove suite isolation under real
-## concurrent load (UI Run-all). Default remains sequential.
+
+## Each script is one [method TR_Service.process_test], started without waiting.
+## The panel sees every case. The calls overlap. Default runs stay sequential.
 func _run_parallel(
 			paths:PackedStringArray,
-			use_lvl:int,
 			results:Dictionary,
 			run_id:String,
 			on_done:Callable ) -> void:
@@ -125,17 +122,16 @@ func _run_parallel(
 	results.tests = slots
 
 	if total == 0:
-		_finish( results, on_done )
+		_finish( results, on_done, false )
 		return
 
 	for i:int in total:
-		# No await — fire concurrent coroutines like process_test(file_item).
+		# No await. Each slot is one process_test, and the slots overlap.
 		@warning_ignore("missing_await")
 		_run_slot(
 				paths[i],
 				i,
 				total,
-				use_lvl,
 				results,
 				run_id,
 				left,
@@ -143,25 +139,19 @@ func _run_parallel(
 		)
 
 
+# One overlapping script. The summary slot keeps discovery order.
 func _run_slot(
 			path:String,
 			index:int,
 			total:int,
-			use_lvl:int,
 			results:Dictionary,
 			run_id:String,
 			left:Array,
 			on_done:Callable ) -> void:
-	var entry:Dictionary = await _run_one( path, use_lvl )
+	var ran:TR_Result = await service.process_test( path )
+	var entry:Dictionary = _record( results, path, ran )
 	var tests_arr:Array = results.tests
 	tests_arr[index] = entry
-
-	if entry.retcode == OK:
-		results.passed = results.passed + 1
-	else:
-		results.failed = results.failed + 1
-		results.ok = false
-	results.ran = results.ran + 1
 
 	var done_n:int = results.ran
 	service.report_progress( done_n, total, entry )
@@ -169,92 +159,27 @@ func _run_slot(
 
 	left[0] = left[0] - 1
 	if left[0] <= 0:
-		_finish( results, on_done )
+		_finish( results, on_done, service.is_halting() )
 
 
-func _finish( results:Dictionary, on_done:Callable ) -> void:
+# The panel row and the command reply share this entry.
+func _record( results:Dictionary, path:String, ran:TR_Result ) -> Dictionary:
+	var entry:Dictionary = service.stored_entry( path, ran, service.group_for_path( path ) )
+	results.ran = results.ran + 1
+	if ran.runcode == OK:
+		results.passed = results.passed + 1
+	else:
+		results.failed = results.failed + 1
+		results.ok = false
+	return entry
+
+
+# The selection closes before the command receives the summary.
+func _finish( results:Dictionary, on_done:Callable, stopped:bool ) -> void:
+	service.end_selection( stopped )
 	service.last_results = results
 	service.last_log_path = str( results.log_path )
 	service.is_running = false
 	service.report_finished( results )
 	if on_done.is_valid():
 		on_done.call( results )
-
-
-func _run_one( script_path:String, _use_lvl:int ) -> Dictionary:
-	var group_name:String = _group_for_path( script_path )
-	var entry:Dictionary = {
-		&"path": script_path,
-		&"group": group_name,
-		&"retcode": FAILED,
-		&"status": CaseSession.Status.FAIL,
-		&"output": [],
-		&"launch": CaseSession.Launch.EDITORSCRIPT,
-	}
-
-	if not ResourceLoader.exists( script_path ) \
-	and not FileAccess.file_exists( script_path ):
-		entry.output = ["Resource not found: %s" % script_path]
-		return entry
-
-	var script_res:Resource = ResourceLoader.load(
-			script_path,
-			"",
-			ResourceLoader.CACHE_MODE_REPLACE
-	)
-	if script_res == null \
-	or not ( script_res is GDScript ):
-		entry.output = ["Failed to load GDScript: %s" % script_path]
-		return entry
-
-	var script:GDScript = script_res
-	if not script.can_instantiate():
-		entry.output = ["Cannot instantiate: %s" % script_path]
-		return entry
-
-	if CaseSession.is_case_script( script ) \
-	or StrategySession.is_strategy_script( script ):
-		return await _run_loaded( script, entry )
-
-	entry.output = ["Not a case: %s" % script_path]
-	return entry
-
-
-func _run_loaded( script:GDScript, entry:Dictionary ) -> Dictionary:
-	var scene_tree:SceneTree = _host_tree()
-	var path:String = entry.path
-	var ran:TR_Result
-	if CaseSession.is_case_script( script ):
-		ran = await CaseSession.run_editor(
-				script, scene_tree, RunHost.EDITOR, path )
-	else:
-		ran = await StrategySession.run_editor(
-				script, scene_tree, RunHost.EDITOR, path )
-	return _took( entry, ran )
-
-
-func _host_tree() -> SceneTree:
-	var scene_tree:SceneTree = get_tree()
-	if scene_tree != null:
-		return scene_tree
-	var loop:MainLoop = Engine.get_main_loop()
-	if loop is SceneTree:
-		return loop
-	return null
-
-
-func _took( entry:Dictionary, ran:TR_Result ) -> Dictionary:
-	entry.retcode = ran.runcode
-	entry.status = ran.status
-	entry.phase = ran.phase
-	entry.launch = ran.launch
-	entry.output = ran.output
-	entry.reason = ran.reason
-	entry.extra = ran.extra
-	if not ran.sections.is_empty():
-		entry.sections = ran.sections
-	return entry
-
-
-func _group_for_path( script_path:String ) -> String:
-	return service.group_for_path( script_path )
