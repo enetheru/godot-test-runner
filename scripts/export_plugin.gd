@@ -17,9 +17,10 @@ extends EditorExportPlugin
 ## addon. [code]*[/code] skips the whole addon. This script and its
 ## [code].uid[/code] are always skipped.
 ##
-## Scripts under [code]runner/hooks/[/code] are not referenced by the player
-## scene. They are found by a directory scan. Each [code].gd[/code] in that
-## folder is copied into the pack here, without this script naming them.
+## Scripts under [code]hooks/[/code] are not referenced by the player
+## scene. They are found by a directory scan. Each [code].gd[/code] and
+## [code]require.cfg[/code] in that tree is copied into the pack here,
+## without this script naming them.
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
 # ██   ██ ██   ██ ██    ██ ██   ██ ██      ██   ██    ██    ██ ██      ██      #
@@ -93,21 +94,30 @@ func _add_hook_scripts() -> void:
 	if root.is_empty():
 		return
 
-	var hooks:String = root.path_join( "runner/hooks" ).simplify_path()
-	var dir:DirAccess = DirAccess.open( hooks )
+	var hooks:String = root.path_join( "hooks" ).simplify_path()
+	_add_hook_dir( hooks )
+
+
+func _add_hook_dir( folder:String ) -> void:
+	var dir:DirAccess = DirAccess.open( folder )
 	if dir == null:
 		return
 
 	for file_name:String in dir.get_files():
-		if not file_name.ends_with( ".gd" ):
+		if not file_name.ends_with( ".gd" ) and file_name != "require.cfg":
 			continue
 
-		var path:String = hooks.path_join( file_name )
+		var path:String = folder.path_join( file_name )
 		var bytes:PackedByteArray = FileAccess.get_file_as_bytes( path )
 		if bytes.is_empty():
 			continue
 
 		add_file( path, bytes, false )
+
+	for folder_name:String in dir.get_directories():
+		if folder_name.is_empty() or folder_name.begins_with( "." ):
+			continue
+		_add_hook_dir( folder.path_join( folder_name ) )
 
 
 

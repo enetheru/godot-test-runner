@@ -17,6 +17,8 @@ const Self = preload("Opts.gd")
 
 const Log = preload( "../scripts/logging.gd" )
 
+const HookRequire = preload( "hook_require.gd" )
+
 const PREFIX:String = "plugin/test_runner"
 
 const DEFAULT_CASES_DIR:String = "res://tests"
@@ -425,10 +427,12 @@ func                        __Hooks__________________              ()->void:pass
 # ╰────────────────────────
 
 ## Walk [member hooks]. Keep each script that extends TR_Hook, and cache
-## its options script and shared resource.
+## its options script and shared resource. [constant HookRequire] leaves a
+## folder unloaded when its engine class is missing.
 static func scan_hooks() -> void:
 	_hooks.clear()
 	_hook_order = []
+	HookRequire.clear()
 
 	var visited:Dictionary = {}
 	for root:String in _hook_roots():
@@ -561,6 +565,9 @@ static func _scan_hook_dir( folder_path:String, depth:int, visited:Dictionary ) 
 	if opened == null:
 		# A missing folder is not a case failure. The card stays the case result.
 		push_warning( "TR_Opts.scan_hooks: missing %s" % folder_path )
+		return
+
+	if HookRequire.decline( folder_path ):
 		return
 
 	var file_names:PackedStringArray = DirAccess.get_files_at( folder_path )
