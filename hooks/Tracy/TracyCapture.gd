@@ -259,7 +259,7 @@ func _bind_host( owner:Object ) -> void:
 ## Options-list gate. [member CaseSession.hook_paths] still runs this script. A case may also append an instance in [method TR_Case._configure].
 func _accept() -> bool:
 	_bind_opts()
-	return opts.enabled and is_configured( opts ) and Engine.has_singleton( &"Profiler" )
+	return is_configured( opts ) and Engine.has_singleton( &"Profiler" )
 
 
 ## Launch the capture and wait until this process accepts it.

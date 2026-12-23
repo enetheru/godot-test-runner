@@ -60,15 +60,6 @@ const FEATURE_BITS:PackedInt32Array = [
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
 
-## Run this hook for every case when its script is in the options list.
-@export var enabled:bool = false:
-	set( value ):
-		if enabled == value:
-			return
-		enabled = value
-		emit_changed()
-
-
 ## Path to python.exe. Empty falls back to TRACY_PYTHON.
 @export_global_file( "*.exe" ) var python_exe:String = "":
 	set( value ):
@@ -190,18 +181,6 @@ static var _shared:Self
 #     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
 #      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
 func                        ________OVERRIDES________              ()->void:pass
-
-func uses_enabled() -> bool:
-	return true
-
-
-func hook_enabled() -> bool:
-	return enabled
-
-
-func set_hook_enabled( on:bool ) -> void:
-	enabled = on
-
 
 static func shared() -> TR_HookOpts:
 	var loaded:Resource = TR_Opts.load_saved( _shared, _OPTS_PATH, Self )

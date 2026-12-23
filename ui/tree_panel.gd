@@ -305,16 +305,6 @@ func _on_run_kind_index_pressed( index:int ) -> void:
 func _on_hooks_index_pressed( index:int ) -> void:
 	var popup:PopupMenu = _hook_menu.get_popup()
 	popup.toggle_item_checked( index )
-	var path_v:Variant = popup.get_item_metadata( index )
-	if path_v is String:
-		var cfg:TR_HookOpts = TR_Opts.configuration_for( path_v )
-		if cfg != null and cfg.uses_enabled():
-			_hooks_writing = true
-			cfg.set_hook_enabled( popup.is_item_checked( index ) )
-			_hooks_writing = false
-			_refresh_hooks_title()
-			return
-
 	_keep_hooks()
 	_refresh_hooks_title()
 
@@ -1208,7 +1198,7 @@ func _keep_run_kinds() -> void:
 	opts.enabled_run_kinds = mask
 
 
-# The saved list is restored. Empty keeps every hook on.
+# The saved bools are restored. A missing path stays on.
 func _build_hooks() -> void:
 	if _hook_menu == null:
 		return
@@ -1217,10 +1207,14 @@ func _build_hooks() -> void:
 		_hook_menu.visible = false
 		return
 
-	var enabled:PackedStringArray = PackedStringArray()
+	var enabled:Dictionary[String, bool] = {}
 	var opts:TR_Opts = TR_Opts.shared()
 	if opts != null:
 		enabled = opts.enabled_hooks
+		if not opts.changed.is_connected( _on_hook_opts_changed ):
+			var opts_err:int = opts.changed.connect( _on_hook_opts_changed )
+			if opts_err != OK:
+				push_error( "tree_panel: options connect failed (%s)" % error_string( opts_err ) )
 
 	var popup:PopupMenu = _hook_menu.get_popup()
 	popup.clear()
@@ -1230,15 +1224,10 @@ func _build_hooks() -> void:
 	var id:int = 0
 	for path:String in TR_Opts.hook_paths():
 		var label:String = path.get_file().get_basename()
-		var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
-		var on:bool = enabled.is_empty() or enabled.has( path )
-		if cfg != null and cfg.uses_enabled():
-			on = cfg.hook_enabled()
+		var on:bool = true
+		if enabled.has( path ):
+			on = enabled[ path ]
 		_add_hook( popup, label, path, id, on )
-		if cfg != null and not cfg.changed.is_connected( _on_hook_opts_changed ):
-			var err:int = cfg.changed.connect( _on_hook_opts_changed )
-			if err != OK:
-				push_error( "tree_panel: hook options connect failed (%s)" % error_string( err ) )
 		id += 1
 	_connect( popup.index_pressed, _on_hooks_index_pressed, "hooks" )
 
@@ -1269,16 +1258,15 @@ func _refresh_hooks_title() -> void:
 	_hook_menu.text = "%d hooks" % count
 
 
-# The check writes the enabled list. All on stores an empty list.
-# A hook with an enabled flag is not in that list.
+# The check writes one bool per hook path.
+# A hook with an enabled flag is not in that dictionary.
 func _keep_hooks() -> void:
 	var opts:TR_Opts = TR_Opts.shared()
 	if opts == null or _hook_menu == null:
 		return
 
 	_hooks_writing = true
-	var enabled:PackedStringArray = PackedStringArray()
-	var limited:bool = false
+	var enabled:Dictionary[String, bool] = {}
 	var popup:PopupMenu = _hook_menu.get_popup()
 	for index:int in popup.item_count:
 		var path_v:Variant = popup.get_item_metadata( index )
@@ -1289,25 +1277,21 @@ func _keep_hooks() -> void:
 		if path.is_empty():
 			continue
 
-		var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
-		if cfg != null and cfg.uses_enabled():
-			continue
+		enabled[ path ] = popup.is_item_checked( index )
 
-		if popup.is_item_checked( index ):
-			var _added:bool = enabled.append( path )
-		else:
-			limited = true
-
-	if not limited:
-		enabled = PackedStringArray()
 	opts.enabled_hooks = enabled
 	_hooks_writing = false
 
 
-# The options checkbox changed a hook flag. The menu checks follow. The popup stays.
+# The options dictionary changed. The menu checks follow. The popup stays.
 func _on_hook_opts_changed() -> void:
 	if _hooks_writing or _hook_menu == null:
 		return
+
+	var flags:Dictionary[String, bool] = {}
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts != null:
+		flags = opts.enabled_hooks
 
 	var popup:PopupMenu = _hook_menu.get_popup()
 	for index:int in popup.item_count:
@@ -1315,11 +1299,11 @@ func _on_hook_opts_changed() -> void:
 		if not path_v is String:
 			continue
 
-		var cfg:TR_HookOpts = TR_Opts.configuration_for( path_v )
-		if cfg == null or not cfg.uses_enabled():
-			continue
-
-		popup.set_item_checked( index, cfg.hook_enabled() )
+		var path:String = path_v
+		var on:bool = true
+		if flags.has( path ):
+			on = flags[ path ]
+		popup.set_item_checked( index, on )
 
 	_refresh_hooks_title()
 

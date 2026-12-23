@@ -22,67 +22,6 @@ const _NO_PROFILER_TIP:String = "This editor has no Profiler, so Tracy capture i
 
 
 ##[codeblock lang=text]
-##│ ___           _    _        _
-##│| __|_ _  __ _| |__| |___ __| |
-##│| _|| ' \/ _` | '_ \ / -_) _` |
-##│|___|_||_\__,_|_.__/_\___\__,_|
-##╰─────────────────────────────────
-##[/codeblock]Check box for the enabled flag.
-class Enabled extends EditorProperty:
-	# Switch. _init builds it.
-	var _check:CheckButton
-	# True while this editor is writing the control, so the signal does not echo.
-	var _listening:bool = false
-
-
-	func _on_toggled( pressed:bool ) -> void:
-		emit_changed( &"enabled", pressed )
-
-
-	func _init() -> void:
-		_check = CheckButton.new()
-		_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		add_child( _check )
-		add_focusable( _check )
-		# 0 is the default connect flags, and that enum has no member for it.
-		var err:int = _check.toggled.connect( _on_toggled )
-		if err != OK:
-			push_error( "tracy_inspector.Enabled: toggle connect failed (%s)" % error_string( err ) )
-
-
-	func _update_property() -> void:
-		# _listen
-		if not _listening:
-			var opts:Resource = get_edited_object() as Resource
-			if opts != null:
-				# 0 is the default connect flags, and that enum has no member for it.
-				var err:int = opts.changed.connect( _sync )
-				if err != OK:
-					push_error( "tracy_inspector.Enabled: changed connect failed (%s)" % error_string( err ) )
-				else:
-					_listening = true
-		_sync()
-
-
-	func _sync() -> void:
-		var opts:TracyOpts = get_edited_object() as TracyOpts
-		if opts == null:
-			return
-		var supported:bool = Engine.has_singleton( &"Profiler" )
-		var capture_ready:bool = supported and _Capture.is_configured( opts )
-		_check.visible = supported
-		_check.disabled = not capture_ready
-		_check.set_pressed_no_signal( opts.enabled )
-		if not supported:
-			_check.tooltip_text = _NO_PROFILER_TIP
-			return
-		if capture_ready:
-			_check.tooltip_text = _READY_TIP
-			return
-		_check.tooltip_text = _LOCKED_TIP
-
-
-##[codeblock lang=text]
 ##│ ___         _
 ##│| _ \__ _ __| |
 ##│|  _/ _` / _` |
@@ -167,8 +106,6 @@ func                        _________METHODS_________              ()->void:pass
 
 static func for_property( prop_name:String ) -> EditorProperty:
 	match prop_name:
-		"enabled":
-			return Enabled.new()
 		"pad_s":
 			return Pad.new()
 		_:

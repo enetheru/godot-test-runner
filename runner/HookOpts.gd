@@ -39,31 +39,6 @@ static func shared() -> TR_HookOpts:
 	return null
 
 
-## True when this resource has an [code]enabled[/code] property.
-func uses_enabled() -> bool:
-	for prop:Dictionary in get_property_list():
-		if str( prop.get( &"name", "" ) ) == "enabled":
-			return true
-
-	return false
-
-
-## The [code]enabled[/code] flag. True when this resource has no such property.
-func hook_enabled() -> bool:
-	if not uses_enabled():
-		return true
-
-	return bool( get( &"enabled" ) )
-
-
-## Write the [code]enabled[/code] flag. No effect when this resource has no such property.
-func set_hook_enabled( on:bool ) -> void:
-	if not uses_enabled():
-		return
-
-	set( &"enabled", on )
-
-
 ## Editor for [param prop_name]. Null keeps the default control.
 ##
 ## The companion script is optional. It sits beside this script:

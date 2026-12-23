@@ -119,7 +119,25 @@ func _init() -> void:
 		var hook_err:int = _opts.changed.connect( _publish_hook_opts )
 		if hook_err != OK:
 			push_error( "TestRunner._init: hook opts connect failed (%s)" % error_string( hook_err ) )
+	if not _opts.changed.is_connected( _publish_enabled_hooks ):
+		var flag_err:int = _opts.changed.connect( _publish_enabled_hooks )
+		if flag_err != OK:
+			push_error( "TestRunner._init: enabled hooks connect failed (%s)" % error_string( flag_err ) )
 	_publish_hook_opts()
+	_publish_enabled_hooks()
+
+
+# Project Settings keeps whatever dictionary it was last given. Write one key per hook script.
+func _publish_enabled_hooks() -> void:
+	if _opts == null:
+		return
+
+	var setting_name:String = TR_Opts.PREFIX.path_join( "Run" ).path_join( "enabled_hooks" )
+	var had:bool = ProjectSettings.has_setting( setting_name )
+	var flags:Dictionary[String, bool] = _opts.enabled_hooks
+	ProjectSettings.set_setting( setting_name, flags )
+	if not had:
+		ProjectSettings.set_initial_value( setting_name, flags )
 
 
 # The options file does not store hook_opts. Project Settings lists the saved files.

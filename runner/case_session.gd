@@ -1754,27 +1754,23 @@ func _hook_from_script( gd:GDScript, forced:bool ) -> Variant:
 
 
 # The same script must not be loaded twice. A forced path is one the case asked for.
-# An empty enabled list keeps every hook. A non-empty list is the ones left on.
+# A missing path stays on. False turns that hook off.
 func _load_hook_paths( seen:Dictionary, paths:PackedStringArray, forced:bool ) -> String:
-	var menu_skip:PackedStringArray = PackedStringArray()
+	var enabled_hooks:Dictionary = {}
 	if not forced:
 		var listed:TR_Opts = TR_Opts.shared()
 		if listed != null:
-			menu_skip = listed.enabled_hooks
+			enabled_hooks = listed.enabled_hooks
 
 	for path:String in paths:
 		if path.is_empty() \
 		or seen.has( path ):
 			continue
 		if not forced:
-			# A hook with its own enabled flag ignores the menu list. That flag is the gate.
-			# An empty menu list keeps every other hook on.
-			var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
+			# A missing path stays on. False turns that hook off.
 			var skipped:bool = hook_skip.has( path )
-			if not menu_skip.is_empty() and not menu_skip.has( path ):
+			if enabled_hooks.has( path ) and not bool( enabled_hooks[ path ] ):
 				skipped = true
-			if cfg != null and cfg.uses_enabled():
-				skipped = false
 			if skipped:
 				continue
 

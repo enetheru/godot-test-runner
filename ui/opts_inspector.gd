@@ -168,9 +168,44 @@ class RunKinds extends EditorProperty:
 ##╰───────────────────────────────────────────
 ##[/codeblock]One hook's options. The heading stays when the body is folded.
 class HookPanel extends FoldableContainer:
+	var _path:String = ""
+
+
+	func _is_on() -> bool:
+		var opts:TR_Opts = TR_Opts.shared()
+		if opts == null:
+			return true
+
+		var flags:Dictionary[String, bool] = opts.enabled_hooks
+		if flags.has( _path ):
+			return flags[ _path ]
+		return true
+
+
+	func _on_toggled( on:bool ) -> void:
+		var opts:TR_Opts = TR_Opts.shared()
+		if opts == null:
+			return
+
+		var flags:Dictionary[String, bool] = opts.enabled_hooks
+		flags[ _path ] = on
+		opts.enabled_hooks = flags
+
+
 	func _init( script_path:String, cfg:TR_HookOpts ) -> void:
+		_path = script_path
 		title = script_path.get_file().get_basename()
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var box:CheckBox = CheckBox.new()
+		box.text = ""
+		box.tooltip_text = "Enable this hook"
+		box.focus_mode = Control.FOCUS_NONE
+		box.mouse_filter = Control.MOUSE_FILTER_STOP
+		box.button_pressed = _is_on()
+		var err:int = box.toggled.connect( _on_toggled )
+		if err != OK:
+			push_error( "HookPanel: toggle connect failed (%s)" % error_string( err ) )
+		add_title_bar_control( box )
 		if cfg == null:
 			var missing:Label = Label.new()
 			missing.text = "This hook has no options."
@@ -226,6 +261,9 @@ func _parse_property(
 		return true
 	if _object is TR_Opts and prop == "enabled_run_kinds":
 		add_property_editor( "enabled_run_kinds", RunKinds.new() )
+		return true
+	# The fold header is the control. The property stays in the list for Project Settings.
+	if _object is TR_Opts and prop == "enabled_hooks":
 		return true
 	if _object is TR_Opts and prop == "hook_opts":
 		for path:String in TR_Opts.hook_paths():

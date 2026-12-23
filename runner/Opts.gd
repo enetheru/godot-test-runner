@@ -193,13 +193,17 @@ static var _hook_order:Array[String] = []
 		emit_changed()
 
 
-## Hook scripts left on. Empty keeps every hook on.
-## A hook with its own enabled flag is not gated by this list.
-@export var enabled_hooks:PackedStringArray = PackedStringArray():
+## One bool per detected hook script. A missing path stays on.
+## A hook with its own enabled flag is not gated by this dictionary.
+var _hook_flags:Dictionary[String, bool] = {}
+@export var enabled_hooks:Dictionary[String, bool]:
+	get:
+		return _hook_flag_map( _hook_flags )
 	set( value ):
-		if enabled_hooks == value:
+		var merged:Dictionary[String, bool] = _hook_flag_map( value )
+		if _hook_flags == merged:
 			return
-		enabled_hooks = value
+		_hook_flags = merged
 		emit_changed()
 
 
@@ -255,6 +259,17 @@ func _pin_hooks_dir() -> void:
 		return
 
 	hooks = PackedStringArray( [ folder ] )
+
+
+# Every detected hook script is a key. A stored bool wins. The rest stay on.
+func _hook_flag_map( stored:Dictionary[String, bool] ) -> Dictionary[String, bool]:
+	var shown:Dictionary[String, bool] = {}
+	for path:String in hook_paths():
+		var on:bool = true
+		if stored.has( path ):
+			on = stored[ path ]
+		shown[ path ] = on
+	return shown
 
 
 ## The inspector shows these rows while Advanced is off.
