@@ -155,8 +155,8 @@ func pre() -> void:
 ## Run [method _post], store its error in [member retcode], and emit [signal done].
 func post() -> void:
 	# An override may await. The base declaration cannot say so.
-	@warning_ignore( "redundant_await" )
 	_post_started = true
+	@warning_ignore( "redundant_await" )
 	retcode = await _post()
 	done.emit( retcode )
 

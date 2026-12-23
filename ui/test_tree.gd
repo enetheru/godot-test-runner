@@ -57,11 +57,14 @@ var _filters:Dictionary = {}
 # path -> TR_Case.Flags. Dropped on rebuild and when a case saves a new features mask.
 var _row_flags:Dictionary[String, int] = {}
 
-# path -> kind -> Status. The run icon and the status column both read this.
+# path -> launch id -> Status. The run icon and the status column both read this.
 var _kind_status:Dictionary = {}
 
-# path -> kind -> column text. A phase failure is the phase plus the status.
+# path -> launch id -> column text. A phase failure is the phase plus the status.
 var _kind_text:Dictionary = {}
+
+# Launch ids of the columns on screen, in [constant RUN] order.
+var _shown_launches:Array[int] = []
 
 # Header icons. Laid out once the tree has a size.
 var _kind_headers:Array[TextureRect] = []
@@ -159,9 +162,13 @@ func _on_gui_input( event:InputEvent ) -> void:
 						file_picked.emit( item )
 				else:
 					file_picked.emit( item )
-			elif kind_allows( RUN[ column - Column.size()], item ):
-				_press_kind( item, column - Column.size() )
-				accept_event()
+			else:
+				var slot:int = column - Column.size()
+				if slot >= 0 and slot < _shown_launches.size():
+					var launch_id:int = _shown_launches[ slot ]
+					if kind_allows( launch_id, item ):
+						_press_kind( item, launch_id )
+						accept_event()
 
 
 # FIXME Missing docstring
@@ -222,6 +229,7 @@ func _ready() -> void:
 	_listen( gui_input, _on_gui_input )
 	_listen( resized, _layout_kind_headers )
 	_listen( item_collapsed, _on_collapsed )
+	_sync_shown_launches()
 	_ensure_kind_headers()
 	_ensure_fold_buttons()
 	if is_part_of_edited_scene():
@@ -251,6 +259,16 @@ func                        _________METHODS_________              ()->void:pass
 func set_filter( key:StringName, value:Variant ) -> void:
 	_filters[key] = value
 	apply_filters()
+	if key != FILTER_KINDS:
+		return
+
+	_configure_run_columns()
+	var root:TreeItem = get_root()
+	if root != null:
+		_relock_items( root )
+		_repaint_files( root )
+	_header_settle = 0
+	_layout_kind_headers.call_deferred()
 
 
 ## Show the rows that pass the stored filters.
@@ -309,24 +327,7 @@ func rebuild( defs:Array ) -> void:
 	drop_kind_cache()
 	clear()
 
-	columns = Column.size() + RunKind.size()
-	scroll_horizontal_enabled = true
-	set_column_title( Column.TEST, "Test" )
-	set_column_expand( Column.TEST, true )
-	set_column_title( Column.STATUS, "Status" )
-	set_column_expand( Column.STATUS, false )
-	set_column_clip_content( Column.STATUS, true )
-
-	for kind:int in RunKind.size():
-		var column:int = Column.size() + kind
-		set_column_title( column, "" )
-		set_column_title_tooltip_text(
-			column,
-			CaseSession.launch_defs[ RUN[ kind ] ].name )
-		set_column_expand( column, false )
-		set_column_clip_content( column, false )
-
-	_fit_result_columns()
+	_configure_run_columns()
 	_header_settle = 0
 	_layout_kind_headers.call_deferred()
 
@@ -519,21 +520,19 @@ func forget( path:String ) -> void:
 	repaint_path( path )
 
 
-## Store one kind's status. [param text] is the column word once that kind has finished.
+## Store one launch's status. [param text] is the column word once that launch has finished.
 func remember(
 		path:String,
 		host_id:int,
 		status:Status = Status.PENDING,
 		text:String = "" ) -> void:
-	var kind:int = _kind_for_host( host_id )
-	if path == "" \
-	or kind < 0:
+	if path == "":
 		return
 
 	var words:Dictionary = {}
 	if _kind_status.has( path ):
 		words = _kind_status[path]
-	words[kind] = status
+	words[ host_id ] = status
 	_kind_status[path] = words
 	if status == Status.PENDING or status == Status.INPROGRESS:
 		return
@@ -543,18 +542,16 @@ func remember(
 		labels = _kind_text[path]
 	if text == "":
 		text = status_text( status )
-	labels[kind] = text
+	labels[ host_id ] = text
 	_kind_text[path] = labels
 
 
 ## FIXME Missing docstring
 func paint_kind( item:TreeItem, host_id:int ) -> void:
-	var kind:int = _kind_for_host( host_id )
-	if kind < 0 \
-	or item == null:
+	if item == null or _column_for_launch( host_id ) < 0:
 		return
 
-	_set_run_button( item, kind, _stored_status( row_path( item ), kind ) )
+	_set_run_button( item, host_id, _stored_status( row_path( item ), host_id ) )
 
 
 ## FIXME Missing docstring
@@ -598,10 +595,9 @@ func status_text( status:Status ) -> String:
 func                        ________INTERNAL_________              ()->void:pass
 
 # The stored status for this cell chooses run, cancel, or the inspector.
-func _press_kind( item:TreeItem, kind:int ) -> void:
+func _press_kind( item:TreeItem, launch_id:int ) -> void:
 	var path:String = row_path( item )
-	var launch_id:int = RUN[ kind ]
-	var status:Status = _stored_status( path, kind )
+	var status:Status = _stored_status( path, launch_id )
 	if status == Status.INPROGRESS:
 		cancel_requested.emit()
 		return
@@ -623,13 +619,55 @@ func _listen( sig:Signal, method:Callable ) -> void:
 		push_error( "test_tree: connect failed (%s)" % error_string( err ) )
 
 
-# FIXME Missing docstring
-func _kind_for_host( host_id:int ) -> int:
-	for kind:int in RunKind.size():
-		if RUN[ kind ] == host_id:
-			return kind
+# Checked runs, in [constant RUN] order. Before the menu chooses, every run is shown.
+func _sync_shown_launches() -> void:
+	var shown:Array[int] = []
+	if not Engine.is_editor_hint() or not _filters.has( FILTER_KINDS ):
+		for launch:int in RUN:
+			shown.append( launch )
+		_shown_launches = shown
+		return
+
+	var checked:Array = _filter_kinds()
+	for launch:int in RUN:
+		var on:bool = false
+		for id:Variant in checked:
+			if id == launch:
+				on = true
+				break
+		if on:
+			shown.append( launch )
+	_shown_launches = shown
+
+
+# The tree column for [param launch_id]. Negative when that run is not on screen.
+func _column_for_launch( launch_id:int ) -> int:
+	for slot:int in _shown_launches.size():
+		if _shown_launches[ slot ] == launch_id:
+			return Column.size() + slot
 
 	return -1
+
+
+# Build the run columns from [member _shown_launches]. Marks stay keyed by launch id.
+func _configure_run_columns() -> void:
+	_sync_shown_launches()
+	columns = Column.size() + _shown_launches.size()
+	scroll_horizontal_enabled = true
+	set_column_title( Column.TEST, "Test" )
+	set_column_expand( Column.TEST, true )
+	set_column_title( Column.STATUS, "Status" )
+	set_column_expand( Column.STATUS, false )
+	set_column_clip_content( Column.STATUS, true )
+	for slot:int in _shown_launches.size():
+		var column:int = Column.size() + slot
+		var launch_id:int = _shown_launches[ slot ]
+		set_column_title( column, "" )
+		set_column_title_tooltip_text( column, CaseSession.launch_defs[ launch_id ].name )
+		set_column_expand( column, false )
+		set_column_clip_content( column, false )
+	_fit_result_columns()
+	_ensure_kind_headers()
 
 
 #region Headers - Kind icons and fold buttons on the title band.
@@ -643,31 +681,39 @@ func                        __Headers________________              ()->void:pass
 
 # FIXME Missing docstring
 func _ensure_kind_headers() -> void:
-	if _kind_headers.size() == RunKind.size():
+	var same:bool = _kind_headers.size() == _shown_launches.size()
+	if same:
+		for slot:int in _shown_launches.size():
+			var current:TextureRect = _kind_headers[ slot ]
+			if current.get_meta( &"launch", -1 ) != _shown_launches[ slot ]:
+				same = false
+				break
+	if same:
 		return
 
 	for old:TextureRect in _kind_headers:
 		if is_instance_valid( old ):
-			old.queue_free()
-
+			old.free()
 	_kind_headers.clear()
-	for kind:int in RunKind.size():
+	for slot:int in _shown_launches.size():
+		var launch_id:int = _shown_launches[ slot ]
 		var rect := TextureRect.new()
-		rect.name = "KindHeader%d" % kind
+		rect.name = "KindHeader%d" % launch_id
+		rect.set_meta( &"launch", launch_id )
 		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		rect.texture = _launch_icons[ RUN[ kind ] ]
+		rect.texture = _launch_icons[ launch_id ]
 		add_child( rect )
 		_kind_headers.append( rect )
 
 
 # FIXME Missing docstring
 func _layout_kind_headers() -> void:
-	if _kind_headers.size() != RunKind.size():
+	if _kind_headers.size() != _shown_launches.size():
 		return
 
-	if get_column_width( Column.size() ) <= 1:
+	if get_column_width( Column.TEST ) <= 1:
 		if _header_layout_waits < 8:
 			_header_layout_waits += 1
 			_layout_kind_headers.call_deferred()
@@ -690,9 +736,10 @@ func _layout_kind_headers() -> void:
 	var x:float = left - scroll.x
 	for column:int in Column.size():
 		x += get_column_width( column )
-	for kind:int in RunKind.size():
-		var rect:TextureRect = _kind_headers[kind]
-		var width:int = get_column_width( Column.size() + kind )
+	for slot:int in _shown_launches.size():
+		var rect:TextureRect = _kind_headers[ slot ]
+		var width:int = get_column_width( Column.size() + slot )
+		rect.visible = true
 		var gap:float = get_theme_constant( &"h_separation" )
 		var pad_left:float = get_theme_constant( &"inner_item_margin_left" )
 		var pad_right:float = get_theme_constant( &"inner_item_margin_right" )
@@ -827,8 +874,8 @@ func _fit_result_columns() -> void:
 			+ get_theme_constant( &"inner_item_margin_right" ) \
 			+ RUN_ICON_SIZE.x
 
-	for kind:int in RunKind.size():
-		set_column_custom_minimum_width( Column.size() + kind, run_width )
+	for slot:int in _shown_launches.size():
+		set_column_custom_minimum_width( Column.size() + slot, run_width )
 
 #endregion Columns
 
@@ -910,9 +957,15 @@ func _add_file_row( test_def:TestDef, filename:String, parent_item:TreeItem ) ->
 
 
 # FIXME Missing docstring
+# A rebuilt column list adds cells. Those cells do not select.
+func _relock_items( item:TreeItem ) -> void:
+	_lock_result_columns( item )
+	for child:TreeItem in item.get_children():
+		_relock_items( child )
+
+
 func _lock_result_columns( item:TreeItem ) -> void:
-	var last:int = Column.size() + RunKind.size()
-	for column:int in range( Column.STATUS, last ):
+	for column:int in range( Column.STATUS, columns ):
 		item.set_selectable( column, false )
 		item.set_text_alignment( column, HORIZONTAL_ALIGNMENT_CENTER )
 
@@ -1184,8 +1237,8 @@ func _paint_run_cells( item:TreeItem ) -> void:
 	var packed_status:Status = packed[&"status"]
 	var packed_text:String = str( packed[&"text"] )
 	set_status( item, packed_status, packed_text )
-	for kind:int in RunKind.size():
-		_set_run_button( item, kind, _stored_status( path, kind ) )
+	for launch_id:int in _shown_launches:
+		_set_run_button( item, launch_id, _stored_status( path, launch_id ) )
 
 
 # Running wins. Otherwise the column shows the strongest finished word.
@@ -1273,10 +1326,13 @@ func _status_rank( status:Status ) -> int:
 
 
 # FIXME Missing docstring
-func _set_run_button( item:TreeItem, kind:int, status:Status ) -> void:
-	var column:int = Column.size() + kind
-	var tip:String = CaseSession.launch_defs[ RUN[ kind ] ].name
-	if not kind_allows( RUN[ kind ], item ):
+func _set_run_button( item:TreeItem, launch_id:int, status:Status ) -> void:
+	var column:int = _column_for_launch( launch_id )
+	if column < 0:
+		return
+
+	var tip:String = CaseSession.launch_defs[ launch_id ].name
+	if not kind_allows( launch_id, item ):
 		var minus:Texture2D = _icons[&"MINUS"]
 		if minus == null:
 			item.set_cell_mode( column, TreeItem.CELL_MODE_STRING )
@@ -1286,9 +1342,9 @@ func _set_run_button( item:TreeItem, kind:int, status:Status ) -> void:
 		_put_icon( item, column, minus, unavailable, Color( 1, 1, 1, 0.5 ) )
 		return
 
-	var tex:Texture2D = _launch_icons[ RUN[ kind ] ]
+	var tex:Texture2D = _launch_icons[ launch_id ]
 	var color:Color = Color( 1, 1, 1, 0.45 )
-	var shown:String = _stored_text( row_path( item ), kind, status )
+	var shown:String = _stored_text( row_path( item ), launch_id, status )
 	var kind_name:String = tip
 	tip = "Open %s" % kind_name
 	match status:
