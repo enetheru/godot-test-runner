@@ -18,6 +18,7 @@ extends RefCounted
 ## is set for the child and cleared before this returns.
 
 
+const PlayVariant = preload("play_variant.gd")
 const CaseSession = preload( "uid://blrcpfnrs606p" )
 const PlayPack = preload( "uid://bmt02dy5hnmht" )
 
@@ -47,7 +48,11 @@ static func start(
 		on_text: Callable = Callable() ) -> Dictionary:
 	CaseSession.clear_report()
 	OS.set_environment( CaseSession.REPORT_ENV, CaseSession.report_file() )
+	var marked: PlayVariant = CaseSession.variant_by_id( id )
+	if marked != null and marked.resource_name != "":
+		OS.set_environment( "TR_LAUNCH", marked.resource_name )
 	var outcome: Dictionary = await _start_host( id, paths, should_stop, on_row, on_text )
+	OS.unset_environment( "TR_LAUNCH" )
 	OS.unset_environment( CaseSession.REPORT_ENV )
 	return outcome
 
@@ -56,9 +61,31 @@ static func start(
 ## [code]--scene[/code] is accepted because this binary was built with path overrides.
 ## [code]-1[/code] when the binary is missing.
 static func play_scene( debug: bool, scene_path: String ) -> int:
-	var opts: TR_Opts = TR_Opts.shared() as TR_Opts
-	var which: String = "template_debug" if debug else "template_release"
-	var exe: String = opts.template_debug if debug else opts.template_release
+	var opts: TR_Opts = TR_Opts.shared()
+	if opts == null:
+		return -1
+
+	opts.ensure_play_variants()
+	for variant: PlayVariant in opts.play_variants:
+		if variant == null or variant.read_only or variant.launch_id < 0:
+			continue
+		if debug and variant.build == PlayVariant.Build.DEBUG:
+			return play_scene_id( variant.launch_id, scene_path )
+		if not debug and variant.build == PlayVariant.Build.RELEASE:
+			return play_scene_id( variant.launch_id, scene_path )
+
+	return -1
+
+
+## Start [param scene_path] with the binary for [param id].
+## [code]-1[/code] when that binary is missing.
+static func play_scene_id( id: int, scene_path: String ) -> int:
+	var variant: PlayVariant = CaseSession.variant_by_id( id )
+	var debug: bool = true
+	if variant != null:
+		debug = variant.build != PlayVariant.Build.RELEASE
+	var which: String = CaseSession.launch_def( id ).token
+	var exe: String = _variant_exe( id, debug )
 	if exe == "" or not FileAccess.file_exists( exe ):
 		printerr( "Set %s" % which )
 		return -1
@@ -123,30 +150,27 @@ static func _start_host(
 	var output: Array = []
 	var summary: String = ""
 	var ok: bool = false
-	match id:
-		CaseSession.Launch.PLAY_EDITOR:
-			var play_code: int = await _play( paths, output, should_stop, on_row, on_text )
-			ok = play_code >= 0
-			if ok:
-				summary = "play editor exit %d" % play_code
-
-		CaseSession.Launch.PLAY_DEBUG:
-			var debug_code: int = await _template( paths, true, output, should_stop, on_row, on_text )
-			ok = debug_code >= 0
-			if ok:
-				summary = "template_debug exit %d" % debug_code
-
-		CaseSession.Launch.PLAY_RELEASE:
-			var release_code: int = await _template( paths, false, output, should_stop, on_row, on_text )
-			ok = release_code >= 0
-			if ok:
-				summary = "template_release exit %d" % release_code
-
-		CaseSession.Launch.HEADLESS:
-			var host_code: int = await _script_host( paths, output, should_stop, on_row, on_text )
-			ok = host_code >= 0
-			if ok:
-				summary = "script host exit %d" % host_code
+	var defn: CaseSession.LaunchDef = CaseSession.launch_def( id )
+	var variant: PlayVariant = CaseSession.variant_by_id( id )
+	var binary: String = ""
+	if variant != null:
+		binary = variant.exe
+	if defn.host == CaseSession.RunHost.SCRIPT:
+		var host_code: int = await _script_host( paths, binary, output, should_stop, on_row, on_text )
+		ok = host_code >= 0
+		if ok:
+			summary = "%s exit %d" % [ defn.token, host_code ]
+	elif defn.host == CaseSession.RunHost.PLAY and variant != null and variant.build == PlayVariant.Build.EDITOR:
+		var play_code: int = await _play( paths, binary, output, should_stop, on_row, on_text )
+		ok = play_code >= 0
+		if ok:
+			summary = "%s exit %d" % [ defn.token, play_code ]
+	elif defn.host == CaseSession.RunHost.PLAY and variant != null:
+		var debug: bool = variant.build != PlayVariant.Build.RELEASE
+		var code: int = await _template( paths, id, debug, output, should_stop, on_row, on_text )
+		ok = code >= 0
+		if ok:
+			summary = "%s exit %d" % [ defn.token, code ]
 
 	return {
 		"ok": ok,
@@ -160,6 +184,7 @@ static func _start_host(
 ## One process. The editor Run Instances count is not used.
 static func _play(
 		paths: PackedStringArray,
+		exe: String,
 		output: Array,
 		should_stop: Callable,
 		on_row: Callable,
@@ -177,20 +202,21 @@ static func _play(
 	for path: String in paths:
 		args.append( path )
 
-	return await _await_process( OS.get_executable_path(), PackedStringArray( args ), output, should_stop, on_row, on_text )
+	var binary: String = exe if exe != "" else OS.get_executable_path()
+	return await _await_process( binary, PackedStringArray( args ), output, should_stop, on_row, on_text )
 
 
 ## Exit code of the template. [code]-1[/code] when the binary or the pack is missing.
 static func _template(
 		paths: PackedStringArray,
+		id: int,
 		debug: bool,
 		output: Array,
 		should_stop: Callable,
 		on_row: Callable,
 		on_text: Callable ) -> int:
-	var opts: TR_Opts = TR_Opts.shared() as TR_Opts
-	var which: String = "template_debug" if debug else "template_release"
-	var exe: String = opts.template_debug if debug else opts.template_release
+	var which: String = CaseSession.launch_def( id ).token
+	var exe: String = _variant_exe( id, debug )
 	if exe == "" or not FileAccess.file_exists( exe ):
 		printerr( "Set %s" % which )
 		return -1
@@ -221,9 +247,25 @@ static func _template(
 	return await _await_process( exe, PackedStringArray( args ), output, should_stop, on_row, on_text )
 
 
+static func _variant_exe( id: int, debug: bool ) -> String:
+	var variant: PlayVariant = CaseSession.variant_by_id( id )
+	if variant != null and variant.exe != "":
+		return variant.exe
+
+	var opts: TR_Opts = TR_Opts.shared() as TR_Opts
+	if opts == null:
+		return ""
+
+	if debug:
+		return opts.template_debug
+
+	return opts.template_release
+
+
 ## Exit code of the script host.
 static func _script_host(
 		paths: PackedStringArray,
+		exe: String,
 		output: Array,
 		should_stop: Callable,
 		on_row: Callable,
@@ -240,7 +282,8 @@ static func _script_host(
 	for path: String in paths:
 		args.append( path )
 
-	return await _await_process( OS.get_executable_path(), PackedStringArray( args ), output, should_stop, on_row, on_text )
+	var binary: String = exe if exe != "" else OS.get_executable_path()
+	return await _await_process( binary, PackedStringArray( args ), output, should_stop, on_row, on_text )
 
 
 ## Exit code of [param exe]. [code]-1[/code] when the process does not start.

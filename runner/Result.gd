@@ -16,7 +16,6 @@ const CaseSession = preload("case_session.gd")
 
 const Status = CaseSession.Status
 const RunHost = CaseSession.RunHost
-const Launch = CaseSession.Launch
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -36,7 +35,7 @@ var runcode:int = FAILED
 var host:RunHost = RunHost.EDITOR
 
 ## Menu row that started this run.
-var launch:Launch = Launch.EDITORSCRIPT
+var launch:int = -1
 
 ## [method Engine.is_editor_hint] at prepare time.
 var hint:bool = false
@@ -141,10 +140,7 @@ func line() -> String:
 		RunHost.SCRIPT:
 			host_name = "script"
 
-	var launch_name:String = str( launch )
-	var launch_key:Variant = Launch.find_key( launch )
-	if launch_key != null:
-		launch_name = str( launch_key )
+	var launch_name:String = CaseSession.launch_def( launch ).token
 
 	var text:String = "case status=%s runcode=%d host=%s launch=%s hint=%s" % [
 		Status.find_key( status ), runcode, host_name, launch_name, hint,
@@ -176,7 +172,7 @@ static func from_run(
 		run_status:Status,
 		run_code:int,
 		run_host:RunHost,
-		run_launch:Launch,
+		run_launch:int,
 		run_hint:bool,
 		run_path:String,
 		run_output:Array,
@@ -242,13 +238,13 @@ static func from_dict( raw:Dictionary ) -> TR_Result:
 		var code_f:float = code_v
 		row.runcode = int( code_f )
 	row.host = raw.get( &"host", RunHost.EDITOR )
-	var launch_v:Variant = raw.get( &"launch", Launch.EDITORSCRIPT )
+	var launch_v:Variant = raw.get( &"launch", -1 )
 	if launch_v is int:
 		var launch_i:int = launch_v
-		row.launch = launch_i as Launch
+		row.launch = launch_i
 	elif launch_v is float:
 		var launch_f:float = launch_v
-		row.launch = int( launch_f ) as Launch
+		row.launch = int( launch_f )
 	var hint_v:Variant = raw.get( &"hint", false )
 	row.hint = hint_v if hint_v is bool else false
 	row.reason = str( raw.get( &"reason", "" ) )
@@ -369,12 +365,12 @@ static func weave( lines:Variant, blocks:Variant ) -> PackedStringArray:
 
 	for item:Variant in rows:
 		var when:int = 0
-		var ord:int = seq
+		var mark_n:int = seq
 		if item is Dictionary:
 			when = line_msec( item )
-			ord = line_n( item )
+			mark_n = line_n( item )
 
-		pieces.append( { &"text": line_text( item ), &"msec": when, &"n": ord } )
+		pieces.append( { &"text": line_text( item ), &"msec": when, &"n": mark_n } )
 		seq += 1
 
 	var found:Array = []
@@ -386,17 +382,17 @@ static func weave( lines:Variant, blocks:Variant ) -> PackedStringArray:
 			continue
 
 		var hd:Dictionary = item
-		var title:String = str( hd.get( &"name", "" ) ).strip_edges()
+		var block_name:String = str( hd.get( &"name", "" ) ).strip_edges()
 		var text:String = str( hd.get( &"text", "" ) ).strip_edges()
-		if title == "" or text == "":
+		if block_name == "" or text == "":
 			continue
 
 		var when:int = line_msec( hd )
-		var ord:int = line_n( hd )
+		var mark_n:int = line_n( hd )
 		pieces.append( {
-			&"text": "\n--- %s ---\n%s" % [ title, text ],
+			&"text": "\n--- %s ---\n%s" % [ block_name, text ],
 			&"msec": when,
-			&"n": ord,
+			&"n": mark_n,
 		} )
 
 	pieces.sort_custom( earlier )

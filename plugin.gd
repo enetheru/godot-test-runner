@@ -6,6 +6,7 @@ const Self = preload( "plugin.gd" )
 const MainPanel = preload("uid://d2kuss1cr4mg")
 const MAIN_PANEL = preload( "uid://cp6632s1ekh6i" )
 
+const PlayVariant = preload("runner/play_variant.gd")
 const CaseSession = preload("runner/case_session.gd")
 
 const ServiceScript = preload( "uid://dmaf85hvsuhon" )
@@ -368,7 +369,7 @@ func _scan_pending( resume:Callable ) -> bool:
 
 
 func _headless_editor_script( paths:PackedStringArray ) -> void:
-	await _filesystem_menu.launch( CaseSession.Launch.EDITORSCRIPT, paths )
+	await _filesystem_menu.launch( CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ), paths )
 	var ran:int = 0
 	var failed:int = 0
 	for row:TR_Result in CaseSession.load_report():

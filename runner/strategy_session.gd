@@ -56,7 +56,7 @@ var case_path:String = ""
 var output_path:String = ""
 
 ## Menu row that started this process.
-var launch:CaseSession.Launch = CaseSession.Launch.EDITORSCRIPT
+var launch:int = -1
 
 var hint:bool = false
 
@@ -207,8 +207,8 @@ func _begin( path:String ) -> void:
 	_child_rows = []
 	case_path = path
 	hint = Engine.is_editor_hint()
-	launch = CaseSession.detect_launch( host )
-	output_path = CaseSession.reserve_result( path, CaseSession.launch_defs[ launch ].token )
+	launch = CaseSession.detect_launch()
+	output_path = CaseSession.reserve_result( path, CaseSession.launch_def( launch ).token )
 
 
 func _case_file( path:String ) -> bool:

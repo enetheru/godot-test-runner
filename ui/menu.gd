@@ -13,15 +13,13 @@ extends EditorContextMenuPlugin
 ## empty. Scripts and folders under the configured cases folder are the
 ## cases. A folder is one strategy walk of the scripts inside it.
 
+const PlayVariant = preload("uid://cyi5moua4b0el")
 const CaseSession = preload( "uid://blrcpfnrs606p" )
 const StrategySession = preload("uid://yfn2jm4gvf36")
 const RunHost = CaseSession.RunHost
 
 const HostLaunch = preload( "uid://beiudomeovuew" )
 const ServiceScript = preload( "uid://dmaf85hvsuhon" )
-
-const _SCENE_DEBUG: int = 1
-const _SCENE_RELEASE: int = 2
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -72,9 +70,8 @@ func _on_play( id: int ) -> void:
 
 
 func _on_scene( id: int ) -> void:
-	var debug: bool = id == _SCENE_DEBUG
 	for path: String in _picked_scenes:
-		var pid: int = HostLaunch.play_scene( debug, path )
+		var pid: int = HostLaunch.play_scene_id( id, path )
 		if pid < 0:
 			push_error( "menu._on_scene: %s did not start" % path )
 
@@ -130,20 +127,21 @@ func make_run_menu( paths: PackedStringArray, title: String = "" ) -> PopupMenu:
 	if not title.is_empty():
 		popup.add_separator( title )
 	var play := PopupMenu.new()
-	var play_editor:String = CaseSession.launch_defs[ CaseSession.Launch.PLAY_EDITOR ].name
-	var play_debug:String = CaseSession.launch_defs[ CaseSession.Launch.PLAY_DEBUG ].name
-	var play_release:String = CaseSession.launch_defs[ CaseSession.Launch.PLAY_RELEASE ].name
-	play.add_item( play_editor, CaseSession.Launch.PLAY_EDITOR )
-	play.add_item( play_debug, CaseSession.Launch.PLAY_DEBUG )
-	play.add_item( play_release, CaseSession.Launch.PLAY_RELEASE )
+	var play_open:bool = false
+	for id:int in CaseSession.launch_order():
+		var defn:CaseSession.LaunchDef = CaseSession.launch_def( id )
+		if defn.host == RunHost.PLAY:
+			play.add_item( defn.name, id )
+			continue
+		if not play_open and play.item_count > 0:
+			popup.add_submenu_node_item( "Play", play )
+			play_open = true
+		popup.add_item( defn.name, id )
+	if not play_open and play.item_count > 0:
+		popup.add_submenu_node_item( "Play", play )
 	var play_err := play.id_pressed.connect( _on_play )
 	if play_err != OK:
 		push_error( "menu.make_run_menu: play connect failed (%s)" % error_string( play_err ) )
-	var editor_name:String = CaseSession.launch_defs[ CaseSession.Launch.EDITORSCRIPT ].name
-	var headless_name:String = CaseSession.launch_defs[ CaseSession.Launch.HEADLESS ].name
-	popup.add_item( editor_name, CaseSession.Launch.EDITORSCRIPT )
-	popup.add_submenu_node_item( "Play", play )
-	popup.add_item( headless_name, CaseSession.Launch.HEADLESS )
 	var err := popup.id_pressed.connect( _on_method )
 	if err != OK:
 		push_error( "menu.make_run_menu: connect failed (%s)" % error_string( err ) )
@@ -192,8 +190,14 @@ func _scene_paths_in( paths: PackedStringArray ) -> PackedStringArray:
 func _scene_menu( scenes: PackedStringArray ) -> PopupMenu:
 	_picked_scenes = scenes
 	var popup := PopupMenu.new()
-	popup.add_item( "template_debug", _SCENE_DEBUG )
-	popup.add_item( "template_release", _SCENE_RELEASE )
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts != null:
+		opts.ensure_play_variants()
+		for variant:PlayVariant in opts.play_variants:
+			if variant == null or variant.read_only or variant.launch_id < 0:
+				continue
+			var variant_label:String = variant.label if variant.label != "" else variant.resource_name
+			popup.add_item( variant_label, variant.launch_id )
 	var err := popup.id_pressed.connect( _on_scene )
 	if err != OK:
 		push_error( "menu._scene_menu: connect failed (%s)" % error_string( err ) )
@@ -205,8 +209,8 @@ func _editor_item_menu( title: String ) -> PopupMenu:
 	var popup := PopupMenu.new()
 	if not title.is_empty():
 		popup.add_separator( title )
-	var editor_name:String = CaseSession.launch_defs[ CaseSession.Launch.EDITORSCRIPT ].name
-	popup.add_item( editor_name, CaseSession.Launch.EDITORSCRIPT )
+	var editor_name:String = CaseSession.launch_def( CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ) ).name
+	popup.add_item( editor_name, CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ) )
 	var err := popup.id_pressed.connect( _on_method )
 	if err != OK:
 		push_error( "menu._editor_item_menu: connect failed (%s)" % error_string( err ) )

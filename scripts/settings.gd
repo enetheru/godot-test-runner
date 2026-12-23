@@ -270,6 +270,28 @@ func _usage_names( usage:int ) -> PackedStringArray:
 	return names
 
 
+# True when [param property_value] is a script resource, or the array's element type is one.
+# Builtin arrays such as [PackedStringArray] stay. [code]PlayVariant[/code] does not.
+func _stores_script_resource( property_type:int, property_hint:int, hint_string:String, property_value:Variant ) -> bool:
+	if property_type == TYPE_OBJECT:
+		return true
+
+	if property_value is Array:
+		var rows:Array = property_value
+		for item:Variant in rows:
+			if item is Object:
+				return true
+
+	if property_type != TYPE_ARRAY or property_hint != PROPERTY_HINT_ARRAY_TYPE or hint_string == "":
+		return false
+
+	for type_id:int in range( TYPE_NIL, TYPE_MAX ):
+		if hint_string == type_string( type_id ):
+			return false
+
+	return true
+
+
 ## Register target properties as ProjectSettings under [member _prefix].
 func add_target_properties() -> void:
 	var category:String
@@ -370,6 +392,13 @@ func add_target_properties() -> void:
 		# Join settings parts
 		var setting_path:String = "/".join( parts )
 		var setting_full:String = setting_path.path_join( setting_name )
+
+		# A script resource in project.godot is parsed before that script can load.
+		# The project file then fails to open. Drop a copy that was saved earlier.
+		if _stores_script_resource( property_type, property_hint, hint_string, property_value ):
+			if ProjectSettings.has_setting( setting_full ):
+				ProjectSettings.set_setting( setting_full, null )
+			continue
 
 		# Handle TOOL_BUTTON hint
 		if property_value \

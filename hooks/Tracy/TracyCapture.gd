@@ -256,10 +256,10 @@ func _bind_host( owner:Object ) -> void:
 	session.extend_phase( Phase.POST, post_s )
 
 
-## Options-list gate. [member CaseSession.hook_paths] still runs this script. A case may also append an instance in [method TR_Case._configure].
+## Binary gate. A build without the Profiler singleton leaves this hook unloaded.
+## A missing capture executable, Python, or crop-script folder is reported from [method _pre].
 func _accept() -> bool:
-	_bind_opts()
-	return is_configured( opts ) and Engine.has_singleton( &"Profiler" )
+	return Engine.has_singleton( &"Profiler" )
 
 
 ## Launch the capture and wait until this process accepts it.

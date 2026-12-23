@@ -20,6 +20,7 @@ extends Node
 ## [method launch] is the shared play, headless, and EditorScript walk.
 ## Default batch is sequential. The batch reads [code]opts.parallel[/code] when it starts.
 
+const PlayVariant = preload("play_variant.gd")
 const CaseSession = preload("uid://blrcpfnrs606p")
 const StrategySession = preload("uid://yfn2jm4gvf36")
 const TestScan = preload( "uid://dk7mscanwalk1" )
@@ -268,7 +269,7 @@ func launch(
 			should_halt:Callable = Callable() ) -> bool:
 	begin_selection()
 	var stopped:bool = false
-	if id == CaseSession.Launch.EDITORSCRIPT:
+	if CaseSession.launch_def( id ).host == CaseSession.RunHost.EDITOR:
 		CaseSession.clear_report()
 		OS.set_environment( CaseSession.REPORT_ENV, CaseSession.report_file() )
 		stopped = await _editor_rows( paths, editor_rows )
@@ -403,7 +404,7 @@ static func editor_service() -> Node:
 func store_editor_run( script_path:String, row:TR_Result ) -> void:
 	var run_id:String = row.output_path
 	if run_id.is_empty():
-		var runner:String = CaseSession.launch_defs[ row.launch ].token
+		var runner:String = CaseSession.launch_def( row.launch ).token
 		run_id = CaseSession.reserve_result( script_path, runner )
 	if run_id.is_empty():
 		push_warning( "TestRunnerService: result pattern refused" )
@@ -547,7 +548,7 @@ static func shown_runs( file_path:String = "" ) -> Array:
 				continue
 
 			var launch_id:int = _shown_launch( launch_row )
-			row.launch = launch_id as CaseSession.Launch
+			row.launch = launch_id
 			runs.append( {
 				&"path": script_path,
 				&"launch": launch_id,
@@ -873,13 +874,24 @@ func _run_path( script_path:String, slot:Control ) -> TR_Result:
 
 	var ran:TR_Result
 	var host:RunHost = RunHost.EDITOR if Engine.is_editor_hint() else RunHost.PLAY
+	var marked:bool = false
+	if host == RunHost.EDITOR:
+		var editor_row:PlayVariant = CaseSession.variant_for_host( PlayVariant.Host.EDITOR )
+		if editor_row != null and editor_row.resource_name != "":
+			OS.set_environment( "TR_LAUNCH", editor_row.resource_name )
+			marked = true
 	var tell:Callable = _queue_progress.bind( script_path )
 	if CaseSession.is_case_path( script_path ):
 		ran = await CaseSession.run_editor( script, get_tree(), host, script_path, slot, tell )
 	elif StrategySession.is_strategy_path( script_path ):
 		ran = await StrategySession.run_editor( script, get_tree(), host, script_path, tell )
 	else:
+		if marked:
+			OS.unset_environment( "TR_LAUNCH" )
 		return _refused( script_path, "Not a case: %s" % script_path )
+
+	if marked:
+		OS.unset_environment( "TR_LAUNCH" )
 
 	store_editor_run( script_path, ran )
 	CaseSession.report( ran )
@@ -1241,6 +1253,18 @@ func _toast( text:String ) -> void:
 	EditorInterface.get_editor_toaster().push_toast( text )
 
 
+func _dict_launch( entry:Dictionary ) -> int:
+	var value:Variant = entry.get( &"launch", 0 )
+	if value is int:
+		return value
+
+	if value is float:
+		var number:float = value
+		return int( number )
+
+	return 0
+
+
 func _format_log( results:Dictionary ) -> String:
 	var lines:Array = []
 	var tests_v:Array = results.tests
@@ -1250,7 +1274,7 @@ func _format_log( results:Dictionary ) -> String:
 			continue
 
 		var first:Dictionary = item
-		launch_name = CaseSession.launch_defs[ first.launch ].name
+		launch_name = CaseSession.launch_def( _dict_launch( first ) ).name
 		break
 
 	var head:Array[String] = [
@@ -1277,7 +1301,7 @@ func _format_log( results:Dictionary ) -> String:
 		lines.append( "=== %s [%s] launch=%s retcode=%s ===" % [
 				str( td.path ),
 				_status_label( td ),
-				CaseSession.launch_defs[ td.launch ].name,
+				CaseSession.launch_def( _dict_launch( td ) ).name,
 				str( td.retcode ),
 		] )
 		var why:String = str( td.get( &"reason", "" ) )

@@ -14,6 +14,7 @@ extends VBoxContainer
 ## More detail…
 #[br][color=goldenrod]TODO[/color]:
 
+const PlayVariant = preload("uid://cyi5moua4b0el")
 const CaseInspector = preload("uid://co3xwim5wmd2w")
 const TestTree = preload("uid://dvvnrjmjouxec")
 const FilterRow = preload("uid://cntv0il6dxlmv")
@@ -60,6 +61,9 @@ var _hooks_writing:bool = false
 
 # Icon swapped off the Play button while a walk can be cancelled.
 var _play_icon:Texture2D
+
+# Last play-row signature the launch menu was built from.
+var _variant_sig:String = ""
 
 # The dock assigns this in [method bind_service]. Empty falls back to the editor service.
 var _service:Service = null
@@ -363,18 +367,18 @@ func _on_selection_finished( _stopped:bool ) -> void:
 
 # EditorScript has no host batch. The row has to show running when the service starts it.
 func _on_test_started( path:String, _title:String, _description:String, _hooks:Dictionary ) -> void:
-	_tree.remember( path, CaseSession.Launch.EDITORSCRIPT, TestTree.Status.INPROGRESS )
+	_tree.remember( path, CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ), TestTree.Status.INPROGRESS )
 	var item:TreeItem = _file_for_path( path )
 	if item == null:
 		return
 
-	_tree.paint_kind( item, CaseSession.Launch.EDITORSCRIPT )
+	_tree.paint_kind( item, CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ) )
 	_tree.set_status( item, TestTree.Status.INPROGRESS )
 
 
 # EditorScript finishes one row. The status uses the same path as a host batch.
 func _on_test_finished( path:String, row:TR_Result, info_text:String ) -> void:
-	_store_status( path, CaseSession.Launch.EDITORSCRIPT, row, info_text )
+	_store_status( path, CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ), row, info_text )
 
 
 # One case in the open host finished. Paint that cell before the process exits.
@@ -420,6 +424,7 @@ func _ready() -> void:
 	_play_icon = _run_btn.icon
 	_bind_tools()
 	_build_run_kinds()
+	_listen_play_variants()
 	_build_hooks()
 	_build_log_level()
 	if not is_instance_valid( _service ):
@@ -637,7 +642,7 @@ func launch_kind( kind_id:int, files:Array, should_halt:Callable ) -> bool:
 		push_error( "tree_panel.launch_kind: TestRunnerService is missing" )
 		return false
 
-	if kind_id == CaseSession.Launch.EDITORSCRIPT:
+	if CaseSession.launch_def( kind_id ).host == CaseSession.RunHost.EDITOR:
 		_service.begin_selection()
 		var editor_stopped:bool = await _walk_editor( files, should_halt )
 		_service.end_selection( editor_stopped )
@@ -660,7 +665,7 @@ func editor_paths() -> PackedStringArray:
 	for item:TreeItem in _tree.selected_files():
 		if not _tree.is_file_item( item ):
 			continue
-		if not _tree.kind_allows( CaseSession.Launch.EDITORSCRIPT, item ):
+		if not _tree.kind_allows( CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ), item ):
 			continue
 		var _added:bool = paths.append( _tree.row_path( item ) )
 
@@ -681,7 +686,7 @@ func _walk_editor( files:Array, should_halt:Callable ) -> bool:
 		var item:TreeItem = item_v
 		if not is_instance_valid( item ):
 			continue
-		if not _tree.kind_allows( CaseSession.Launch.EDITORSCRIPT, item ):
+		if not _tree.kind_allows( CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ), item ):
 			continue
 		var _row:TR_Result = await _service.process_test( _tree.row_path( item ) )
 		var path:String = _tree.row_path( item )
@@ -842,7 +847,7 @@ func _watch_column( kind_id:int, paths:PackedStringArray, rows:Array[TR_Result] 
 
 # A pass is status and runcode together. The first miss is the text TESTS_RUN returns.
 func _column_record( kind_id:int, path:String, row:TR_Result ) -> bool:
-	var kind_name:String = CaseSession.launch_defs[ kind_id ].name
+	var kind_name:String = CaseSession.launch_def( kind_id ).name
 	var passed:bool = row != null \
 			and row.status == Status.PASS \
 			and row.runcode == OK
@@ -1109,14 +1114,79 @@ func _build_run_kinds() -> void:
 	# The menu draws the mark. It does not change it.
 	popup.hide_on_item_selection = false
 	popup.hide_on_checkable_item_selection = false
-	for id:int in CaseSession.Launch.values():
-		var launch_name:String = CaseSession.launch_defs[ id ].name
-		var on:bool = id == CaseSession.Launch.EDITORSCRIPT
+	for id:int in CaseSession.launch_order():
+		var launch_name:String = CaseSession.launch_def( id ).name
+		var on:bool = id == CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR )
 		if opts != null:
 			on = opts.has_run_kind( id )
 		_add_run_kind( popup, launch_name, id, on )
 	_connect( popup.index_pressed, _on_run_kind_index_pressed, "run_kind" )
 
+	_refresh_run_kind_title()
+	_tree.set_filter( TestTree.FILTER_KINDS, _checked_run_ids() )
+	_apply_run_button()
+	_variant_sig = _variant_signature()
+
+
+# The launch menu follows the play rows. A check change does not rebuild it.
+func _listen_play_variants() -> void:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
+		return
+
+	_connect( opts.changed, _on_play_variants_changed, "play variants" )
+	for variant:PlayVariant in opts.play_variants:
+		if variant == null:
+			continue
+		_connect( variant.changed, _on_play_variants_changed, "play variant" )
+
+
+func _on_play_variants_changed() -> void:
+	_listen_play_variants()
+	var sig:String = _variant_signature()
+	if sig == _variant_sig:
+		_sync_run_kind_checks()
+		return
+
+	_variant_sig = sig
+	_build_run_kinds()
+
+
+func _variant_signature() -> String:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
+		return ""
+
+	var parts:PackedStringArray = PackedStringArray()
+	for variant:PlayVariant in opts.play_variants:
+		if variant == null:
+			var _gap:bool = parts.append( "-" )
+			continue
+
+		var _added:bool = parts.append( "%s|%s|%s|%s" % [
+			variant.resource_name,
+			variant.label,
+			variant.launch_id,
+			variant.exe,
+		] )
+	return "|".join( parts )
+
+
+# Paint the saved checks onto the open menu without rebuilding its rows.
+func _sync_run_kind_checks() -> void:
+	if _run_kind == null or not _run_kind.visible:
+		return
+
+	var opts:TR_Opts = TR_Opts.shared()
+	var popup:PopupMenu = _run_kind.get_popup()
+	for index:int in popup.item_count:
+		if not popup.is_item_checkable( index ):
+			continue
+		var id:int = popup.get_item_id( index )
+		var on:bool = false
+		if opts != null:
+			on = opts.has_run_kind( id )
+		popup.set_item_checked( index, on )
 	_refresh_run_kind_title()
 	_tree.set_filter( TestTree.FILTER_KINDS, _checked_run_ids() )
 	_apply_run_button()
@@ -1145,8 +1215,8 @@ func _refresh_run_kind_title() -> void:
 
 
 # Only checked hosts. Outside the editor the menu is hidden, so nothing is checked.
-func _checked_run_ids() -> Array[CaseSession.Launch]:
-	var ids:Array[CaseSession.Launch] = []
+func _checked_run_ids() -> Array[int]:
+	var ids:Array[int] = []
 	if _run_kind == null or not _run_kind.visible:
 		return ids
 
@@ -1199,10 +1269,15 @@ func _keep_run_kinds() -> void:
 	if opts == null:
 		return
 
-	var mask:int = 0
-	for launch_id:CaseSession.Launch in _checked_run_ids():
-		mask |= 1 << launch_id
-	opts.enabled_run_kinds = mask
+	var flags:Dictionary[String, bool] = {}
+	var popup:PopupMenu = _run_kind.get_popup()
+	for index:int in popup.item_count:
+		var id:int = popup.get_item_id( index )
+		var token:String = CaseSession.launch_def( id ).token
+		if token == "":
+			continue
+		flags[ token ] = popup.is_item_checked( index )
+	opts.enabled_runs = flags
 
 
 # The saved bools are restored. A missing path stays on.
@@ -1395,7 +1470,7 @@ func _run_rows_as_editor( _paths:PackedStringArray ) -> bool:
 		return true
 	_busy = true
 
-	var stopped:bool = await launch_kind( CaseSession.Launch.EDITORSCRIPT, _pending_rows, _run_halting )
+	var stopped:bool = await launch_kind( CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ), _pending_rows, _run_halting )
 	_busy = false
 	return stopped
 

@@ -14,6 +14,7 @@ extends VBoxContainer
 ## More detail…
 #[br][color=goldenrod]TODO[/color]:
 
+const PlayVariant = preload("uid://cyi5moua4b0el")
 const CaseSession = preload( "uid://blrcpfnrs606p" )
 const Service = preload( "uid://dmaf85hvsuhon" )
 const InfoBox = preload( "uid://gli414sa5hot" )
@@ -235,7 +236,7 @@ func                        __Service_events_________              ()->void:pass
 # EditorScript has no batch. The card has to exist before the case writes into the slot.
 func _on_test_started( path:String, title:String, description:String, hooks:Dictionary ) -> void:
 	var card:InfoBox = _ensure_case( path, _card_name( path, title ), description )
-	var run:InfoBox.Run = card.add_run( CaseSession.Launch.EDITORSCRIPT )
+	var run:InfoBox.Run = card.add_run( CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ) )
 	run.set_content( "Running", "" )
 	_set_running( run )
 	_note_latest( card )
@@ -575,6 +576,10 @@ func _ensure_case( path:String, title:String, description:String ) -> InfoBox:
 		return existing
 
 	var card:InfoBox = INFO_BOX.instantiate()
+	# The scene root is saved full-rect. The list keeps the card as tall as its content.
+	card.set_anchors_preset( Control.PRESET_TOP_LEFT )
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	list.add_child( card )
 	card.show()
 	# The list is already in the tree, so add_child runs _ready before it returns.

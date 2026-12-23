@@ -14,6 +14,7 @@ extends PanelContainer
 ## More detail…
 #[br][color=goldenrod]TODO[/color]:
 
+const PlayVariant = preload("uid://cyi5moua4b0el")
 const CaseSession = preload( "uid://blrcpfnrs606p" )
 const Icons = preload( "res://addons/enetheru.test-runner/res/icons.tres" )
 const LaunchReport = preload( "res://addons/enetheru.test-runner/ui/launch_report.gd" )
@@ -41,8 +42,11 @@ var _script_path:String = ""
 # True while the path and description are open under the header.
 var _description_open:bool = false
 
+# True while a text block is being measured, so the resize it causes does not measure again.
+var _fitting:bool = false
+
 # Launch id to the sized row texture. Filled in _static_init.
-static var _launch_icons:Dictionary[int, Texture2D] = {}
+static var _launch_icons:Dictionary[StringName, Texture2D] = {}
 
 # CLOSE and DEBUG_RERUN at row size. Filled in _static_init.
 static var _icons:Dictionary[StringName, Texture2D] = {}
@@ -218,15 +222,15 @@ func                        ________OVERRIDES________              ()->void:pass
 
 # Textures are sized once when the script loads. Later reads are lookups.
 static func _static_init() -> void:
-	var launch_names:Dictionary[int, StringName] = {
-		CaseSession.Launch.EDITORSCRIPT: &"SCRIPT_TEXT_PLAY",
-		CaseSession.Launch.PLAY_EDITOR: &"PLAY_BOX_EDIT_OUTLINE",
-		CaseSession.Launch.PLAY_DEBUG: &"BUG_PLAY",
-		CaseSession.Launch.PLAY_RELEASE: &"MOVIE_PLAY",
-		CaseSession.Launch.HEADLESS: &"COG_PLAY",
-	}
-	for launch:int in launch_names:
-		_launch_icons[launch] = Icons.at_size( Icons.get_tex( launch_names[launch] ), ICON_SIZE )
+	var launch_names:Array[StringName] = [
+		&"SCRIPT_TEXT_PLAY",
+		&"PLAY_BOX_EDIT_OUTLINE",
+		&"BUG_PLAY",
+		&"MOVIE_PLAY",
+		&"COG_PLAY",
+	]
+	for icon_name:StringName in launch_names:
+		_launch_icons[ icon_name ] = Icons.at_size( Icons.get_tex( icon_name ), ICON_SIZE )
 
 	var sized:Array[StringName] = [ &"CLOSE", &"DEBUG_RERUN" ]
 	for icon_name:StringName in sized:
@@ -335,7 +339,7 @@ func open_latest( kind_id:int ) -> void:
 func open_report( run:Run ) -> RunReport:
 	if run.report == null:
 		run.report = RunReport.new()
-		var launch_name:String = CaseSession.launch_defs[ run.kind_id ].name
+		var launch_name:String = CaseSession.launch_def( run.kind_id ).name
 		run.report.begin( _script_path, launch_name )
 	return run.report
 
@@ -434,7 +438,8 @@ func _allow_shrink( label:RichTextLabel ) -> void:
 	label.scroll_active = false
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	label.custom_minimum_size = Vector2.ZERO
+	# Width must stay free. The scene's line height stays until a real measure replaces it.
+	label.custom_minimum_size.x = 0
 
 
 func _queue_refit() -> void:
@@ -444,24 +449,49 @@ func _queue_refit() -> void:
 
 
 func _refit_text() -> void:
+	if _fitting:
+		return
+
+	_fitting = true
 	_fit_block( _label )
 	if _path_label.visible:
 		_fit_block( _path_label )
 	if _description.visible:
 		_fit_block( _description )
+	_fitting = false
 
 
 func _fit_block( label:RichTextLabel ) -> void:
 	var host:Control = label.get_parent() as Control
 	var width:float = host.size.x if host != null else size.x
+	if host is HBoxContainer:
+		var row_box:HBoxContainer = host
+		var gap:float = row_box.get_theme_constant( &"separation" )
+		for child:Node in row_box.get_children():
+			if child == label or not child is Control:
+				continue
+			var sibling:Control = child
+			width -= sibling.get_combined_minimum_size().x + gap
 	if width <= 1.0:
 		return
+
+	# get_content_height uses the label's own width. Give it the card width, and
+	# keep a line of height so an empty rect does not report a zero title.
+	var measured:Vector2 = label.size
+	var probe_h:float = measured.y
+	if probe_h < 1.0:
+		probe_h = label.custom_minimum_size.y
+	if probe_h < 1.0:
+		probe_h = 23.0
+	label.size = Vector2( width, probe_h )
 	var height:float = label.get_content_height()
-	if height <= 1.0 and label.get_paragraph_count() > 0:
+	label.size = measured
+	if height <= 1.0:
 		var font:Font = label.get_theme_font( &"normal_font" )
 		var font_size:int = label.get_theme_font_size( &"normal_font_size" )
-		if font != null:
-			height = font.get_height( font_size ) * float( label.get_paragraph_count() )
+		var lines:int = maxi( label.get_paragraph_count(), 1 )
+		if font != null and font_size > 0:
+			height = font.get_height( font_size ) * float( lines )
 	if height <= 1.0:
 		return
 
@@ -490,7 +520,7 @@ func _show_editor_sample() -> void:
 	_path_label.visible = true
 	_description.visible = true
 	_paint_header()
-	var first:Run = add_run( CaseSession.Launch.EDITORSCRIPT )
+	var first:Run = add_run( CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ) )
 	var failed:TR_Result = TR_Result.new()
 	failed.title = "one.gd"
 	failed.status = CaseSession.Status.FAIL
@@ -502,7 +532,7 @@ func _show_editor_sample() -> void:
 	first.children.append( failed )
 	first.children.append( passed )
 	first.set_content( "FAILED", "Sample log line." )
-	var play:Run = add_run( CaseSession.Launch.PLAY_EDITOR )
+	var play:Run = add_run( CaseSession.launch_id_for_host( PlayVariant.Host.PLAY ) )
 	play.set_content( "OK", "" )
 
 
@@ -824,14 +854,16 @@ func _launch_cell( kind_id:int ) -> HBoxContainer:
 	icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon.texture = _launch_icons[ kind_id ]
+	var icon_name:StringName = CaseSession.launch_icon( CaseSession.variant_by_id( kind_id ) )
+	if _launch_icons.has( icon_name ):
+		icon.texture = _launch_icons[ icon_name ]
 	icon.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	var icon_err:int = icon.gui_input.connect( _on_launch_input.bind( kind_id ) )
 	if icon_err != OK:
 		push_error( "results_card: icon connect failed (%s)" % error_string( icon_err ) )
 	var name_button:Button = Button.new()
 	name_button.name = "Name"
-	name_button.text = CaseSession.launch_defs[ kind_id ].name
+	name_button.text = CaseSession.launch_def( kind_id ).name
 	name_button.flat = true
 	name_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	name_button.focus_mode = Control.FOCUS_NONE
@@ -887,7 +919,7 @@ func _child_cell( child:TR_Result ) -> Button:
 
 func _inspect_run( run:Run ) -> void:
 	if run.report == null:
-		var launch_name:String = CaseSession.launch_defs[ run.kind_id ].name
+		var launch_name:String = CaseSession.launch_def( run.kind_id ).name
 		run.report = RunReport.from_run( _script_path, launch_name, run )
 	EditorInterface.inspect_object( run.report, "", true )
 
@@ -899,7 +931,7 @@ func _open_launch( kind_id:int ) -> void:
 
 	var report:LaunchReport = LaunchReport.new()
 	report.case_path = _script_path
-	report.launch = CaseSession.launch_defs[ kind_id ].name
+	report.launch = CaseSession.launch_def( kind_id ).name
 	var rows:Array[Run] = _runs_for( kind_id )
 	report.runs = rows.size()
 	for run:Run in rows:

@@ -18,6 +18,7 @@ extends CommandServerTool
 # no await between suites). Do NOT await here — bare RefCounted coroutines are
 # unreliable. Service is a Node and completes via begin_run → on_done.
 
+const PlayVariant = preload("uid://cyi5moua4b0el")
 const CaseSession = preload("uid://blrcpfnrs606p")
 
 const Common = preload( "uid://byjo8kv2agqny" )
@@ -311,7 +312,7 @@ func _show_confirm_dialog(
 
 # One host for every case, then the next host. The panel paints each card.
 # Cases that can share a process stay in one launch.
-# all is EditorScript, Play Editor, template_debug, template_release, then headless.
+# all is the current editor rows, then each added play row.
 # A host the case does not allow is skipped.
 func _begin_play(
 		svc:Service,
@@ -337,24 +338,17 @@ func _begin_play(
 		return
 
 	var kinds:Array[int] = []
-	match play_mode:
-		"editor":
-			kinds.append( CaseSession.Launch.PLAY_EDITOR )
-		"debug":
-			kinds.append( CaseSession.Launch.PLAY_DEBUG )
-		"release":
-			kinds.append( CaseSession.Launch.PLAY_RELEASE )
-		"all":
-			kinds.append( CaseSession.Launch.EDITORSCRIPT )
-			kinds.append( CaseSession.Launch.PLAY_EDITOR )
-			kinds.append( CaseSession.Launch.PLAY_DEBUG )
-			kinds.append( CaseSession.Launch.PLAY_RELEASE )
-			kinds.append( CaseSession.Launch.HEADLESS )
-		_:
+	if play_mode == "all":
+		for launch_id:int in CaseSession.launch_order():
+			kinds.append( launch_id )
+	else:
+		var variant:PlayVariant = _variant_for_play_mode( play_mode )
+		if variant == null:
 			on_done.call( _ConfirmScript.with_response(
 					"ERROR: bad play '%s'" % play_mode,
 					response ) )
 			return
+		kinds.append( variant.launch_id )
 
 	svc.is_running = true
 	# The panel owns the await. A bare call from this callback would stop at the first wait.
@@ -367,6 +361,27 @@ func _begin_play(
 					svc.is_running = false
 				on_done.call( _ConfirmScript.with_response( text, response ) )
 	)
+
+
+# editor is the current editor's play row. debug and release are the first row of that build.
+func _variant_for_play_mode( play_mode:String ) -> PlayVariant:
+	if play_mode == "editor":
+		return CaseSession.variant_for_host( PlayVariant.Host.PLAY )
+
+	var wanted:PlayVariant.Build = PlayVariant.Build.DEBUG
+	if play_mode == "release":
+		wanted = PlayVariant.Build.RELEASE
+	elif play_mode != "debug":
+		return CaseSession.variant_by_token( play_mode )
+
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
+		return null
+	opts.ensure_play_variants()
+	for variant:PlayVariant in opts.play_variants:
+		if variant != null and not variant.read_only and variant.build == wanted:
+			return variant
+	return null
 
 
 func _event_bus( plugin:EditorPlugin ) -> RefCounted:

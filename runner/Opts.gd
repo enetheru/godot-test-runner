@@ -17,6 +17,8 @@ const Self = preload("Opts.gd")
 
 const Log = preload( "../scripts/logging.gd" )
 
+const PlayVariant = preload("play_variant.gd")
+
 const HookCatalog = preload( "hook_catalog.gd" )
 
 const PREFIX:String = "plugin/test_runner"
@@ -28,6 +30,9 @@ const DEFAULT_OUTPUT_DIR:String = "user://test_runner_results"
 
 ## Relative path of one run under the output folder. An empty [member output_file_pattern] uses this.
 const DEFAULT_RESULT_PATTERN:String = "{dir}/{name}/{runner}/{time}"
+
+# True while [method ensure_play_variants] is writing the rows.
+var _assigning_variants:bool = false
 
 # Saved options live in user data, outside the addon tree.
 const _OPTS_DIR:String = "user://addons/test-runner"
@@ -54,7 +59,8 @@ static var _files:Dictionary = {}
 
 
 ## Collapsed test-tree rows, as row paths. Stored, and kept out of the inspector.
-@export_storage var tree_folded:PackedStringArray = PackedStringArray():
+@export_storage
+var tree_folded:PackedStringArray = PackedStringArray():
 	set( value ):
 		if tree_folded == value:
 			return
@@ -63,7 +69,8 @@ static var _files:Dictionary = {}
 
 
 ## Left edge of the result pane, in pixels. Negative keeps the scene's split.
-@export_storage var split_offset:int = -1:
+@export_storage
+var split_offset:int = -1:
 	set( value ):
 		if split_offset == value:
 			return
@@ -73,7 +80,8 @@ static var _files:Dictionary = {}
 
 @export_category( "Editor Dock" )
 ## Follow the newest result card.
-@export var autoscroll:bool = false:
+@export
+var autoscroll:bool = false:
 	set( value ):
 		if autoscroll == value:
 			return
@@ -82,7 +90,8 @@ static var _files:Dictionary = {}
 
 
 ## Open the run report in the Inspector when a run starts.
-@export var inspector:bool = false:
+@export
+var inspector:bool = false:
 	set( value ):
 		if inspector == value:
 			return
@@ -91,9 +100,19 @@ static var _files:Dictionary = {}
 
 
 @export_category( "Paths" )
-@export_group( "Godot" )
-## Binary that runs the reused play pack as template_debug. Empty refuses that menu item.
-@export_global_file( "*.exe" ) var template_debug:String = "":
+## Tokens of added rows that were checked before the run list stored [member enabled_runs].
+@export
+var enabled_variants:PackedStringArray = PackedStringArray():
+	set( value ):
+		if enabled_variants == value:
+			return
+		enabled_variants = value
+		emit_changed()
+
+
+## Binary that runs the reused play pack as template_debug. The play_debug row keeps this path.
+@export_global_file( "*.exe" )
+var template_debug:String = "":
 	set( value ):
 		if template_debug == value:
 			return
@@ -102,7 +121,8 @@ static var _files:Dictionary = {}
 
 
 ## Binary that runs the reused play pack as template_release. Empty refuses that menu item.
-@export_global_file( "*.exe" ) var template_release:String = "":
+@export_global_file( "*.exe" )
+var template_release:String = "":
 	set( value ):
 		if template_release == value:
 			return
@@ -110,9 +130,9 @@ static var _files:Dictionary = {}
 		emit_changed()
 
 
-@export_group( "" )
 ## Folders of TR_Case scripts. An empty list uses [constant DEFAULT_CASES_DIR].
-@export_dir var test_cases:PackedStringArray = PackedStringArray( [ DEFAULT_CASES_DIR ] ):
+@export_dir
+var test_cases:PackedStringArray = PackedStringArray( [ DEFAULT_CASES_DIR ] ):
 	set( value ):
 		if test_cases == value:
 			return
@@ -125,7 +145,8 @@ static var _files:Dictionary = {}
 ## [member CaseSession.hook_paths] adds a script for that run alone.
 ## Empty, or a path that is not [code]res://[/code], becomes the hooks folder
 ## beside this script. The export default cannot know that folder.
-@export_dir var hooks:PackedStringArray = PackedStringArray():
+@export_dir
+var hooks:PackedStringArray = PackedStringArray():
 	set( value ):
 		if hooks == value:
 			return
@@ -137,7 +158,8 @@ static var _files:Dictionary = {}
 ## Folder for run logs and the live log.
 ## A [code]user://[/code] path, a [code]res://[/code] path, or an absolute path.
 ## Empty uses [constant DEFAULT_OUTPUT_DIR].
-@export_global_dir var output:String = DEFAULT_OUTPUT_DIR:
+@export_global_dir
+var output:String = DEFAULT_OUTPUT_DIR:
 	set( value ):
 		if output == value:
 			return
@@ -150,7 +172,8 @@ static var _files:Dictionary = {}
 ## Tags are [code]{dir}[/code], [code]{name}[/code], [code]{flat}[/code],
 ## [code]{runner}[/code], [code]{date}[/code], [code]{clock}[/code],
 ## [code]{time}[/code], and [code]{seq}[/code].
-@export var output_file_pattern:String = DEFAULT_RESULT_PATTERN:
+@export
+var output_file_pattern:String = DEFAULT_RESULT_PATTERN:
 	set( value ):
 		if output_file_pattern == value:
 			return
@@ -159,8 +182,10 @@ static var _files:Dictionary = {}
 
 
 @export_category( "Run" )
+
 ## Inclusive [constant Log.Level]. Notice is quiet. The numbers are that enum.
-@export_enum( "Notice:15", "Info:31", "Debug:63", "Trace:127" ) var logging_level:int = Log.Level.NOTICE:
+@export_enum( "Notice:15", "Info:31", "Debug:63", "Trace:127" )
+var logging_level:int = Log.Level.NOTICE:
 	set( value ):
 		if logging_level == value:
 			return
@@ -168,14 +193,10 @@ static var _files:Dictionary = {}
 		emit_changed()
 
 
-## Checked launch rows. Bit 0 is [enum CaseSession.Launch].EDITORSCRIPT.
-@export_flags(
-	"EditorScript",
-	"Play Editor",
-	"Play template_debug",
-	"Play template_release",
-	"Headless -s",
-) var enabled_run_kinds:int = 1:
+## Checked launch rows. Bit 0 is the editorscript variant.
+## The options inspector does not draw this. [member enabled_runs] is the profile list.
+@export_storage
+var enabled_run_kinds:int = 1:
 	set( value ):
 		if enabled_run_kinds == value:
 			return
@@ -183,10 +204,42 @@ static var _files:Dictionary = {}
 		emit_changed()
 
 
+## One row per launch. EditorScript, Play Editor, and Headless stay, and they cannot be removed.
+## [code]play_debug[/code] and [code]play_release[/code] are ordinary rows. An empty [member PlayVariant.exe] refuses that row.
+@export
+var play_variants:Array[PlayVariant] = []:
+	set( value ):
+		play_variants = value
+		if not _assigning_variants:
+			_assigning_variants = true
+			_assign_variant_ids()
+			_assigning_variants = false
+			ensure_play_variants()
+		emit_changed()
+
+
+## One bool per launch token. Project Settings lists these.
+## The options inspector uses the variant checkbox and the launch menu.
+var _run_flags:Dictionary[String, bool] = {}
+
+@export
+var enabled_runs:Dictionary[String, bool]:
+	get:
+		return _run_flag_map( _run_flags )
+	set( value ):
+		var merged:Dictionary[String, bool] = _run_flag_map( value )
+		if _run_flags == merged:
+			return
+		_run_flags = merged
+		emit_changed()
+
+
 ## One bool per detected hook script. A missing path stays on.
 ## A hook with its own enabled flag is not gated by this dictionary.
 var _hook_flags:Dictionary[String, bool] = {}
-@export var enabled_hooks:Dictionary[String, bool]:
+
+@export
+var enabled_hooks:Dictionary[String, bool]:
 	get:
 		return _hook_flag_map( _hook_flags )
 	set( value ):
@@ -200,7 +253,8 @@ var _hook_flags:Dictionary[String, bool] = {}
 @export_category( "Hook Opts" )
 ## Scanned hook resources. The options file does not store them.
 ## Project Settings lists the saved resources by their file path.
-@export var hook_opts:Array[TR_HookOpts]:
+@export
+var hook_opts:Array[TR_HookOpts]:
 	get:
 		var found:Array[TR_HookOpts] = []
 		for path:String in HookCatalog.paths():
@@ -266,17 +320,229 @@ func _hook_flag_map( stored:Dictionary[String, bool] ) -> Dictionary[String, boo
 func _validate_property( property:Dictionary ) -> void:
 	var prop_name:String = property.name
 	match prop_name:
-		"autoscroll", "inspector", "enabled_run_kinds", "logging_level", "output", "output_file_pattern":
+		"autoscroll", "inspector", "enabled_runs", "logging_level", "output", "output_file_pattern", "play_variants":
 			var usage:int = property.usage
 			property.usage = usage | PROPERTY_USAGE_EDITOR_BASIC_SETTING
 		"hook_opts":
 			var shown:int = property.usage
 			property.usage = shown & ~PROPERTY_USAGE_STORAGE
+		"template_debug", "template_release", "enabled_variants", "enabled_run_kinds":
+			property.usage = PROPERTY_USAGE_STORAGE | PROPERTY_USAGE_SCRIPT_VARIABLE
 
 
 ## True when [param id] is a checked launch row.
+## [member enabled_runs] is the list. A token that is not there yet uses the stored bit or variant token.
 func has_run_kind( id:int ) -> bool:
-	return ( enabled_run_kinds & ( 1 << id ) ) != 0
+	var token:String = _launch_token( id )
+	var flags:Dictionary[String, bool] = enabled_runs
+	if flags.has( token ):
+		return flags[ token ]
+	return false
+
+
+## Set one launch row. The profile dictionary and the launch menu both read this.
+func set_run_enabled( id:int, on:bool ) -> void:
+	var token:String = _launch_token( id )
+	if token == "":
+		return
+
+	var flags:Dictionary[String, bool] = {}
+	for key:String in enabled_runs:
+		flags[ key ] = enabled_runs[ key ]
+	flags[ token ] = on
+	enabled_runs = flags
+
+
+# The current editor rows, then each added row. [method ensure_play_variants] keeps that order.
+func _launch_ids() -> Array[int]:
+	ensure_play_variants()
+	var order:Array[int] = []
+	for variant:PlayVariant in play_variants:
+		if variant == null or variant.launch_id < 0:
+			continue
+		order.append( variant.launch_id )
+	return order
+
+
+# Token stored in [member enabled_runs]. Each row uses its resource name.
+func _launch_token( id:int ) -> String:
+	ensure_play_variants()
+	for variant:PlayVariant in play_variants:
+		if variant != null and variant.launch_id == id:
+			return variant.resource_name
+	return ""
+
+
+# Current launch tokens, with [param stored] winning. A new token uses the old bit or variant list.
+func _run_flag_map( stored:Dictionary ) -> Dictionary[String, bool]:
+	var shown:Dictionary[String, bool] = {}
+	for id:int in _launch_ids():
+		var token:String = _launch_token( id )
+		if token == "":
+			continue
+
+		var on:bool = false
+		if stored.has( token ):
+			var value:Variant = stored[ token ]
+			if value is bool:
+				on = value
+		elif token == _builtin_token( PlayVariant.Host.EDITOR ):
+			on = true
+		shown[ token ] = on
+	return shown
+
+
+# Resource name of one current-editor row.
+func _builtin_token( which:PlayVariant.Host ) -> String:
+	match which:
+		PlayVariant.Host.EDITOR:
+			return "editorscript"
+		PlayVariant.Host.SCRIPT:
+			return "headless"
+		_:
+			return "play_editor"
+
+
+# Label of one current-editor row.
+func _current_editor_label( which:PlayVariant.Host ) -> String:
+	match which:
+		PlayVariant.Host.EDITOR:
+			return "(Current Editor) EditorScript"
+		PlayVariant.Host.SCRIPT:
+			return "(Current Editor) ScriptHost"
+		_:
+			return "(Current Editor) Play"
+
+
+# True when [param row] is the current-editor row for [param which].
+func _builtin_ok( row:PlayVariant, which:PlayVariant.Host ) -> bool:
+	if row == null or not row.read_only:
+		return false
+	if row.host != which or row.launch_id < 0:
+		return false
+	if row.resource_name != _builtin_token( which ):
+		return false
+	if row.label != _current_editor_label( which ):
+		return false
+	return row.build == PlayVariant.Build.EDITOR
+
+
+# EditorScript, Play, and ScriptHost keep their place. A missing row is created.
+func _pin_builtin( claimed:Dictionary, which:PlayVariant.Host ) -> PlayVariant:
+	var token:String = _builtin_token( which )
+	var row:PlayVariant = null
+	if claimed.has( token ):
+		var found:Variant = claimed[ token ]
+		if found is PlayVariant:
+			row = found
+	if row == null:
+		row = PlayVariant.new()
+		row.resource_name = token
+	row.read_only = true
+	row.resource_name = token
+	row.build = PlayVariant.Build.EDITOR
+	row.host = which
+	row.label = _current_editor_label( which )
+	return row
+
+
+## EditorScript, Play, and ScriptHost stay at the front of the list.
+## [code]play_debug[/code] and [code]play_release[/code] are not inserted.
+func ensure_play_variants() -> void:
+	if _assigning_variants:
+		return
+
+	var rows:Array[PlayVariant] = play_variants
+	var ready:bool = rows.size() >= 3
+	if ready:
+		ready = _builtin_ok( rows[ 0 ], PlayVariant.Host.EDITOR )
+	if ready:
+		ready = _builtin_ok( rows[ 1 ], PlayVariant.Host.PLAY )
+	if ready:
+		ready = _builtin_ok( rows[ 2 ], PlayVariant.Host.SCRIPT )
+	if ready:
+		for index:int in range( 3, rows.size() ):
+			var mid:PlayVariant = rows[ index ]
+			if mid == null or _is_builtin_token( mid.resource_name ):
+				ready = false
+				break
+	if ready:
+		return
+
+	_assigning_variants = true
+	var claimed:Dictionary = {}
+	var middle:Array[PlayVariant] = []
+	for variant:PlayVariant in rows:
+		if variant == null:
+			continue
+
+		var token:String = variant.resource_name
+		if _is_builtin_token( token ):
+			if not claimed.has( token ):
+				claimed[ token ] = variant
+				continue
+			variant.read_only = false
+			variant.resource_name = ""
+			variant.launch_id = -1
+		elif variant.read_only and not claimed.has( _builtin_token( variant.host ) ):
+			variant.resource_name = _builtin_token( variant.host )
+			claimed[ variant.resource_name ] = variant
+			continue
+		middle.append( variant )
+
+	var next:Array[PlayVariant] = []
+	next.append( _pin_builtin( claimed, PlayVariant.Host.EDITOR ) )
+	next.append( _pin_builtin( claimed, PlayVariant.Host.PLAY ) )
+	next.append( _pin_builtin( claimed, PlayVariant.Host.SCRIPT ) )
+	for item:PlayVariant in middle:
+		next.append( item )
+	play_variants = next
+	_assign_variant_ids()
+	_assigning_variants = false
+
+
+# True when [param token] is one of the three current-editor resource names.
+func _is_builtin_token( token:String ) -> bool:
+	return token == _builtin_token( PlayVariant.Host.EDITOR ) \
+		or token == _builtin_token( PlayVariant.Host.PLAY ) \
+		or token == _builtin_token( PlayVariant.Host.SCRIPT )
+
+
+# Each row keeps a free launch id. An empty name becomes [code]play_<id>[/code].
+func _assign_variant_ids() -> void:
+	var used:Dictionary = {}
+	var next_id:int = 0
+	for variant:PlayVariant in play_variants:
+		if variant == null:
+			continue
+
+		if variant.read_only:
+			variant.build = PlayVariant.Build.EDITOR
+		if variant.launch_id < 0 or used.has( variant.launch_id ):
+			while used.has( next_id ):
+				next_id += 1
+			variant.launch_id = next_id
+			next_id += 1
+		elif variant.launch_id >= next_id:
+			next_id = variant.launch_id + 1
+
+		if variant.resource_name == "":
+			variant.resource_name = "play_%d" % variant.launch_id
+		used[ variant.launch_id ] = true
+		if variant.resource_name == "play_debug":
+			template_debug = variant.exe
+		elif variant.resource_name == "play_release":
+			template_release = variant.exe
+
+
+## Give each row a launch id. An empty [member Resource.resource_name] becomes [code]play_<id>[/code].
+func assign_play_variants() -> void:
+	if _assigning_variants:
+		return
+
+	_assigning_variants = true
+	_assign_variant_ids()
+	_assigning_variants = false
 
 
 ## Absolute folder for run logs and the live log.
@@ -313,6 +579,9 @@ static func shared() -> Self:
 	if is_instance_valid( _shared ):
 		return _shared
 	_shared = load_saved( null, _OPTS_PATH, Self )
+	if _shared is TR_Opts:
+		var loaded:TR_Opts = _shared
+		loaded.ensure_play_variants()
 	return _shared
 
 

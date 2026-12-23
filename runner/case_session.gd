@@ -17,6 +17,7 @@ extends RefCounted
 ## hook. Each phase starts the clock from [member phase_budget].
 ## [method check] and the [code]TEST_[/code] functions record a miss on this run.
 
+const PlayVariant = preload("play_variant.gd")
 const CaseSession = preload("case_session.gd")
 const StrategySession = preload("uid://yfn2jm4gvf36")
 
@@ -71,20 +72,11 @@ const PROJECT_ENV:String = "CASE_PROJECT"
 ## Default case folder. Discovery reads [method TR_Opts.cases_roots].
 const CASE_ROOT:String = TR_Opts.DEFAULT_CASES_DIR
 
-## Process that owns this record. [enum Launch] is the menu row that starts it.
+## Process that owns this record. The variant row is the menu entry that starts it.
 enum RunHost {
 	EDITOR,
 	PLAY,
 	SCRIPT,
-}
-
-## Menu row and launch id. [enum RunHost] is the process that row starts.
-enum Launch {
-	EDITORSCRIPT,
-	PLAY_EDITOR,
-	PLAY_DEBUG,
-	PLAY_RELEASE,
-	HEADLESS,
 }
 
 ## Which hook call is in progress. Pre fills [member _live]. Post ends the case.
@@ -207,17 +199,120 @@ var phase_budget:Dictionary = {
 
 # >================================< Prepare >=================================<
 
-## Rows for [enum Launch]. Filled once, because a [LaunchDef] cannot be a const.
-static var launch_defs:Dictionary[Launch, LaunchDef] = {
-	Launch.EDITORSCRIPT: LaunchDef.new( RunHost.EDITOR, "EditorScript", "editorscript" ),
-	Launch.PLAY_EDITOR: LaunchDef.new( RunHost.PLAY, "Play Editor", "play_editor" ),
-	Launch.PLAY_DEBUG: LaunchDef.new( RunHost.PLAY, "Play template_debug", "play_debug" ),
-	Launch.PLAY_RELEASE: LaunchDef.new( RunHost.PLAY, "Play template_release", "play_release" ),
-	Launch.HEADLESS: LaunchDef.new( RunHost.SCRIPT, "Headless -s", "headless" ),
-}
+## EditorScript, Play, and ScriptHost, then each added row.
+static func launch_order() -> Array[int]:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
+		return []
 
-## Menu row that started this process. Feature tags choose the play row.
-var launch:Launch = Launch.EDITORSCRIPT
+	opts.ensure_play_variants()
+	var order:Array[int] = []
+	for variant:PlayVariant in opts.play_variants:
+		if variant == null or variant.launch_id < 0:
+			continue
+		order.append( variant.launch_id )
+	return order
+
+
+## The row for [param id]. Host, label, and token come from that variant.
+static func launch_def( id:int ) -> LaunchDef:
+	var variant:PlayVariant = variant_by_id( id )
+	if variant == null:
+		return LaunchDef.new( RunHost.PLAY, "Play", "play_%d" % id )
+
+	var token:String = variant.resource_name
+	var label:String = variant.label
+	if token == "":
+		token = "play_%d" % id
+	if label == "":
+		label = token
+
+	var which:RunHost = RunHost.PLAY
+	match variant.host:
+		PlayVariant.Host.EDITOR:
+			which = RunHost.EDITOR
+		PlayVariant.Host.SCRIPT:
+			which = RunHost.SCRIPT
+		_:
+			which = RunHost.PLAY
+	return LaunchDef.new( which, label, token )
+
+
+## The play row whose launch id is [param id].
+static func variant_by_id( id:int ) -> PlayVariant:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
+		return null
+
+	opts.ensure_play_variants()
+	for variant:PlayVariant in opts.play_variants:
+		if variant != null and variant.launch_id == id:
+			return variant
+
+	return null
+
+
+## The play row whose [member Resource.resource_name] is [param token].
+static func variant_by_token( token:String ) -> PlayVariant:
+	if token == "":
+		return null
+
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
+		return null
+
+	opts.ensure_play_variants()
+	for variant:PlayVariant in opts.play_variants:
+		if variant != null and variant.resource_name == token:
+			return variant
+
+	return null
+
+
+## The first row whose [member PlayVariant.host] is [param which].
+static func variant_for_host( which:PlayVariant.Host ) -> PlayVariant:
+	var opts:TR_Opts = TR_Opts.shared()
+	if opts == null:
+		return null
+
+	opts.ensure_play_variants()
+	for variant:PlayVariant in opts.play_variants:
+		if variant != null and variant.host == which:
+			return variant
+
+	return null
+
+
+## Launch id of [method variant_for_host]. [code]-1[/code] when that row is missing.
+static func launch_id_for_host( which:PlayVariant.Host ) -> int:
+	var variant:PlayVariant = variant_for_host( which )
+	if variant == null:
+		return -1
+	return variant.launch_id
+
+
+## Icon for a row. Editor, debug, and release each have one picture.
+static func launch_icon( variant:PlayVariant ) -> StringName:
+	if variant == null:
+		return &"BUG_PLAY"
+
+	match variant.host:
+		PlayVariant.Host.EDITOR:
+			return &"SCRIPT_TEXT_PLAY"
+		PlayVariant.Host.SCRIPT:
+			return &"COG_PLAY"
+		_:
+			match variant.build:
+				PlayVariant.Build.EDITOR:
+					return &"PLAY_BOX_EDIT_OUTLINE"
+				PlayVariant.Build.RELEASE:
+					return &"MOVIE_PLAY"
+				_:
+					return &"BUG_PLAY"
+
+
+## Menu row that started this process. [code]TR_LAUNCH[/code] names the variant.
+var launch:int = -1
 
 ## [method Engine.is_editor_hint] at prepare time.
 var hint:bool = false
@@ -225,7 +320,7 @@ var hint:bool = false
 ## TR_Case script path.
 var case_path:String = ""
 
-## Launch token: editorscript, play_editor, play_debug, play_release, or headless.
+## Token of the variant row that started this process.
 var run_kind:String = ""
 
 ## Absolute path of this run's json and log, without the extension.
@@ -968,7 +1063,7 @@ func run( case:TR_Case ) -> void:
 		and DisplayServer.get_name() == "headless":
 			why = "needs_window"
 		_ when (mask & TR_Case.Flags.ASSERT) != 0 \
-		and launch == Launch.PLAY_RELEASE:
+		and is_release_pack( launch ):
 			why = "assert"
 
 	if why != "":
@@ -1407,12 +1502,12 @@ func                        __Report_________________              ()->void:pass
 ## [param flags] is the mask from [method TR_Case._features] or [method TR_Strategy._features].
 ## The script is not constructed.
 ## The editor runs any row. A case and a strategy use the same mask on every other host.
-## [constant TR_Case.Flags.ASSERT] stays off [constant Launch.PLAY_RELEASE].
+## [constant TR_Case.Flags.ASSERT] stays off a release pack.
 ## [constant TR_Case.Flags.EDITOR_ONLY] stays on the editor.
 ## [constant TR_Case.Flags.PLAY_ONLY] stays on a play host.
 ## The script host also refuses [constant TR_Case.Flags.NEEDS_TREE], [constant TR_Case.Flags.NEEDS_WINDOW], and [constant TR_Case.Flags.NEEDS_MAIN_SCENE].
-static func launch_allows( id:Launch, scr:Script, flags:int ) -> bool:
-	var which:RunHost = launch_defs[ id ].host
+static func launch_allows( id:int, scr:Script, flags:int ) -> bool:
+	var which:RunHost = launch_def( id ).host
 	if which == RunHost.EDITOR:
 		return true
 
@@ -1424,7 +1519,7 @@ static func launch_allows( id:Launch, scr:Script, flags:int ) -> bool:
 
 ## Paths from [param paths] that [method launch_allows] accepts.
 ## A folder stays. The walk judges each file when it opens that folder.
-static func launch_paths( id:Launch, paths:PackedStringArray ) -> PackedStringArray:
+static func launch_paths( id:int, paths:PackedStringArray ) -> PackedStringArray:
 	var kept:Array[String] = []
 	for path:String in paths:
 		if path_runs( id, path ):
@@ -1435,7 +1530,7 @@ static func launch_paths( id:Launch, paths:PackedStringArray ) -> PackedStringAr
 
 ## True when [param path] may run for [param id].
 ## A folder stays, and a script that is neither a case nor a strategy stays.
-static func path_runs( id:Launch, path:String ) -> bool:
+static func path_runs( id:int, path:String ) -> bool:
 	if not path.ends_with( ".gd" ) or not ResourceLoader.exists( path ):
 		return true
 
@@ -1450,31 +1545,30 @@ static func path_runs( id:Launch, path:String ) -> bool:
 	return running_allows( id, script_features( scr ) )
 
 
-## Menu row for a process that has already started.
-## The child is not given [enum Launch]. Play rows come from the export feature tags.
-static func detect_launch( which:RunHost ) -> Launch:
-	if which == RunHost.SCRIPT:
-		return Launch.HEADLESS
+## Launch id for the variant named by [code]TR_LAUNCH[/code]. [code]-1[/code] when that row is missing.
+static func detect_launch() -> int:
+	var token:String = OS.get_environment( "TR_LAUNCH" )
+	var marked:PlayVariant = variant_by_token( token )
+	if marked == null:
+		return -1
+	return marked.launch_id
 
-	if which == RunHost.EDITOR:
-		return Launch.EDITORSCRIPT
 
-	if OS.has_feature( "template_release" ):
-		return Launch.PLAY_RELEASE
-
-	if OS.has_feature( "template_debug" ):
-		return Launch.PLAY_DEBUG
-
-	return Launch.PLAY_EDITOR
+# A release build refuses an assert case.
+static func is_release_pack( id:int ) -> bool:
+	var variant:PlayVariant = variant_by_id( id )
+	if variant == null:
+		return false
+	return variant.build == PlayVariant.Build.RELEASE
 
 
 # One mask for a case and a strategy. The editor runs any mask.
-static func running_allows( id:Launch, flags:int ) -> bool:
-	var which:RunHost = launch_defs[ id ].host
+static func running_allows( id:int, flags:int ) -> bool:
+	var which:RunHost = launch_def( id ).host
 	if which == RunHost.EDITOR:
 		return true
 
-	if id == Launch.PLAY_RELEASE \
+	if is_release_pack( id ) \
 	and (flags & TR_Case.Flags.ASSERT) != 0:
 		return false
 
@@ -1721,11 +1815,13 @@ static func _result_rel(
 
 # The report needs the path and the kind before the case changes the budget.
 func _prepare( script_path:String = "" ) -> void:
-	launch = detect_launch( host )
+	var detected:int = detect_launch()
+	if detected >= 0:
+		launch = detected
 	hint = Engine.is_editor_hint()
 	if script_path != "":
 		case_path = script_path
-	run_kind = launch_defs[ launch ].token
+	run_kind = launch_def( launch ).token
 	if result_path.is_empty():
 		result_path = reserve_result( case_path, run_kind )
 	# Truncate the live log at the start of this case and keep it open.

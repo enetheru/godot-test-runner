@@ -11,6 +11,7 @@ extends Tree
 ##
 ## Clicks come back as signals.
 
+const PlayVariant = preload("uid://cyi5moua4b0el")
 const CaseSession = preload("uid://blrcpfnrs606p")
 const StrategySession = preload("uid://yfn2jm4gvf36")
 const TestRows = preload( "test_rows.gd" )
@@ -30,18 +31,6 @@ const FILTER_KINDS:StringName = &"kinds"
 
 ## FIXME Missing docstrings
 enum Column { TEST, STATUS }
-
-## FIXME Missing docstrings
-enum RunKind { EDITORSCRIPT, PLAY, DEBUG, RELEASE, HEADLESS }
-
-## Column order. Each value is a [enum CaseSession.Launch] id.
-const RUN:Array[int] = [
-	CaseSession.Launch.EDITORSCRIPT,
-	CaseSession.Launch.PLAY_EDITOR,
-	CaseSession.Launch.PLAY_DEBUG,
-	CaseSession.Launch.PLAY_RELEASE,
-	CaseSession.Launch.HEADLESS,
-]
 
 
 # ██████  ██████   ██████  ██████  ███████ ██████  ████████ ██ ███████ ███████ #
@@ -63,7 +52,7 @@ var _kind_status:Dictionary = {}
 # path -> launch id -> column text. A phase failure is the phase plus the status.
 var _kind_text:Dictionary = {}
 
-# Launch ids of the columns on screen, in [constant RUN] order.
+# Launch ids of the columns on screen, in variant order.
 var _shown_launches:Array[int] = []
 
 # Header icons. Laid out once the tree has a size.
@@ -73,7 +62,7 @@ var _kind_headers:Array[TextureRect] = []
 static var _icons:Dictionary[StringName, Texture2D] = {}
 
 # Launch id to the sized column texture. Filled in _static_init.
-static var _launch_icons:Dictionary[int, Texture2D] = {}
+static var _launch_icons:Dictionary[StringName, Texture2D] = {}
 
 # Deferred layout attempts while the header band has no width yet.
 var _header_layout_waits:int = 0
@@ -213,15 +202,15 @@ static func _static_init() -> void:
 	_icons[&"FILE_CODE"] = Icons.get_tex( &"FILE_CODE" )
 	_icons[&"CHECKLIST"] = Icons.get_tex( &"CHECKLIST" )
 
-	var launch_names:Dictionary[int, StringName] = {
-		CaseSession.Launch.EDITORSCRIPT: &"SCRIPT_TEXT_PLAY",
-		CaseSession.Launch.PLAY_EDITOR: &"PLAY_BOX_EDIT_OUTLINE",
-		CaseSession.Launch.PLAY_DEBUG: &"BUG_PLAY",
-		CaseSession.Launch.PLAY_RELEASE: &"MOVIE_PLAY",
-		CaseSession.Launch.HEADLESS: &"COG_PLAY",
-	}
-	for launch:int in launch_names:
-		_launch_icons[launch] = Icons.at_size( Icons.get_tex( launch_names[launch] ), RUN_ICON_SIZE )
+	var launch_names:Array[StringName] = [
+		&"SCRIPT_TEXT_PLAY",
+		&"PLAY_BOX_EDIT_OUTLINE",
+		&"BUG_PLAY",
+		&"MOVIE_PLAY",
+		&"COG_PLAY",
+	]
+	for icon_name:StringName in launch_names:
+		_launch_icons[ icon_name ] = Icons.at_size( Icons.get_tex( icon_name ), RUN_ICON_SIZE )
 
 
 # FIXME Missing docstring
@@ -430,7 +419,7 @@ func kind_allows( kind_id:int, item:TreeItem ) -> bool:
 	or StrategySession.is_strategy_script( scr ):
 		flags = _flags_of( path, scr )
 
-	if CaseSession.launch_defs[ kind_id ].host == RunHost.EDITOR:
+	if CaseSession.launch_def( kind_id ).host == RunHost.EDITOR:
 		if not ResourceLoader.exists( path ):
 			return true
 
@@ -619,17 +608,17 @@ func _listen( sig:Signal, method:Callable ) -> void:
 		push_error( "test_tree: connect failed (%s)" % error_string( err ) )
 
 
-# Checked runs, in [constant RUN] order. Before the menu chooses, every run is shown.
+# Checked runs, in variant order. Before the menu chooses, every run is shown.
 func _sync_shown_launches() -> void:
 	var shown:Array[int] = []
 	if not Engine.is_editor_hint() or not _filters.has( FILTER_KINDS ):
-		for launch:int in RUN:
+		for launch:int in CaseSession.launch_order():
 			shown.append( launch )
 		_shown_launches = shown
 		return
 
 	var checked:Array = _filter_kinds()
-	for launch:int in RUN:
+	for launch:int in CaseSession.launch_order():
 		var on:bool = false
 		for id:Variant in checked:
 			if id == launch:
@@ -638,6 +627,15 @@ func _sync_shown_launches() -> void:
 		if on:
 			shown.append( launch )
 	_shown_launches = shown
+
+
+# Sized icon for a launch. The picture follows the row's host and build.
+func _icon_for_launch( launch_id:int ) -> Texture2D:
+	var icon_name:StringName = CaseSession.launch_icon( CaseSession.variant_by_id( launch_id ) )
+	if _launch_icons.has( icon_name ):
+		return _launch_icons[ icon_name ]
+
+	return null
 
 
 # The tree column for [param launch_id]. Negative when that run is not on screen.
@@ -663,7 +661,7 @@ func _configure_run_columns() -> void:
 		var column:int = Column.size() + slot
 		var launch_id:int = _shown_launches[ slot ]
 		set_column_title( column, "" )
-		set_column_title_tooltip_text( column, CaseSession.launch_defs[ launch_id ].name )
+		set_column_title_tooltip_text( column, CaseSession.launch_def( launch_id ).name )
 		set_column_expand( column, false )
 		set_column_clip_content( column, false )
 	_fit_result_columns()
@@ -703,7 +701,7 @@ func _ensure_kind_headers() -> void:
 		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		rect.texture = _launch_icons[ launch_id ]
+		rect.texture = _icon_for_launch( launch_id )
 		add_child( rect )
 		_kind_headers.append( rect )
 
@@ -902,16 +900,17 @@ func _show_edit_samples() -> void:
 		return
 
 	var files:Array[TreeItem] = files_under( root )
+	var editor_id:int = CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR )
 	if not files.is_empty():
 		var first:TreeItem = files[0]
-		remember( row_path( first ), CaseSession.Launch.EDITORSCRIPT, Status.OK )
-		paint_kind( first, CaseSession.Launch.EDITORSCRIPT )
+		remember( row_path( first ), editor_id, Status.OK )
+		paint_kind( first, editor_id )
 		set_status( first, Status.OK )
 
 	if files.size() > 1:
 		var second:TreeItem = files[1]
-		remember( row_path( second ), CaseSession.Launch.EDITORSCRIPT, Status.FAIL )
-		paint_kind( second, CaseSession.Launch.EDITORSCRIPT )
+		remember( row_path( second ), editor_id, Status.FAIL )
+		paint_kind( second, editor_id )
 		set_status( second, Status.FAIL )
 
 	_stripe_tree()
@@ -1102,7 +1101,7 @@ func _host_allows( item:TreeItem ) -> bool:
 
 	var editor_checked:bool = false
 	for kind_id:int in _filter_kinds():
-		if CaseSession.launch_defs[ kind_id ].host == RunHost.EDITOR:
+		if CaseSession.launch_def( kind_id ).host == RunHost.EDITOR:
 			editor_checked = true
 			continue
 
@@ -1331,7 +1330,7 @@ func _set_run_button( item:TreeItem, launch_id:int, status:Status ) -> void:
 	if column < 0:
 		return
 
-	var tip:String = CaseSession.launch_defs[ launch_id ].name
+	var tip:String = CaseSession.launch_def( launch_id ).name
 	if not kind_allows( launch_id, item ):
 		var minus:Texture2D = _icons[&"MINUS"]
 		if minus == null:
@@ -1342,7 +1341,7 @@ func _set_run_button( item:TreeItem, launch_id:int, status:Status ) -> void:
 		_put_icon( item, column, minus, unavailable, Color( 1, 1, 1, 0.5 ) )
 		return
 
-	var tex:Texture2D = _launch_icons[ launch_id ]
+	var tex:Texture2D = _icon_for_launch( launch_id )
 	var color:Color = Color( 1, 1, 1, 0.45 )
 	var shown:String = _stored_text( row_path( item ), launch_id, status )
 	var kind_name:String = tip

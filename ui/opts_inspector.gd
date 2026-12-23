@@ -12,6 +12,7 @@ extends EditorInspectorPlugin
 ## One plugin covers both. A hook resource opened on its own, or as one of the
 ## folds under Hook Opts, uses [method TR_HookOpts.property_editor].
 
+const PlayVariant = preload("uid://cyi5moua4b0el")
 const _HookCatalog = preload( "../runner/hook_catalog.gd" )
 
 
@@ -117,55 +118,207 @@ class DockCheck extends EditorProperty:
 
 
 ##[codeblock lang=text]
-##│ ___            _   _         _
-##│| _ \_  _ _ _  | |_(_)_ _  __| |___
-##│|   / || | ' \ | / / | ' \/ _` (_-<
-##│|_|_\\_,_|_||_| |_\_\_|_|_\__,_/__/
-##╰────────────────────────────────────
-##[/codeblock]Checks for the launch menu. Each row is one [enum CaseSession.Launch].
-class RunKinds extends EditorProperty:
+##│ ___ _           __   __        _         _
+##│| _ \ |__ _ _  _ \ \ / /_ _ _ _(_)__ _ _ _| |_ ___
+##│|  _/ / _` | || | \ V / _` | '_| / _` | ' \  _(_-<
+##│|_| |_\__,_|\_, |  \_/\__,_|_| |_\__,_|_||_\__/__/
+##╰────────────|__/───────────────────────────────────
+##[/codeblock]One fold per run. The header holds the enable check. An added row also has the bin. The current editor rows stay first.
+class PlayVariants extends VBoxContainer:
 
-	const CaseSession = preload("uid://blrcpfnrs606p")
-
-	# One check per launch row.
-	var _checks:Array[CheckBox] = []
-	# Launch id for the check at the same index.
-	var _ids:Array[int] = []
-
-
-	func _on_toggled( _on:bool ) -> void:
-		var mask:int = 0
-		for index:int in _checks.size():
-			if not _checks[ index ].button_pressed:
-				continue
-
-			mask |= 1 << _ids[ index ]
-		emit_changed( &"enabled_run_kinds", mask )
+	var _list:VBoxContainer
+	var _writing:bool = false
+	# Variant instance id to the title callback, so a rebuild does not stack connections.
+	var _row_listen:Dictionary = {}
+	# Variant instance id to the executable that was already probed.
+	var _seen_exe:Dictionary = {}
 
 
 	func _init() -> void:
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var box:VBoxContainer = VBoxContainer.new()
 		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		for id:int in CaseSession.Launch.values():
-			var check:CheckBox = CheckBox.new()
-			check.text = CaseSession.launch_defs[ id ].name
-			check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			var err:int = check.toggled.connect( _on_toggled )
-			if err != OK:
-				push_error( "opts_inspector.RunKinds: toggle connect failed (%s)" % error_string( err ) )
-			box.add_child( check )
-			_checks.append( check )
-			_ids.append( id )
+		_list = VBoxContainer.new()
+		_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		box.add_child( _list )
+		var add:Button = Button.new()
+		add.text = "Add Play Variant"
+		add.theme_type_variation = &"InspectorActionButton"
+		add.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		var editor_theme:Theme = EditorInterface.get_editor_theme()
+		if editor_theme != null:
+			add.icon = editor_theme.get_icon( &"Add", &"EditorIcons" )
+		var add_err:int = add.pressed.connect( _on_add )
+		if add_err != OK:
+			push_error( "opts_inspector.PlayVariants: add connect failed (%s)" % error_string( add_err ) )
+		box.add_child( add )
 		add_child( box )
+		var opts:TR_Opts = TR_Opts.shared()
+		if opts != null and not opts.changed.is_connected( _on_opts_changed ):
+			var changed_err:int = opts.changed.connect( _on_opts_changed )
+			if changed_err != OK:
+				push_error( "opts_inspector.PlayVariants: changed connect failed (%s)" % error_string( changed_err ) )
+		_rebuild()
 
 
-	func _update_property() -> void:
-		var opts:TR_Opts = get_edited_object() as TR_Opts
+	func _on_opts_changed() -> void:
+		if _writing:
+			return
+		_rebuild()
+
+
+	func _opts() -> TR_Opts:
+		return TR_Opts.shared()
+
+
+	func _rebuild() -> void:
+		for child:Node in _list.get_children():
+			_list.remove_child( child )
+			child.queue_free()
+		var opts:TR_Opts = _opts()
 		if opts == null:
 			return
 
-		for index:int in _checks.size():
-			_checks[ index ].set_pressed_no_signal( opts.has_run_kind( _ids[ index ] ) )
+		opts.ensure_play_variants()
+		for variant:PlayVariant in opts.play_variants:
+			if variant == null:
+				continue
+			if not variant.read_only and variant.exe != "" and not variant.features_read:
+				_seen_exe[ variant.get_instance_id() ] = variant.exe
+				variant.read_executable()
+			_list.add_child( _row( variant ) )
+
+
+	func _row( variant:PlayVariant ) -> FoldableContainer:
+		var fold:FoldableContainer = FoldableContainer.new()
+		fold.title = _variant_title( variant )
+		fold.folded = true
+		fold.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var enable:CheckBox = CheckBox.new()
+		enable.tooltip_text = "Enable this run"
+		enable.focus_mode = Control.FOCUS_NONE
+		enable.mouse_filter = Control.MOUSE_FILTER_STOP
+		enable.set_pressed_no_signal( _is_enabled( variant ) )
+		var enable_err:int = enable.toggled.connect( _on_enabled.bind( variant ) )
+		if enable_err != OK:
+			push_error( "opts_inspector.PlayVariants: enable connect failed (%s)" % error_string( enable_err ) )
+		fold.add_title_bar_control( enable )
+		if not variant.read_only:
+			var remove:Button = Button.new()
+			remove.tooltip_text = "Remove this variant"
+			remove.focus_mode = Control.FOCUS_NONE
+			remove.mouse_filter = Control.MOUSE_FILTER_STOP
+			remove.flat = true
+			var editor_theme:Theme = EditorInterface.get_editor_theme()
+			if editor_theme != null:
+				remove.icon = editor_theme.get_icon( &"Remove", &"EditorIcons" )
+			# The fold is freed after this click. Defer so the button is not freed mid-signal.
+			var remove_err:int = remove.pressed.connect( _on_remove.bind( variant ), CONNECT_DEFERRED )
+			if remove_err != OK:
+				push_error( "opts_inspector.PlayVariants: remove connect failed (%s)" % error_string( remove_err ) )
+			fold.add_title_bar_control( remove )
+		var inspector:EditorInspector = EditorInspector.new()
+		inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		inspector.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_MAXIMIZE_FIRST
+		inspector.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		fold.add_child( inspector )
+		inspector.edit( variant )
+		_listen_row( variant, fold )
+		return fold
+
+
+	func _listen_row( variant:PlayVariant, fold:FoldableContainer ) -> void:
+		var key:int = variant.get_instance_id()
+		if _row_listen.has( key ):
+			var previous:Callable = _row_listen[ key ]
+			if variant.changed.is_connected( previous ):
+				variant.changed.disconnect( previous )
+		var cb:Callable = _on_row_changed.bind( variant, fold )
+		var row_err:int = variant.changed.connect( cb )
+		if row_err != OK:
+			push_error( "opts_inspector.PlayVariants: row connect failed (%s)" % error_string( row_err ) )
+			return
+		_row_listen[ key ] = cb
+
+
+	func _on_row_changed( variant:PlayVariant, fold:FoldableContainer ) -> void:
+		if not is_instance_valid( variant ):
+			return
+		var row_id:int = variant.get_instance_id()
+		if not is_instance_valid( fold ):
+			if _row_listen.has( row_id ):
+				var previous:Callable = _row_listen[ row_id ]
+				if variant.changed.is_connected( previous ):
+					variant.changed.disconnect( previous )
+				var _erased:bool = _row_listen.erase( row_id )
+			return
+		fold.title = _variant_title( variant )
+		if not variant.read_only and variant.exe != "" and str( _seen_exe.get( row_id, "" ) ) != variant.exe:
+			_seen_exe[ row_id ] = variant.exe
+			variant.read_executable()
+		var opts:TR_Opts = _opts()
+		if opts != null:
+			opts.assign_play_variants()
+
+
+	func _variant_title( variant:PlayVariant ) -> String:
+		if variant.label != "":
+			return variant.label
+		if variant.resource_name != "":
+			return variant.resource_name
+		return "Play"
+
+
+	func _is_enabled( variant:PlayVariant ) -> bool:
+		var opts:TR_Opts = _opts()
+		if opts == null:
+			return false
+		return opts.has_run_kind( variant.launch_id )
+
+
+	func _on_enabled( on:bool, variant:PlayVariant ) -> void:
+		if _writing or variant == null:
+			return
+		var opts:TR_Opts = _opts()
+		if opts == null:
+			return
+		_writing = true
+		opts.set_run_enabled( variant.launch_id, on )
+		_writing = false
+
+
+	func _on_add() -> void:
+		var opts:TR_Opts = _opts()
+		if opts == null:
+			return
+		_writing = true
+		var rows:Array[PlayVariant] = []
+		for item:PlayVariant in opts.play_variants:
+			rows.append( item )
+		var extra:PlayVariant = PlayVariant.new()
+		extra.label = "Play"
+		extra.host = PlayVariant.Host.PLAY
+		rows.append( extra )
+		opts.play_variants = rows
+		_writing = false
+		_rebuild()
+
+
+	func _on_remove( variant:PlayVariant ) -> void:
+		if variant != null and variant.read_only:
+			return
+		var opts:TR_Opts = _opts()
+		if opts == null or variant == null:
+			return
+		_writing = true
+		var rows:Array[PlayVariant] = []
+		for item:PlayVariant in opts.play_variants:
+			if item == variant:
+				continue
+			rows.append( item )
+		opts.play_variants = rows
+		_writing = false
+		_rebuild.call_deferred()
 
 
 ##[codeblock lang=text]
@@ -203,6 +356,7 @@ class HookPanel extends FoldableContainer:
 	func _init( script_path:String, cfg:TR_HookOpts ) -> void:
 		_path = script_path
 		title = script_path.get_file().get_basename()
+		folded = true
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var box:CheckBox = CheckBox.new()
 		box.text = ""
@@ -228,15 +382,10 @@ class HookPanel extends FoldableContainer:
 		inspector.edit( cfg )
 
 
-#      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
-#     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
-#     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
-#     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
-#      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
 func                        ________OVERRIDES________              ()->void:pass
 
 func _can_handle( object:Object ) -> bool:
-	return object is TR_Opts or object is TR_HookOpts
+	return object is TR_Opts or object is TR_HookOpts or object is PlayVariant
 
 
 func _parse_begin( object:Object ) -> void:
@@ -267,8 +416,11 @@ func _parse_property(
 	if _object is TR_Opts and prop == "inspector":
 		add_property_editor( "inspector", DockCheck.new( &"inspector", "Inspector" ) )
 		return true
-	if _object is TR_Opts and prop == "enabled_run_kinds":
-		add_property_editor( "enabled_run_kinds", RunKinds.new() )
+	# Storage and the profile dictionary. Each variant fold has the check.
+	if _object is TR_Opts and ( prop == "enabled_run_kinds" or prop == "enabled_runs" ):
+		return true
+	if _object is TR_Opts and prop == "play_variants":
+		add_custom_control( PlayVariants.new() )
 		return true
 	# The fold header is the control. The property stays in the list for Project Settings.
 	if _object is TR_Opts and prop == "enabled_hooks":
@@ -278,6 +430,15 @@ func _parse_property(
 			var cfg:TR_HookOpts = _HookCatalog.configuration_for( path )
 			add_custom_control( HookPanel.new( path, cfg ) )
 		return true
+	if _object is PlayVariant:
+		if prop == "launch_id" or prop == "read_only":
+			return true
+		var variant:PlayVariant = _object
+		if prop == "features_read":
+			return true
+		if variant.read_only and prop == "exe":
+			return true
+		return false
 	if _object is TR_HookOpts:
 		var opts:TR_HookOpts = _object
 		var editor_v:Variant = opts.call( &"property_editor", prop )
