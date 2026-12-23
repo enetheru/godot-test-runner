@@ -236,7 +236,7 @@ func                        __Service_events_________              ()->void:pass
 # EditorScript has no batch. The card has to exist before the case writes into the slot.
 func _on_test_started( path:String, title:String, description:String, hooks:Dictionary ) -> void:
 	var card:InfoBox = _ensure_case( path, _card_name( path, title ), description )
-	var run:InfoBox.Run = card.add_run( CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ) )
+	var run:InfoBox.Run = card.add_run( CaseSession.launch_id_for_host( PlayVariant.HostMode.EDITOR ) )
 	run.set_content( "Running", "" )
 	_set_running( run )
 	_note_latest( card )

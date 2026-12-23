@@ -900,7 +900,7 @@ func _show_edit_samples() -> void:
 		return
 
 	var files:Array[TreeItem] = files_under( root )
-	var editor_id:int = CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR )
+	var editor_id:int = CaseSession.launch_id_for_host( PlayVariant.HostMode.EDITOR )
 	if not files.is_empty():
 		var first:TreeItem = files[0]
 		remember( row_path( first ), editor_id, Status.OK )

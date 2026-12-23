@@ -297,7 +297,7 @@ class PlayVariants extends VBoxContainer:
 			rows.append( item )
 		var extra:PlayVariant = PlayVariant.new()
 		extra.label = "Play"
-		extra.host = PlayVariant.Host.PLAY
+		extra.host = PlayVariant.HostMode.PLAY
 		rows.append( extra )
 		opts.play_variants = rows
 		_writing = false

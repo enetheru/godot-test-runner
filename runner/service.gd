@@ -876,7 +876,7 @@ func _run_path( script_path:String, slot:Control ) -> TR_Result:
 	var host:RunHost = RunHost.EDITOR if Engine.is_editor_hint() else RunHost.PLAY
 	var marked:bool = false
 	if host == RunHost.EDITOR:
-		var editor_row:PlayVariant = CaseSession.variant_for_host( PlayVariant.Host.EDITOR )
+		var editor_row:PlayVariant = CaseSession.variant_for_host( PlayVariant.HostMode.EDITOR )
 		if editor_row != null and editor_row.resource_name != "":
 			OS.set_environment( "TR_LAUNCH", editor_row.resource_name )
 			marked = true

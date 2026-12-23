@@ -6,7 +6,7 @@ extends Resource
 ## [member host] is how the row starts. [member build] is editor, debug, or release.
 
 ## How this row starts. The same binary can be any of the three.
-enum Host {
+enum HostMode {
 	EDITOR,
 	PLAY,
 	SCRIPT,
@@ -36,7 +36,7 @@ enum Build {
 		emit_changed()
 
 ## How the row starts. A new row plays.
-@export var host:Host = Host.PLAY:
+@export var host:HostMode = HostMode.PLAY:
 	set( value ):
 		if host == value:
 			return

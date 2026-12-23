@@ -386,36 +386,36 @@ func _run_flag_map( stored:Dictionary ) -> Dictionary[String, bool]:
 			var value:Variant = stored[ token ]
 			if value is bool:
 				on = value
-		elif token == _builtin_token( PlayVariant.Host.EDITOR ):
+		elif token == _builtin_token( PlayVariant.HostMode.EDITOR ):
 			on = true
 		shown[ token ] = on
 	return shown
 
 
 # Resource name of one current-editor row.
-func _builtin_token( which:PlayVariant.Host ) -> String:
+func _builtin_token( which:PlayVariant.HostMode ) -> String:
 	match which:
-		PlayVariant.Host.EDITOR:
+		PlayVariant.HostMode.EDITOR:
 			return "editorscript"
-		PlayVariant.Host.SCRIPT:
+		PlayVariant.HostMode.SCRIPT:
 			return "headless"
 		_:
 			return "play_editor"
 
 
 # Label of one current-editor row.
-func _current_editor_label( which:PlayVariant.Host ) -> String:
+func _current_editor_label( which:PlayVariant.HostMode ) -> String:
 	match which:
-		PlayVariant.Host.EDITOR:
+		PlayVariant.HostMode.EDITOR:
 			return "(Current Editor) EditorScript"
-		PlayVariant.Host.SCRIPT:
+		PlayVariant.HostMode.SCRIPT:
 			return "(Current Editor) ScriptHost"
 		_:
 			return "(Current Editor) Play"
 
 
 # True when [param row] is the current-editor row for [param which].
-func _builtin_ok( row:PlayVariant, which:PlayVariant.Host ) -> bool:
+func _builtin_ok( row:PlayVariant, which:PlayVariant.HostMode ) -> bool:
 	if row == null or not row.read_only:
 		return false
 	if row.host != which or row.launch_id < 0:
@@ -428,7 +428,7 @@ func _builtin_ok( row:PlayVariant, which:PlayVariant.Host ) -> bool:
 
 
 # EditorScript, Play, and ScriptHost keep their place. A missing row is created.
-func _pin_builtin( claimed:Dictionary, which:PlayVariant.Host ) -> PlayVariant:
+func _pin_builtin( claimed:Dictionary, which:PlayVariant.HostMode ) -> PlayVariant:
 	var token:String = _builtin_token( which )
 	var row:PlayVariant = null
 	if claimed.has( token ):
@@ -455,11 +455,11 @@ func ensure_play_variants() -> void:
 	var rows:Array[PlayVariant] = play_variants
 	var ready:bool = rows.size() >= 3
 	if ready:
-		ready = _builtin_ok( rows[ 0 ], PlayVariant.Host.EDITOR )
+		ready = _builtin_ok( rows[ 0 ], PlayVariant.HostMode.EDITOR )
 	if ready:
-		ready = _builtin_ok( rows[ 1 ], PlayVariant.Host.PLAY )
+		ready = _builtin_ok( rows[ 1 ], PlayVariant.HostMode.PLAY )
 	if ready:
-		ready = _builtin_ok( rows[ 2 ], PlayVariant.Host.SCRIPT )
+		ready = _builtin_ok( rows[ 2 ], PlayVariant.HostMode.SCRIPT )
 	if ready:
 		for index:int in range( 3, rows.size() ):
 			var mid:PlayVariant = rows[ index ]
@@ -491,9 +491,9 @@ func ensure_play_variants() -> void:
 		middle.append( variant )
 
 	var next:Array[PlayVariant] = []
-	next.append( _pin_builtin( claimed, PlayVariant.Host.EDITOR ) )
-	next.append( _pin_builtin( claimed, PlayVariant.Host.PLAY ) )
-	next.append( _pin_builtin( claimed, PlayVariant.Host.SCRIPT ) )
+	next.append( _pin_builtin( claimed, PlayVariant.HostMode.EDITOR ) )
+	next.append( _pin_builtin( claimed, PlayVariant.HostMode.PLAY ) )
+	next.append( _pin_builtin( claimed, PlayVariant.HostMode.SCRIPT ) )
 	for item:PlayVariant in middle:
 		next.append( item )
 	play_variants = next
@@ -503,9 +503,9 @@ func ensure_play_variants() -> void:
 
 # True when [param token] is one of the three current-editor resource names.
 func _is_builtin_token( token:String ) -> bool:
-	return token == _builtin_token( PlayVariant.Host.EDITOR ) \
-		or token == _builtin_token( PlayVariant.Host.PLAY ) \
-		or token == _builtin_token( PlayVariant.Host.SCRIPT )
+	return token == _builtin_token( PlayVariant.HostMode.EDITOR ) \
+		or token == _builtin_token( PlayVariant.HostMode.PLAY ) \
+		or token == _builtin_token( PlayVariant.HostMode.SCRIPT )
 
 
 # Each row keeps a free launch id. An empty name becomes [code]play_<id>[/code].

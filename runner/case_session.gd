@@ -229,9 +229,9 @@ static func launch_def( id:int ) -> LaunchDef:
 
 	var which:RunHost = RunHost.PLAY
 	match variant.host:
-		PlayVariant.Host.EDITOR:
+		PlayVariant.HostMode.EDITOR:
 			which = RunHost.EDITOR
-		PlayVariant.Host.SCRIPT:
+		PlayVariant.HostMode.SCRIPT:
 			which = RunHost.SCRIPT
 		_:
 			which = RunHost.PLAY
@@ -270,7 +270,7 @@ static func variant_by_token( token:String ) -> PlayVariant:
 
 
 ## The first row whose [member PlayVariant.host] is [param which].
-static func variant_for_host( which:PlayVariant.Host ) -> PlayVariant:
+static func variant_for_host( which:PlayVariant.HostMode ) -> PlayVariant:
 	var opts:TR_Opts = TR_Opts.shared()
 	if opts == null:
 		return null
@@ -284,7 +284,7 @@ static func variant_for_host( which:PlayVariant.Host ) -> PlayVariant:
 
 
 ## Launch id of [method variant_for_host]. [code]-1[/code] when that row is missing.
-static func launch_id_for_host( which:PlayVariant.Host ) -> int:
+static func launch_id_for_host( which:PlayVariant.HostMode ) -> int:
 	var variant:PlayVariant = variant_for_host( which )
 	if variant == null:
 		return -1
@@ -297,9 +297,9 @@ static func launch_icon( variant:PlayVariant ) -> StringName:
 		return &"BUG_PLAY"
 
 	match variant.host:
-		PlayVariant.Host.EDITOR:
+		PlayVariant.HostMode.EDITOR:
 			return &"SCRIPT_TEXT_PLAY"
-		PlayVariant.Host.SCRIPT:
+		PlayVariant.HostMode.SCRIPT:
 			return &"COG_PLAY"
 		_:
 			match variant.build:

@@ -520,7 +520,7 @@ func _show_editor_sample() -> void:
 	_path_label.visible = true
 	_description.visible = true
 	_paint_header()
-	var first:Run = add_run( CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ) )
+	var first:Run = add_run( CaseSession.launch_id_for_host( PlayVariant.HostMode.EDITOR ) )
 	var failed:TR_Result = TR_Result.new()
 	failed.title = "one.gd"
 	failed.status = CaseSession.Status.FAIL
@@ -532,7 +532,7 @@ func _show_editor_sample() -> void:
 	first.children.append( failed )
 	first.children.append( passed )
 	first.set_content( "FAILED", "Sample log line." )
-	var play:Run = add_run( CaseSession.launch_id_for_host( PlayVariant.Host.PLAY ) )
+	var play:Run = add_run( CaseSession.launch_id_for_host( PlayVariant.HostMode.PLAY ) )
 	play.set_content( "OK", "" )
 
 

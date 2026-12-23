@@ -369,7 +369,7 @@ func _scan_pending( resume:Callable ) -> bool:
 
 
 func _headless_editor_script( paths:PackedStringArray ) -> void:
-	await _filesystem_menu.launch( CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ), paths )
+	await _filesystem_menu.launch( CaseSession.launch_id_for_host( PlayVariant.HostMode.EDITOR ), paths )
 	var ran:int = 0
 	var failed:int = 0
 	for row:TR_Result in CaseSession.load_report():

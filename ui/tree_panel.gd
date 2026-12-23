@@ -367,18 +367,18 @@ func _on_selection_finished( _stopped:bool ) -> void:
 
 # EditorScript has no host batch. The row has to show running when the service starts it.
 func _on_test_started( path:String, _title:String, _description:String, _hooks:Dictionary ) -> void:
-	_tree.remember( path, CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ), TestTree.Status.INPROGRESS )
+	_tree.remember( path, CaseSession.launch_id_for_host( PlayVariant.HostMode.EDITOR ), TestTree.Status.INPROGRESS )
 	var item:TreeItem = _file_for_path( path )
 	if item == null:
 		return
 
-	_tree.paint_kind( item, CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ) )
+	_tree.paint_kind( item, CaseSession.launch_id_for_host( PlayVariant.HostMode.EDITOR ) )
 	_tree.set_status( item, TestTree.Status.INPROGRESS )
 
 
 # EditorScript finishes one row. The status uses the same path as a host batch.
 func _on_test_finished( path:String, row:TR_Result, info_text:String ) -> void:
-	_store_status( path, CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ), row, info_text )
+	_store_status( path, CaseSession.launch_id_for_host( PlayVariant.HostMode.EDITOR ), row, info_text )
 
 
 # One case in the open host finished. Paint that cell before the process exits.
@@ -665,7 +665,7 @@ func editor_paths() -> PackedStringArray:
 	for item:TreeItem in _tree.selected_files():
 		if not _tree.is_file_item( item ):
 			continue
-		if not _tree.kind_allows( CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ), item ):
+		if not _tree.kind_allows( CaseSession.launch_id_for_host( PlayVariant.HostMode.EDITOR ), item ):
 			continue
 		var _added:bool = paths.append( _tree.row_path( item ) )
 
@@ -686,7 +686,7 @@ func _walk_editor( files:Array, should_halt:Callable ) -> bool:
 		var item:TreeItem = item_v
 		if not is_instance_valid( item ):
 			continue
-		if not _tree.kind_allows( CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ), item ):
+		if not _tree.kind_allows( CaseSession.launch_id_for_host( PlayVariant.HostMode.EDITOR ), item ):
 			continue
 		var _row:TR_Result = await _service.process_test( _tree.row_path( item ) )
 		var path:String = _tree.row_path( item )
@@ -1116,7 +1116,7 @@ func _build_run_kinds() -> void:
 	popup.hide_on_checkable_item_selection = false
 	for id:int in CaseSession.launch_order():
 		var launch_name:String = CaseSession.launch_def( id ).name
-		var on:bool = id == CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR )
+		var on:bool = id == CaseSession.launch_id_for_host( PlayVariant.HostMode.EDITOR )
 		if opts != null:
 			on = opts.has_run_kind( id )
 		_add_run_kind( popup, launch_name, id, on )
@@ -1470,7 +1470,7 @@ func _run_rows_as_editor( _paths:PackedStringArray ) -> bool:
 		return true
 	_busy = true
 
-	var stopped:bool = await launch_kind( CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ), _pending_rows, _run_halting )
+	var stopped:bool = await launch_kind( CaseSession.launch_id_for_host( PlayVariant.HostMode.EDITOR ), _pending_rows, _run_halting )
 	_busy = false
 	return stopped
 

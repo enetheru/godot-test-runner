@@ -209,8 +209,8 @@ func _editor_item_menu( title: String ) -> PopupMenu:
 	var popup := PopupMenu.new()
 	if not title.is_empty():
 		popup.add_separator( title )
-	var editor_name:String = CaseSession.launch_def( CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ) ).name
-	popup.add_item( editor_name, CaseSession.launch_id_for_host( PlayVariant.Host.EDITOR ) )
+	var editor_name:String = CaseSession.launch_def( CaseSession.launch_id_for_host( PlayVariant.HostMode.EDITOR ) ).name
+	popup.add_item( editor_name, CaseSession.launch_id_for_host( PlayVariant.HostMode.EDITOR ) )
 	var err := popup.id_pressed.connect( _on_method )
 	if err != OK:
 		push_error( "menu._editor_item_menu: connect failed (%s)" % error_string( err ) )

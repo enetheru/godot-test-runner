@@ -366,7 +366,7 @@ func _begin_play(
 # editor is the current editor's play row. debug and release are the first row of that build.
 func _variant_for_play_mode( play_mode:String ) -> PlayVariant:
 	if play_mode == "editor":
-		return CaseSession.variant_for_host( PlayVariant.Host.PLAY )
+		return CaseSession.variant_for_host( PlayVariant.HostMode.PLAY )
 
 	var wanted:PlayVariant.Build = PlayVariant.Build.DEBUG
 	if play_mode == "release":
