@@ -60,22 +60,22 @@ const FEATURE_BITS:PackedInt32Array = [
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
 
-## Path to python.exe. Empty falls back to TRACY_PYTHON.
-@export_global_file( "*.exe" ) var python_exe:String = "":
-	set( value ):
-		if python_exe == value:
-			return
-		python_exe = value
-		emit_changed()
-
-
-@export_group( "Capture", "capture_" )
+@export_group( "Capture" )
 ## Path to tracy-capture.exe. Empty falls back to TRACY_CAPTURE.
 @export_global_file( "*.exe" ) var capture_exe:String = "":
 	set( value ):
 		if capture_exe == value:
 			return
 		capture_exe = value
+		emit_changed()
+
+
+## Path to python.exe. Empty falls back to TRACY_PYTHON.
+@export_global_file( "*.exe" ) var python_exe:String = "":
+	set( value ):
+		if python_exe == value:
+			return
+		python_exe = value
 		emit_changed()
 
 
@@ -97,26 +97,6 @@ func                        ________PROPERTIES_______              ()->void:pass
 		emit_changed()
 
 
-@export_subgroup( "Pad", "pad_" )
-## Seconds added to the declared budget for the tracy-capture window.
-## A finished capture with setup, body, and cleanup replaces this with the measured mean.
-@export_range( 0.0, 120.0, 0.01, "suffix:s" ) var pad_s:float = 1.0:
-	set( value ):
-		if is_equal_approx( pad_s, value ):
-			return
-		pad_s = value
-		emit_changed()
-
-
-## How many measured pads are folded into [member pad_s]. Caps at 32.
-@export var pad_samples:int = 0:
-	set( value ):
-		if pad_samples == value:
-			return
-		pad_samples = value
-		emit_changed()
-
-
 @export_group( "Timing" )
 ## Seconds to wait for tracy-capture to connect.
 @export_range( 0.0, 60.0, 0.1, "suffix:s" ) var connect_wait_s:float = 3.0:
@@ -127,12 +107,13 @@ func                        ________PROPERTIES_______              ()->void:pass
 		emit_changed()
 
 
-## Seconds the capture post waits after the window.
-@export_range( 0.0, 120.0, 0.1, "suffix:s" ) var capture_timeout_s:float = 3.0:
+## Seconds added to the declared budget for the tracy-capture window.
+## A finished capture with setup, body, and cleanup replaces this with the measured mean.
+@export_range( 0.0, 120.0, 0.01, "suffix:s" ) var pad_s:float = 1.0:
 	set( value ):
-		if is_equal_approx( capture_timeout_s, value ):
+		if is_equal_approx( pad_s, value ):
 			return
-		capture_timeout_s = value
+		pad_s = value
 		emit_changed()
 
 
@@ -142,6 +123,15 @@ func                        ________PROPERTIES_______              ()->void:pass
 		if is_equal_approx( late_allowance_s, value ):
 			return
 		late_allowance_s = value
+		emit_changed()
+
+
+## Seconds the capture post waits after the window.
+@export_range( 0.0, 120.0, 0.1, "suffix:s" ) var capture_timeout_s:float = 3.0:
+	set( value ):
+		if is_equal_approx( capture_timeout_s, value ):
+			return
+		capture_timeout_s = value
 		emit_changed()
 
 
@@ -169,6 +159,16 @@ func                        ________PROPERTIES_______              ()->void:pass
 		if features == value:
 			return
 		features = value
+		emit_changed()
+
+
+@export_group( "Measured" )
+## How many measured pads are folded into [member pad_s]. Caps at 32.
+@export var pad_samples:int = 0:
+	set( value ):
+		if pad_samples == value:
+			return
+		pad_samples = value
 		emit_changed()
 
 
