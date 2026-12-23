@@ -17,7 +17,7 @@ const Self = preload("Opts.gd")
 
 const Log = preload( "../scripts/logging.gd" )
 
-const HookRequire = preload( "hook_require.gd" )
+const HookCatalog = preload( "hook_catalog.gd" )
 
 const PREFIX:String = "plugin/test_runner"
 
@@ -28,9 +28,6 @@ const DEFAULT_OUTPUT_DIR:String = "user://test_runner_results"
 
 ## Relative path of one run under the output folder. An empty [member output_file_pattern] uses this.
 const DEFAULT_RESULT_PATTERN:String = "{dir}/{name}/{runner}/{time}"
-
-# Nested hook folders stop here. The same cap as the case walk.
-const _MAX_HOOK_SCAN_DEPTH:int = 32
 
 # Saved options live in user data, outside the addon tree.
 const _OPTS_DIR:String = "user://addons/test-runner"
@@ -54,15 +51,6 @@ static var _writing:Dictionary = {}
 
 # Instance id → user:// file. Kept off the resource so the saved file does not carry it.
 static var _files:Dictionary = {}
-
-# False after [member hooks] changes, until [method scan_hooks] runs.
-static var _hooks_ready:bool = false
-
-# Path, resource path, and uid text → one scan row.
-static var _hooks:Dictionary = {}
-
-# Scanned hook paths, in folder order.
-static var _hook_order:Array[String] = []
 
 
 ## Collapsed test-tree rows, as row paths. Stored, and kept out of the inspector.
@@ -132,8 +120,8 @@ static var _hook_order:Array[String] = []
 		emit_changed()
 
 
-## Folders searched for hook scripts. Each script that extends TR_Hook is
-## cached with its options script and the shared options resource.
+## Folders searched for hook scripts. [code]hook_catalog.gd[/code] caches each
+## script that extends TR_Hook, with its options script and shared resource.
 ## [member CaseSession.hook_paths] adds a script for that run alone.
 ## Empty, or a path that is not [code]res://[/code], becomes the hooks folder
 ## beside this script. The export default cannot know that folder.
@@ -142,7 +130,7 @@ static var _hook_order:Array[String] = []
 		if hooks == value:
 			return
 		hooks = value
-		_hooks_ready = false
+		HookCatalog.stale()
 		emit_changed()
 
 
@@ -215,8 +203,8 @@ var _hook_flags:Dictionary[String, bool] = {}
 @export var hook_opts:Array[TR_HookOpts]:
 	get:
 		var found:Array[TR_HookOpts] = []
-		for path:String in hook_paths():
-			var cfg:TR_HookOpts = configuration_for( path )
+		for path:String in HookCatalog.paths():
+			var cfg:TR_HookOpts = HookCatalog.configuration_for( path )
 			if cfg != null:
 				found.append( cfg )
 		return found
@@ -266,7 +254,7 @@ func _pin_hooks_dir() -> void:
 # Every detected hook script is a key. A stored bool wins. The rest stay on.
 func _hook_flag_map( stored:Dictionary[String, bool] ) -> Dictionary[String, bool]:
 	var shown:Dictionary[String, bool] = {}
-	for path:String in hook_paths():
+	for path:String in HookCatalog.paths():
 		var on:bool = true
 		if stored.has( path ):
 			on = stored[ path ]
@@ -400,7 +388,9 @@ static func _store( res:Resource ) -> void:
 	var path:String = str( _files[ id ] )
 	_writing[ id ] = true
 	var err:Error = _write_opts( res, path )
-	_writing.erase( id )
+	var removed:bool = _writing.erase( id )
+	if not removed:
+		push_error( "TR_Opts._store: write guard missing" )
 	if err != OK:
 		push_warning( "TR_Opts._store: save failed %s (%s)" % [ path, error_string( err ) ] )
 
@@ -416,73 +406,6 @@ static func _write_opts( res:Resource, path:String ) -> Error:
 	return ResourceSaver.save( res, path, ResourceSaver.FLAG_CHANGE_PATH )
 
 #endregion Saved
-
-#region Hooks - Hook scripts and their options resources.
-#MARK: Hooks
-func                        __Hooks__________________              ()->void:pass
-# │ _  _          _
-# │| || |___  ___| |__ ___
-# │| __ / _ \/ _ \ / /(_-<
-# │|_||_\___/\___/_\_\/__/
-# ╰────────────────────────
-
-## Walk [member hooks]. Keep each script that extends TR_Hook, and cache
-## its options script and shared resource. [constant HookRequire] leaves a
-## folder unloaded when its engine class is missing.
-static func scan_hooks() -> void:
-	_hooks.clear()
-	_hook_order = []
-	HookRequire.clear()
-
-	var visited:Dictionary = {}
-	for root:String in _hook_roots():
-		_scan_hook_dir( root, 0, visited )
-
-	_hooks_ready = true
-
-
-## Hook script paths from the last scan, in folder order.
-static func hook_paths() -> PackedStringArray:
-	if not _hooks_ready:
-		scan_hooks()
-	return PackedStringArray( _hook_order )
-
-
-## Cached row for [param script_path]. Empty when the scan did not keep that path.
-## [code]script[/code] is the hook [GDScript]. [code]opts_script[/code] is the
-## options [GDScript], or null. [code]shared[/code] is the shared [TR_HookOpts], or null.
-static func hook_row( script_path:String ) -> Dictionary:
-	if not _hooks_ready:
-		scan_hooks()
-
-	var key:String = script_path.strip_edges()
-	if key.is_empty() or not _hooks.has( key ):
-		return {}
-
-	var found:Variant = _hooks[ key ]
-	if found is Dictionary:
-		return found
-	return {}
-
-
-## Cached hook script for [param script_path]. Null when the scan did not keep it.
-static func script_for( script_path:String ) -> GDScript:
-	var row:Dictionary = hook_row( script_path )
-	var scr:Variant = row.get( &"script", null )
-	if scr is GDScript:
-		return scr
-	return null
-
-
-## Shared options resource for the hook script at [param script_path].
-static func configuration_for( script_path:String ) -> TR_HookOpts:
-	var row:Dictionary = hook_row( script_path )
-	var shared_v:Variant = row.get( &"shared", null )
-	if shared_v is TR_HookOpts:
-		return shared_v
-	return null
-
-#endregion Hooks
 
 #region Cases - Case folders from the options list.
 #MARK: Cases
@@ -519,161 +442,6 @@ static func cases_roots() -> PackedStringArray:
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
 
-#region Scripts - Load a script and test its base.
-#MARK: Scripts
-func                        __Scripts________________              ()->void:pass
-# │ ___         _      _
-# │/ __| __ _ _(_)_ __| |_ ___
-# │\__ \/ _| '_| | '_ \  _(_-<
-# │|___/\__|_| |_| .__/\__/__/
-# ╰──────────────|_|───────────
-
-static func _extends_script( scr:Script, base:Script ) -> bool:
-	var current:Script = scr
-	while current != null:
-		if current == base:
-			return true
-
-		current = current.get_base_script()
-	return false
-
-
-static func _hook_roots() -> PackedStringArray:
-	var out:Array[String] = []
-	var opts:Self = shared()
-	if opts == null:
-		return PackedStringArray()
-
-	for entry:String in opts.hooks:
-		var cleaned:String = _clean_dir( entry, "" )
-		if cleaned.is_empty() or out.has( cleaned ):
-			continue
-		out.append( cleaned )
-	return PackedStringArray( out )
-
-
-static func _scan_hook_dir( folder_path:String, depth:int, visited:Dictionary ) -> void:
-	if depth > _MAX_HOOK_SCAN_DEPTH:
-		return
-
-	var key:String = _visit_key( folder_path )
-	if key.is_empty() or visited.has( key ):
-		return
-	visited[ key ] = true
-
-	var opened:DirAccess = DirAccess.open( folder_path )
-	if opened == null:
-		# A missing folder is not a case failure. The card stays the case result.
-		push_warning( "TR_Opts.scan_hooks: missing %s" % folder_path )
-		return
-
-	if HookRequire.decline( folder_path ):
-		return
-
-	var file_names:PackedStringArray = DirAccess.get_files_at( folder_path )
-	file_names.sort()
-	for file_name:String in file_names:
-		var script_name:String = _hook_script_name( file_name )
-		if script_name.is_empty():
-			continue
-		_consider_hook( folder_path.path_join( script_name ) )
-
-	if depth == _MAX_HOOK_SCAN_DEPTH:
-		return
-
-	var folder_names:PackedStringArray = DirAccess.get_directories_at( folder_path )
-	folder_names.sort()
-	for folder_name:String in folder_names:
-		if folder_name.is_empty() or folder_name.begins_with( "." ):
-			continue
-		_scan_hook_dir( folder_path.path_join( folder_name ), depth + 1, visited )
-
-
-## Editor folders list [code].gd[/code]. An exported pack lists [code].gdc[/code] and [code].gd.remap[/code].
-static func _hook_script_name( file_name:String ) -> String:
-	var script_name:String = ""
-	if file_name.ends_with( ".gd.remap" ):
-		script_name = file_name.trim_suffix( ".remap" )
-	elif file_name.ends_with( ".gdc" ):
-		script_name = file_name.trim_suffix( "c" )
-	elif file_name.ends_with( ".gd" ):
-		script_name = file_name
-
-	# Editor companions are not hooks. A player has no EditorProperty, so loading one fails the parse.
-	if script_name.ends_with( "_inspector.gd" ):
-		return ""
-	return script_name
-
-
-static func _consider_hook( script_path:String ) -> void:
-	if script_path.is_empty() \
-	or not ResourceLoader.exists( script_path ):
-		return
-
-	var gd:GDScript = load( script_path )
-	if gd == null:
-		push_error( "TR_Opts.scan_hooks: not a script %s" % script_path )
-		return
-
-	if not _extends_script( gd, TR_Hook ):
-		return
-
-	if not gd.can_instantiate():
-		push_error( "TR_Opts.scan_hooks: cannot instantiate %s" % script_path )
-		return
-
-	var opts_gd:GDScript = null
-	var shared_opts:TR_HookOpts = null
-	# The loaded script is a [TR_Hook]. The analyzer only sees [GDScript].
-	@warning_ignore( "unsafe_method_access" )
-	var named:Variant = gd._hook_opts()
-	if named != null and not named is GDScript:
-		push_error( "TR_Opts.scan_hooks: options script is not a script %s" % script_path )
-	elif named is GDScript:
-		var named_gd:GDScript = named
-		if not _extends_script( named_gd, TR_HookOpts ):
-			push_error( "TR_Opts.scan_hooks: options script does not extend TR_HookOpts %s" % script_path )
-		else:
-			opts_gd = named_gd
-			@warning_ignore( "unsafe_method_access" )
-			var shared_v:Variant = opts_gd.shared()
-			if shared_v is TR_HookOpts:
-				shared_opts = shared_v
-			elif shared_v != null:
-				push_error( "TR_Opts.scan_hooks: shared options are not TR_HookOpts %s" % script_path )
-
-	var row:Dictionary = {
-		&"script": gd,
-		&"opts_script": opts_gd,
-		&"shared": shared_opts,
-	}
-	_remember_hook( script_path, gd, row )
-
-
-static func _remember_hook( script_path:String, gd:GDScript, row:Dictionary ) -> void:
-	var res_path:String = gd.resource_path
-	if _hooks.has( script_path ) \
-	or ( not res_path.is_empty() and _hooks.has( res_path ) ):
-		return
-
-	_hook_order.append( script_path )
-	_hooks[ script_path ] = row
-	if not res_path.is_empty() and res_path != script_path:
-		_hooks[ res_path ] = row
-
-	var uid:int = ResourceLoader.get_resource_uid( script_path )
-	if uid == -1 and not res_path.is_empty():
-		uid = ResourceLoader.get_resource_uid( res_path )
-	if uid == -1:
-		return
-
-	var uid_text:String = ResourceUID.id_to_text( uid )
-	if uid_text.is_empty() or uid_text == script_path:
-		return
-	_hooks[ uid_text ] = row
-
-#endregion Scripts
-
 #region Paths - Clean a path list.
 #MARK: Paths
 func                        __Paths__________________              ()->void:pass
@@ -691,10 +459,5 @@ static func _clean_dir( raw:String, fallback:String ) -> String:
 	while text.ends_with( "/" ) and text != "res://":
 		text = text.trim_suffix( "/" )
 	return text
-
-
-static func _visit_key( folder_path:String ) -> String:
-	var abs_path:String = ProjectSettings.globalize_path( folder_path )
-	return abs_path.simplify_path().replace( "\\", "/" ).to_lower()
 
 #endregion Paths

@@ -22,6 +22,7 @@ const CaseMenu = preload( "uid://bmxtuig6f1i7d" )
 const TestRows = preload( "uid://dk7mtestrows1" )
 const Service = preload( "uid://dmaf85hvsuhon" )
 const Log = preload( "uid://br7jtx5cntuan" )
+const HookCatalog = preload( "../runner/hook_catalog.gd" )
 
 ## Row built from one discovered folder.
 const TestDef = TestRows.TestDef
@@ -1222,7 +1223,7 @@ func _build_hooks() -> void:
 	popup.hide_on_item_selection = false
 	popup.hide_on_checkable_item_selection = false
 	var id:int = 0
-	for path:String in TR_Opts.hook_paths():
+	for path:String in HookCatalog.paths():
 		var label:String = path.get_file().get_basename()
 		var on:bool = true
 		if enabled.has( path ):

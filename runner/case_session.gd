@@ -25,6 +25,7 @@ const Log = preload( "uid://br7jtx5cntuan" )
 
 # Script errors go to the engine log. The case keeps a copy for the result.
 const _ErrorCapture = preload( "res://addons/enetheru.test-runner/runner/error_capture.gd" )
+const _HookCatalog = preload( "hook_catalog.gd" )
 
 # Lines kept from one case. The dock and the batch share this cap.
 const MAX_OUTPUT_LINES:int = 200
@@ -979,7 +980,7 @@ func run( case:TR_Case ) -> void:
 	var forced:PackedStringArray = hook_paths.duplicate()
 	var optional:PackedStringArray = PackedStringArray()
 	if load_listed_hooks:
-		optional = TR_Opts.hook_paths()
+		optional = _HookCatalog.paths()
 	var seen:Dictionary = {}
 	for hook:TR_Hook in hooks:
 		var scr:Script = hook.get_script()
@@ -1756,7 +1757,7 @@ func _hook_from_script( gd:GDScript, forced:bool ) -> Variant:
 # The same script must not be loaded twice. A forced path is one the case asked for.
 # A missing path stays on. False turns that hook off.
 func _load_hook_paths( seen:Dictionary, paths:PackedStringArray, forced:bool ) -> String:
-	var enabled_hooks:Dictionary = {}
+	var enabled_hooks:Dictionary[String, bool] = {}
 	if not forced:
 		var listed:TR_Opts = TR_Opts.shared()
 		if listed != null:
@@ -1769,14 +1770,14 @@ func _load_hook_paths( seen:Dictionary, paths:PackedStringArray, forced:bool ) -
 		if not forced:
 			# A missing path stays on. False turns that hook off.
 			var skipped:bool = hook_skip.has( path )
-			if enabled_hooks.has( path ) and not bool( enabled_hooks[ path ] ):
+			if enabled_hooks.has( path ) and not enabled_hooks[ path ]:
 				skipped = true
 			if skipped:
 				continue
 
 		# Load [param path]. An empty string means the hook declined.
 		# Any other string is why it failed. A [TR_Hook] is the instance.
-		var gd:GDScript = TR_Opts.script_for( path )
+		var gd:GDScript = _HookCatalog.script_for( path )
 		var made:Variant = null
 		if gd != null:
 			made = _hook_from_script( gd, forced )
@@ -2292,7 +2293,8 @@ func _process_hooks( pending:Array[TR_Hook], phase:Phase ) -> int:
 			# Pre may still hold a one-shot on a hook that never returned.
 			for hook:TR_Hook in pending:
 				for conn:Dictionary in hook.done.get_connections():
-					hook.done.disconnect( conn.callable )
+					var done_call:Callable = conn.callable
+					hook.done.disconnect( done_call )
 			on_done = _on_post_done
 
 	_hooks_left = pending.size()

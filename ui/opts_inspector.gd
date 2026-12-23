@@ -12,6 +12,8 @@ extends EditorInspectorPlugin
 ## One plugin covers both. A hook resource opened on its own, or as one of the
 ## folds under Hook Opts, uses [method TR_HookOpts.property_editor].
 
+const _HookCatalog = preload( "../runner/hook_catalog.gd" )
+
 
 ##[codeblock lang=text]
 ##│ _                _ ___    _ _ _
@@ -77,10 +79,10 @@ class DockCheck extends EditorProperty:
 		emit_changed( _prop, on )
 
 
-	func _init( prop:StringName, label:String ) -> void:
+	func _init( prop:StringName, caption:String ) -> void:
 		_prop = prop
 		_check = CheckBox.new()
-		_check.text = label
+		_check.text = caption
 		_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		add_child( _check )
 		add_focusable( _check )
@@ -105,7 +107,13 @@ class DockCheck extends EditorProperty:
 		if opts == null:
 			return
 
-		_check.set_pressed_no_signal( bool( opts.get( _prop ) ) )
+		var on:bool = false
+		match _prop:
+			&"autoscroll":
+				on = opts.autoscroll
+			&"inspector":
+				on = opts.inspector
+		_check.set_pressed_no_signal( on )
 
 
 ##[codeblock lang=text]
@@ -266,8 +274,8 @@ func _parse_property(
 	if _object is TR_Opts and prop == "enabled_hooks":
 		return true
 	if _object is TR_Opts and prop == "hook_opts":
-		for path:String in TR_Opts.hook_paths():
-			var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
+		for path:String in _HookCatalog.paths():
+			var cfg:TR_HookOpts = _HookCatalog.configuration_for( path )
 			add_custom_control( HookPanel.new( path, cfg ) )
 		return true
 	if _object is TR_HookOpts:

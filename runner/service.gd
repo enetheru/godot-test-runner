@@ -26,6 +26,7 @@ const TestScan = preload( "uid://dk7mscanwalk1" )
 const Log = preload( "uid://br7jtx5cntuan" )
 const HostLaunch = preload( "uid://beiudomeovuew" )
 const Batch = preload( "batch.gd" )
+const HookCatalog = preload( "hook_catalog.gd" )
 
 const LAST_JSON_PATH:String = "user://test_runner_last.json"
 const DEFAULT_CASE_PATH:String = TR_Opts.DEFAULT_CASES_DIR
@@ -185,7 +186,7 @@ func reload() -> void:
 	case_paths = TR_Opts.cases_roots()
 	case_scan = _scan_cases()
 	groups = _groups_from_scan( case_scan )
-	TR_Opts.scan_hooks()
+	HookCatalog.scan()
 	tests_reloaded.emit()
 
 
@@ -1044,9 +1045,9 @@ func _format_log( results:Dictionary ) -> String:
 		launch_name = CaseSession.launch_defs[ first.launch ].name
 		break
 
-	var head:PackedStringArray = PackedStringArray( [
+	var head:Array[String] = [
 		"run_id=%s" % str( results.run_id ),
-	] )
+	]
 	if launch_name != "":
 		head.append( "launch=%s" % launch_name )
 	head.append( "ok=%s" % str( results.ok ) )
@@ -1056,7 +1057,7 @@ func _format_log( results:Dictionary ) -> String:
 	head.append( "lvl=%s" % Log.level_name( _result_lvl( results ) ) )
 	head.append( "parallel=%s" % str( results.parallel ) )
 	head.append( "godot=%s" % str( results.godot ) )
-	lines.append( " ".join( head ) )
+	lines.append( " ".join( PackedStringArray( head ) ) )
 	if tests_v.size() > 1:
 		lines.append( "" )
 		lines.append( format_summary_table( results, false ) )
