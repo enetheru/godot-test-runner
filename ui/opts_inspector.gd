@@ -9,10 +9,8 @@ extends EditorInspectorPlugin
 ##╰──────|_|───────────────────────|_|─────────────────────────
 ##[/codeblock]Custom inspector for the shared Test Runner options, and for each hook's options.
 ##
-## One plugin covers both. A hook resource opened on its own uses
-## [method TR_HookOpts.property_editor]. The fold panel below the main
-## options opens the same inspector for that resource, so a second plugin
-## for the hook resource would parse it again.
+## One plugin covers both. A hook resource opened on its own, or as one of the
+## folds under Hook Opts, uses [method TR_HookOpts.property_editor].
 
 
 ##[codeblock lang=text]
@@ -32,7 +30,7 @@ class LevelEditor extends EditorProperty:
 	func _on_selected( index:int ) -> void:
 		if index < 0 or index >= _Log.CEILINGS.size():
 			return
-		emit_changed( &"lvl", _Log.CEILINGS[ index ] )
+		emit_changed( &"logging_level", _Log.CEILINGS[ index ] )
 
 
 	func _init() -> void:
@@ -51,7 +49,7 @@ class LevelEditor extends EditorProperty:
 		var opts:TR_Opts = get_edited_object() as TR_Opts
 		if opts == null:
 			return
-		var idx:int = _Log.CEILINGS.find( opts.lvl )
+		var idx:int = _Log.CEILINGS.find( opts.logging_level )
 		if idx < 0:
 			idx = 0
 		_option.set_block_signals( true )
@@ -128,13 +126,13 @@ class RunKinds extends EditorProperty:
 
 
 	func _on_toggled( _on:bool ) -> void:
-		var ids:PackedInt32Array = PackedInt32Array()
+		var mask:int = 0
 		for index:int in _checks.size():
 			if not _checks[ index ].button_pressed:
 				continue
 
-			var _added:bool = ids.append( _ids[ index ] )
-		emit_changed( &"run_kinds", ids )
+			mask |= 1 << _ids[ index ]
+		emit_changed( &"enabled_run_kinds", mask )
 
 
 	func _init() -> void:
@@ -159,7 +157,7 @@ class RunKinds extends EditorProperty:
 			return
 
 		for index:int in _checks.size():
-			_checks[ index ].set_pressed_no_signal( opts.run_kinds.has( _ids[ index ] ) )
+			_checks[ index ].set_pressed_no_signal( opts.has_run_kind( _ids[ index ] ) )
 
 
 ##[codeblock lang=text]
@@ -174,11 +172,12 @@ class HookPanel extends FoldableContainer:
 		title = script_path.get_file().get_basename()
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if cfg == null:
-			var missing := Label.new()
+			var missing:Label = Label.new()
 			missing.text = "This hook has no options."
 			add_child( missing )
 			return
-		var inspector := EditorInspector.new()
+
+		var inspector:EditorInspector = EditorInspector.new()
 		inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		inspector.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_MAXIMIZE_FIRST
 		inspector.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -203,16 +202,8 @@ func _parse_begin( object:Object ) -> void:
 	var hint := Label.new()
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hint.text = "This resource is the shared Test Runner options. The dock and the case menu read it. Each hook's options are in a panel below."
+	hint.text = "This resource is the shared Test Runner options. The dock and the case menu read it. Each hook under Hook Opts opens that hook's options."
 	add_custom_control( hint )
-
-
-func _parse_end( object:Object ) -> void:
-	if not object is TR_Opts:
-		return
-	for path:String in TR_Opts.hook_paths():
-		var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
-		add_custom_control( HookPanel.new( path, cfg ) )
 
 
 func _parse_property(
@@ -224,17 +215,22 @@ func _parse_property(
 		_usage:int,
 		_wide:bool,
 	) -> bool:
-	if _object is TR_Opts and prop == "lvl":
-		add_property_editor( "lvl", LevelEditor.new() )
+	if _object is TR_Opts and prop == "logging_level":
+		add_property_editor( "logging_level", LevelEditor.new() )
 		return true
 	if _object is TR_Opts and prop == "autoscroll":
 		add_property_editor( "autoscroll", DockCheck.new( &"autoscroll", "Autoscroll" ) )
 		return true
 	if _object is TR_Opts and prop == "inspector":
-		add_property_editor( "inspector", DockCheck.new( &"inspector", "Auto inspect" ) )
+		add_property_editor( "inspector", DockCheck.new( &"inspector", "Inspector" ) )
 		return true
-	if _object is TR_Opts and prop == "run_kinds":
-		add_property_editor( "run_kinds", RunKinds.new() )
+	if _object is TR_Opts and prop == "enabled_run_kinds":
+		add_property_editor( "enabled_run_kinds", RunKinds.new() )
+		return true
+	if _object is TR_Opts and prop == "hook_opts":
+		for path:String in TR_Opts.hook_paths():
+			var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
+			add_custom_control( HookPanel.new( path, cfg ) )
 		return true
 	if _object is TR_HookOpts:
 		var opts:TR_HookOpts = _object

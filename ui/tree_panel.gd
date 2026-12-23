@@ -328,7 +328,7 @@ func _on_log_level_selected( index:int ) -> void:
 	if opts == null:
 		return
 
-	opts.lvl = Log.CEILINGS[ index ]
+	opts.logging_level = Log.CEILINGS[ index ]
 
 #endregion Tool events
 
@@ -351,7 +351,7 @@ func _on_case_folders_changed() -> void:
 			var run_popup:PopupMenu = _run_kind.get_popup()
 			for run_index:int in run_popup.item_count:
 				var run_id:int = run_popup.get_item_id( run_index )
-				run_popup.set_item_checked( run_index, run_opts.run_kinds.has( run_id ) )
+				run_popup.set_item_checked( run_index, run_opts.has_run_kind( run_id ) )
 			_refresh_run_kind_title()
 			if _tree != null:
 				_tree.set_filter( TestTree.FILTER_KINDS, _checked_run_ids() )
@@ -1106,11 +1106,7 @@ func _build_run_kinds() -> void:
 		_run_kind.visible = false
 		return
 
-	var checked:PackedInt32Array = PackedInt32Array( [ CaseSession.Launch.EDITORSCRIPT ] )
 	var opts:TR_Opts = TR_Opts.shared()
-	if opts != null:
-		checked = opts.run_kinds
-
 	var popup:PopupMenu = _run_kind.get_popup()
 	popup.clear()
 	# The menu draws the mark. It does not change it.
@@ -1118,7 +1114,10 @@ func _build_run_kinds() -> void:
 	popup.hide_on_checkable_item_selection = false
 	for id:int in CaseSession.Launch.values():
 		var launch_name:String = CaseSession.launch_defs[ id ].name
-		_add_run_kind( popup, launch_name, id, checked.has( id ) )
+		var on:bool = id == CaseSession.Launch.EDITORSCRIPT
+		if opts != null:
+			on = opts.has_run_kind( id )
+		_add_run_kind( popup, launch_name, id, on )
 	_connect( popup.index_pressed, _on_run_kind_index_pressed, "run_kind" )
 
 	_refresh_run_kind_title()
@@ -1203,13 +1202,13 @@ func _keep_run_kinds() -> void:
 	if opts == null:
 		return
 
-	var ids:PackedInt32Array = PackedInt32Array()
+	var mask:int = 0
 	for launch_id:CaseSession.Launch in _checked_run_ids():
-		var _added:bool = ids.append( launch_id )
-	opts.run_kinds = ids
+		mask |= 1 << launch_id
+	opts.enabled_run_kinds = mask
 
 
-# The saved skips are restored. A hook that is not listed stays on.
+# The saved list is restored. Empty keeps every hook on.
 func _build_hooks() -> void:
 	if _hook_menu == null:
 		return
@@ -1218,10 +1217,10 @@ func _build_hooks() -> void:
 		_hook_menu.visible = false
 		return
 
-	var skipped:PackedStringArray = PackedStringArray()
+	var enabled:PackedStringArray = PackedStringArray()
 	var opts:TR_Opts = TR_Opts.shared()
 	if opts != null:
-		skipped = opts.hook_skip
+		enabled = opts.enabled_hooks
 
 	var popup:PopupMenu = _hook_menu.get_popup()
 	popup.clear()
@@ -1232,7 +1231,7 @@ func _build_hooks() -> void:
 	for path:String in TR_Opts.hook_paths():
 		var label:String = path.get_file().get_basename()
 		var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
-		var on:bool = not skipped.has( path )
+		var on:bool = enabled.is_empty() or enabled.has( path )
 		if cfg != null and cfg.uses_enabled():
 			on = cfg.hook_enabled()
 		_add_hook( popup, label, path, id, on )
@@ -1270,14 +1269,16 @@ func _refresh_hooks_title() -> void:
 	_hook_menu.text = "%d hooks" % count
 
 
-# The check writes the skip list. A hook with an enabled flag is not in that list.
+# The check writes the enabled list. All on stores an empty list.
+# A hook with an enabled flag is not in that list.
 func _keep_hooks() -> void:
 	var opts:TR_Opts = TR_Opts.shared()
 	if opts == null or _hook_menu == null:
 		return
 
 	_hooks_writing = true
-	var skipped:PackedStringArray = PackedStringArray()
+	var enabled:PackedStringArray = PackedStringArray()
+	var limited:bool = false
 	var popup:PopupMenu = _hook_menu.get_popup()
 	for index:int in popup.item_count:
 		var path_v:Variant = popup.get_item_metadata( index )
@@ -1293,11 +1294,13 @@ func _keep_hooks() -> void:
 			continue
 
 		if popup.is_item_checked( index ):
-			continue
+			var _added:bool = enabled.append( path )
+		else:
+			limited = true
 
-		var _added:bool = skipped.append( path )
-
-	opts.hook_skip = skipped
+	if not limited:
+		enabled = PackedStringArray()
+	opts.enabled_hooks = enabled
 	_hooks_writing = false
 
 
@@ -1345,7 +1348,7 @@ func _sync_log_level() -> void:
 	var opts:TR_Opts = TR_Opts.shared()
 	var mask:int = Log.Level.DEFAULT
 	if opts != null:
-		mask = opts.lvl
+		mask = opts.logging_level
 
 	var idx:int = Log.CEILINGS.find( mask )
 	if idx < 0:

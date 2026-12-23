@@ -21,10 +21,10 @@ const PREFIX:String = "plugin/test_runner"
 
 const DEFAULT_CASES_DIR:String = "res://tests"
 
-## Run logs and the live log. An empty [member output_dir] uses this.
+## Run logs and the live log. An empty [member output] uses this.
 const DEFAULT_OUTPUT_DIR:String = "user://test_runner_results"
 
-## Relative path of one run under the output folder. An empty [member result_pattern] uses this.
+## Relative path of one run under the output folder. An empty [member output_file_pattern] uses this.
 const DEFAULT_RESULT_PATTERN:String = "{dir}/{name}/{runner}/{time}"
 
 # Nested hook folders stop here. The same cap as the case walk.
@@ -53,7 +53,7 @@ static var _writing:Dictionary = {}
 # Instance id → user:// file. Kept off the resource so the saved file does not carry it.
 static var _files:Dictionary = {}
 
-# False after [member hook_dirs] changes, until [method scan_hooks] runs.
+# False after [member hooks] changes, until [method scan_hooks] runs.
 static var _hooks_ready:bool = false
 
 # Path, resource path, and uid text → one scan row.
@@ -81,7 +81,7 @@ static var _hook_order:Array[String] = []
 		emit_changed()
 
 
-@export_category( "Dock" )
+@export_category( "Editor Dock" )
 ## Follow the newest result card.
 @export var autoscroll:bool = false:
 	set( value ):
@@ -100,84 +100,8 @@ static var _hook_order:Array[String] = []
 		emit_changed()
 
 
-## Launch rows checked in the tree menu. EditorScript is the first id.
-@export var run_kinds:PackedInt32Array = PackedInt32Array( [ 0 ] ):
-	set( value ):
-		if run_kinds == value:
-			return
-		run_kinds = value
-		emit_changed()
-
-
-## Hook scripts the menu left unchecked. A path that is not listed stays on.
-## Stored, and kept out of the options inspector.
-@export_storage var hook_skip:PackedStringArray = PackedStringArray():
-	set( value ):
-		if hook_skip == value:
-			return
-		hook_skip = value
-		emit_changed()
-
-
-@export_category( "Logging" )
-## Inclusive [constant Log.Level]. Notice is quiet. The numbers are that enum.
-@export_enum( "Notice:15", "Info:31", "Debug:63", "Trace:127" ) var lvl:int = Log.Level.DEFAULT:
-	set( value ):
-		if lvl == value:
-			return
-		lvl = value
-		emit_changed()
-
-
-@export_category( "Output" )
-## Folder for run logs and the live log.
-## A [code]user://[/code] path, a [code]res://[/code] path, or an absolute path.
-## Empty uses [constant DEFAULT_OUTPUT_DIR].
-@export_global_dir var output_dir:String = DEFAULT_OUTPUT_DIR:
-	set( value ):
-		if output_dir == value:
-			return
-		output_dir = value
-		emit_changed()
-
-
-## Relative path of a run's json and log. Slashes are folders.
-## Empty uses [constant DEFAULT_RESULT_PATTERN].
-## Tags are [code]{dir}[/code], [code]{name}[/code], [code]{flat}[/code],
-## [code]{runner}[/code], [code]{date}[/code], [code]{clock}[/code],
-## [code]{time}[/code], and [code]{seq}[/code].
-@export var result_pattern:String = DEFAULT_RESULT_PATTERN:
-	set( value ):
-		if result_pattern == value:
-			return
-		result_pattern = value
-		emit_changed()
-
-
-@export_category( "Discovery" )
-## Folders of TR_Case scripts. An empty list uses [constant DEFAULT_CASES_DIR].
-@export_dir var cases_dirs:PackedStringArray = PackedStringArray( [ DEFAULT_CASES_DIR ] ):
-	set( value ):
-		if cases_dirs == value:
-			return
-		cases_dirs = value
-		emit_changed()
-
-
-## Folders searched for hook scripts. Each script that extends TR_Hook is
-## cached with its options script and the shared options resource.
-## [member CaseSession.hook_paths] adds a script for that run alone.
-@export_dir var hook_dirs:PackedStringArray = PackedStringArray():
-	set( value ):
-		if hook_dirs == value:
-			return
-		hook_dirs = value
-		_hooks_ready = false
-		emit_changed()
-
-
-@export_category( "Play" )
-@export_group( "Templates", "template_" )
+@export_category( "Paths" )
+@export_group( "Godot" )
 ## Binary that runs the reused play pack as template_debug. Empty refuses that menu item.
 @export_global_file( "*.exe" ) var template_debug:String = "":
 	set( value ):
@@ -196,6 +120,104 @@ static var _hook_order:Array[String] = []
 		emit_changed()
 
 
+@export_group( "" )
+## Folders of TR_Case scripts. An empty list uses [constant DEFAULT_CASES_DIR].
+@export_dir var test_cases:PackedStringArray = PackedStringArray( [ DEFAULT_CASES_DIR ] ):
+	set( value ):
+		if test_cases == value:
+			return
+		test_cases = value
+		emit_changed()
+
+
+## Folders searched for hook scripts. Each script that extends TR_Hook is
+## cached with its options script and the shared options resource.
+## [member CaseSession.hook_paths] adds a script for that run alone.
+## Empty, or a path that is not [code]res://[/code], becomes the hooks folder
+## beside this script. The export default cannot know that folder.
+@export_dir var hooks:PackedStringArray = PackedStringArray():
+	set( value ):
+		if hooks == value:
+			return
+		hooks = value
+		_hooks_ready = false
+		emit_changed()
+
+
+## Folder for run logs and the live log.
+## A [code]user://[/code] path, a [code]res://[/code] path, or an absolute path.
+## Empty uses [constant DEFAULT_OUTPUT_DIR].
+@export_global_dir var output:String = DEFAULT_OUTPUT_DIR:
+	set( value ):
+		if output == value:
+			return
+		output = value
+		emit_changed()
+
+
+## Relative path of a run's json and log. Slashes are folders.
+## Empty uses [constant DEFAULT_RESULT_PATTERN].
+## Tags are [code]{dir}[/code], [code]{name}[/code], [code]{flat}[/code],
+## [code]{runner}[/code], [code]{date}[/code], [code]{clock}[/code],
+## [code]{time}[/code], and [code]{seq}[/code].
+@export var output_file_pattern:String = DEFAULT_RESULT_PATTERN:
+	set( value ):
+		if output_file_pattern == value:
+			return
+		output_file_pattern = value
+		emit_changed()
+
+
+@export_category( "Run" )
+## Inclusive [constant Log.Level]. Notice is quiet. The numbers are that enum.
+@export_enum( "Notice:15", "Info:31", "Debug:63", "Trace:127" ) var logging_level:int = Log.Level.NOTICE:
+	set( value ):
+		if logging_level == value:
+			return
+		logging_level = value
+		emit_changed()
+
+
+## Checked launch rows. Bit 0 is [enum CaseSession.Launch].EDITORSCRIPT.
+@export_flags(
+	"EditorScript",
+	"Play Editor",
+	"Play template_debug",
+	"Play template_release",
+	"Headless -s",
+) var enabled_run_kinds:int = 1:
+	set( value ):
+		if enabled_run_kinds == value:
+			return
+		enabled_run_kinds = value
+		emit_changed()
+
+
+## Hook scripts left on. Empty keeps every hook on.
+## A hook with its own enabled flag is not gated by this list.
+@export var enabled_hooks:PackedStringArray = PackedStringArray():
+	set( value ):
+		if enabled_hooks == value:
+			return
+		enabled_hooks = value
+		emit_changed()
+
+
+@export_category( "Hook Opts" )
+## Scanned hook resources. The options file does not store them.
+## Project Settings lists the saved resources by their file path.
+@export var hook_opts:Array[TR_HookOpts]:
+	get:
+		var found:Array[TR_HookOpts] = []
+		for path:String in hook_paths():
+			var cfg:TR_HookOpts = configuration_for( path )
+			if cfg != null:
+				found.append( cfg )
+		return found
+	set( _value ):
+		pass
+
+
 #         ███    ███ ███████ ████████ ██   ██  ██████  ██████  ███████         #
 #         ████  ████ ██         ██    ██   ██ ██    ██ ██   ██ ██              #
 #         ██ ████ ██ █████      ██    ███████ ██    ██ ██   ██ ███████         #
@@ -204,13 +226,52 @@ static var _hook_order:Array[String] = []
 func                        _________METHODS_________              ()->void:pass
 
 
+# The export default is a constant. This script's path exists once the resource does.
+func _init() -> void:
+	_pin_hooks_dir()
+
+
+## The hooks folder next to the addon root that contains this script.
+func _addon_hooks_dir() -> String:
+	var scr:Script = get_script()
+	if scr == null:
+		return ""
+
+	var here:String = scr.resource_path
+	if here.is_empty():
+		return ""
+
+	return here.get_base_dir().get_base_dir().path_join( "hooks" )
+
+
+## Keep a saved res:// list. Anything else uses the folder beside this script.
+func _pin_hooks_dir() -> void:
+	for entry:String in hooks:
+		if entry.begins_with( "res://" ):
+			return
+
+	var folder:String = _addon_hooks_dir()
+	if folder.is_empty():
+		return
+
+	hooks = PackedStringArray( [ folder ] )
+
+
 ## The inspector shows these rows while Advanced is off.
 func _validate_property( property:Dictionary ) -> void:
 	var prop_name:String = property.name
 	match prop_name:
-		"autoscroll", "inspector", "run_kinds", "lvl", "output_dir", "result_pattern":
+		"autoscroll", "inspector", "enabled_run_kinds", "logging_level", "output", "output_file_pattern":
 			var usage:int = property.usage
 			property.usage = usage | PROPERTY_USAGE_EDITOR_BASIC_SETTING
+		"hook_opts":
+			var shown:int = property.usage
+			property.usage = shown & ~PROPERTY_USAGE_STORAGE
+
+
+## True when [param id] is a checked launch row.
+func has_run_kind( id:int ) -> bool:
+	return ( enabled_run_kinds & ( 1 << id ) ) != 0
 
 
 ## Absolute folder for run logs and the live log.
@@ -218,7 +279,7 @@ static func output_folder() -> String:
 	var path:String = DEFAULT_OUTPUT_DIR
 	var opts:Self = shared()
 	if opts != null:
-		var chosen:String = opts.output_dir.strip_edges()
+		var chosen:String = opts.output.strip_edges()
 		if not chosen.is_empty():
 			path = chosen
 
@@ -263,17 +324,35 @@ static func load_saved( current:Resource, file_name:String, owner:GDScript ) -> 
 	var path:String = _OPTS_DIR.path_join( file_name )
 	if not FileAccess.file_exists( path ):
 		var made:Resource = owner.new()
+		if made is Self:
+			var created:Self = made
+			created._pin_hooks_dir()
 		_remember( made, path )
 		return made
 
 	var loaded:Resource = load( path )
 	if loaded != null \
 	and loaded.get_script() == owner:
+		if loaded is Self:
+			var opts:Self = loaded
+			opts._pin_hooks_dir()
 		_remember( loaded, path )
 		return loaded
 
 	push_error( "opts unusable %s" % path )
-	return owner.new()
+	var fresh:Resource = owner.new()
+	_name_hook_slot( fresh, path )
+	return fresh
+
+
+# The collapsed array slot prints resource_name. An empty name shows "Resource".
+static func _name_hook_slot( res:Resource, path:String ) -> void:
+	if not res is TR_HookOpts:
+		return
+	if not res.resource_name.is_empty():
+		return
+
+	res.resource_name = path.get_file().get_basename()
 
 
 # Play and headless are other processes. They read the file this process edits.
@@ -282,6 +361,7 @@ static func _remember( res:Resource, path:String ) -> void:
 	if _files.has( id ):
 		return
 
+	_name_hook_slot( res, path )
 	var err:Error = res.changed.connect( _store.bind( res ) ) as Error
 	if err != OK:
 		push_error( "TR_Opts._remember: connect failed (%s)" % error_string( err ) )
@@ -329,7 +409,7 @@ func                        __Hooks__________________              ()->void:pass
 # │|_||_\___/\___/_\_\/__/
 # ╰────────────────────────
 
-## Walk [member hook_dirs]. Keep each script that extends TR_Hook, and cache
+## Walk [member hooks]. Keep each script that extends TR_Hook, and cache
 ## its options script and shared resource.
 static func scan_hooks() -> void:
 	_hooks.clear()
@@ -398,7 +478,7 @@ static func cases_roots() -> PackedStringArray:
 	var opts:Self = shared()
 	var found:PackedStringArray = PackedStringArray()
 	if opts != null:
-		found = opts.cases_dirs
+		found = opts.test_cases
 
 	var out:Array[String] = []
 	for entry:String in found:
@@ -445,7 +525,7 @@ static func _hook_roots() -> PackedStringArray:
 	if opts == null:
 		return PackedStringArray()
 
-	for entry:String in opts.hook_dirs:
+	for entry:String in opts.hooks:
 		var cleaned:String = _clean_dir( entry, "" )
 		if cleaned.is_empty() or out.has( cleaned ):
 			continue

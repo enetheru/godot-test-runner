@@ -64,11 +64,6 @@ func set_hook_enabled( on:bool ) -> void:
 	set( &"enabled", on )
 
 
-## ProjectSettings prefix for this resource. Empty lets the plugin name it from the hook file.
-func settings_prefix() -> String:
-	return ""
-
-
 ## Editor for [param prop_name]. Null keeps the default control.
 ##
 ## The companion script is optional. It sits beside this script:

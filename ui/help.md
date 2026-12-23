@@ -32,7 +32,7 @@ Clears the result boxes and the row status.
 
 ## Options
 
-Opens the options resource in the Inspector. The log menu on the test header sets the ceiling, from Silent through Trace, and this resource lists the same ceilings. Run logs and the live log go in `output_dir`. That folder starts as `user://test_runner_results`. A run's json and log are named by `result_pattern`. The default `{dir}/{name}/{runner}/{time}` follows the script folders, then the runner, then the time. `{flat}` is that path with dashes instead of folders. Each hook script found in the hook folders shows that hook's own settings under it.
+Opens the options resource in the Inspector. The log menu on the test header sets the ceiling, from Silent through Trace, and this resource lists the same ceilings. Run logs and the live log go in `output`. That folder starts as `user://test_runner_results`. A run's json and log are named by `output_file_pattern`. The default `{dir}/{name}/{runner}/{time}` follows the script folders, then the runner, then the time. `{flat}` is that path with dashes instead of folders. Each hook under Hook Opts opens that hook's options.
 
 ## Rows
 

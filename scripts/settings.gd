@@ -339,6 +339,7 @@ func add_target_properties() -> void:
 			else:
 				subgroup_prefix = ""
 		elif subgroup:
+			setting_name = property_name
 			group_level = 2
 
 		# match Groups
@@ -351,6 +352,7 @@ func add_target_properties() -> void:
 				else:
 					group_prefix = ""
 			elif group:
+				setting_name = property_name
 				group_level = 1
 
 		if group_level == 0:

@@ -46,12 +46,6 @@ var _opts:TR_Opts
 # ProjectSettings mirror for the options resource.
 var _settings_hlp:SettingsScript
 
-# ProjectSettings mirrors for hook option resources.
-var _hook_settings:Array = []
-
-# True while hook settings are being rebuilt, so changed does not re-enter.
-var _binding_hooks:bool = false
-
 # [method _enter_tree] adds these, inspector and export first.
 
 # Custom inspector for the options resource.
@@ -110,10 +104,6 @@ func _on_test_running( running:bool ) -> void:
 	_set_command_server_paused( running )
 
 
-func _on_opts_changed() -> void:
-	_rebind_hooks()
-
-
 #      ██████  ██    ██ ███████ ██████  ██████  ██ ██████  ███████ ███████     #
 #     ██    ██ ██    ██ ██      ██   ██ ██   ██ ██ ██   ██ ██      ██          #
 #     ██    ██ ██    ██ █████   ██████  ██████  ██ ██   ██ █████   ███████     #
@@ -124,13 +114,44 @@ func                        ________OVERRIDES________              ()->void:pass
 func _init() -> void:
 	addon_root = addon_dir()
 	_opts = TR_Opts.shared()
-	if not _opts.changed.is_connected( _on_opts_changed ):
-		var err:int = _opts.changed.connect( _on_opts_changed )
-		if err != OK:
-			push_error( "TestRunner._init: opts connect failed (%s)" % error_string( err ) )
-
 	_settings_hlp = SettingsScript.new( _opts, TR_Opts.PREFIX )
-	_rebind_hooks()
+	if not _opts.changed.is_connected( _publish_hook_opts ):
+		var hook_err:int = _opts.changed.connect( _publish_hook_opts )
+		if hook_err != OK:
+			push_error( "TestRunner._init: hook opts connect failed (%s)" % error_string( hook_err ) )
+	_publish_hook_opts()
+
+
+# The options file does not store hook_opts. Project Settings lists the saved files.
+func _publish_hook_opts() -> void:
+	if _opts == null:
+		return
+
+	var setting_name:String = TR_Opts.PREFIX.path_join( "Hook Opts" ).path_join( "hook_opts" )
+	var refs:Array[TR_HookOpts] = _opts.hook_opts
+	if not ProjectSettings.has_setting( setting_name ):
+		ProjectSettings.set_setting( setting_name, refs )
+		ProjectSettings.set_initial_value( setting_name, refs )
+	else:
+		ProjectSettings.set_setting( setting_name, refs )
+
+	var hint:int = PROPERTY_HINT_NONE
+	var hint_string:String = ""
+	var prop_type:int = TYPE_ARRAY
+	for prop:Dictionary in _opts.get_property_list():
+		if str( prop.name ) != "hook_opts":
+			continue
+		prop_type = prop.type
+		hint = prop.hint
+		hint_string = prop.hint_string
+		break
+
+	ProjectSettings.add_property_info( {
+		&"name": setting_name,
+		&"type": prop_type,
+		&"hint": hint,
+		&"hint_string": hint_string,
+	} )
 
 
 func _enter_tree() -> void:
@@ -149,11 +170,6 @@ func _enter_tree() -> void:
 	_service = ServiceScript.new()
 	_service.name = "TestRunnerService"
 	add_child( _service )
-	if not _service.tests_reloaded.is_connected( _rebind_hooks ):
-		var reload_err:int = _service.tests_reloaded.connect( _rebind_hooks )
-		if reload_err != OK:
-			push_error( "TestRunner._enter_tree: reload connect failed (%s)" % error_string( reload_err ) )
-
 	_service.reload()
 
 	main_panel_instance = MAIN_PANEL.instantiate()
@@ -253,25 +269,6 @@ func get_test_runner_service() -> ServiceScript:
 #       ██ ██  ██ ██    ██    ██      ██   ██ ██  ██ ██ ██   ██ ██             #
 #       ██ ██   ████    ██    ███████ ██   ██ ██   ████ ██   ██ ███████        #
 func                        ________INTERNAL_________              ()->void:pass
-
-func _rebind_hooks() -> void:
-	if _binding_hooks:
-		return
-
-	_binding_hooks = true
-	_hook_settings.clear()
-	for path:String in TR_Opts.hook_paths():
-		var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
-		if cfg == null:
-			continue
-
-		var prefix:String = cfg.settings_prefix()
-		if prefix.is_empty():
-			prefix = TR_Opts.PREFIX.path_join( "hooks" ).path_join( path.get_file().get_basename().to_lower() )
-		_hook_settings.append( SettingsScript.new( cfg, prefix ) )
-
-	_binding_hooks = false
-
 
 func _add_case_menus() -> void:
 	_filesystem_menu = CaseMenu.new()

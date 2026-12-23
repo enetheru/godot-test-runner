@@ -924,7 +924,7 @@ static func run_editor(
 ## This call does not await the hooks or the body.
 func run( case:TR_Case ) -> void:
 	var opts:TR_Opts = TR_Opts.shared()
-	_log_mask = opts.lvl if opts != null else Log.Level.NOTICE
+	_log_mask = opts.logging_level if opts != null else Log.Level.NOTICE
 	_lvl = Log.Level.NOTICE if (_log_mask & Log.Level.EXCLUSIVE_NOTICE) != 0 else 0
 
 	# This function returns before any hook suspends, so a hook is not its child. The body is a later call.
@@ -1605,8 +1605,8 @@ static func reserve_result( script_path:String, runner:String ) -> String:
 	stamp = stamp.replace( ":", "-" ).replace( " ", "_" )
 	var pattern:String = TR_Opts.DEFAULT_RESULT_PATTERN
 	var opts:TR_Opts = TR_Opts.shared()
-	if opts != null and not opts.result_pattern.strip_edges().is_empty():
-		pattern = opts.result_pattern.strip_edges()
+	if opts != null and not opts.output_file_pattern.strip_edges().is_empty():
+		pattern = opts.output_file_pattern.strip_edges()
 
 	var has_seq:bool = pattern.contains( "{seq}" )
 	var rel:String = _result_rel( script_path, runner, stamp, "", pattern )
@@ -1754,22 +1754,25 @@ func _hook_from_script( gd:GDScript, forced:bool ) -> Variant:
 
 
 # The same script must not be loaded twice. A forced path is one the case asked for.
-# The hook menu stores the ones it left off. Those stay out of the options list.
+# An empty enabled list keeps every hook. A non-empty list is the ones left on.
 func _load_hook_paths( seen:Dictionary, paths:PackedStringArray, forced:bool ) -> String:
 	var menu_skip:PackedStringArray = PackedStringArray()
 	if not forced:
 		var listed:TR_Opts = TR_Opts.shared()
 		if listed != null:
-			menu_skip = listed.hook_skip
+			menu_skip = listed.enabled_hooks
 
 	for path:String in paths:
 		if path.is_empty() \
 		or seen.has( path ):
 			continue
 		if not forced:
-			# A hook with its own enabled flag ignores the skip list. That flag is the gate.
+			# A hook with its own enabled flag ignores the menu list. That flag is the gate.
+			# An empty menu list keeps every other hook on.
 			var cfg:TR_HookOpts = TR_Opts.configuration_for( path )
-			var skipped:bool = hook_skip.has( path ) or menu_skip.has( path )
+			var skipped:bool = hook_skip.has( path )
+			if not menu_skip.is_empty() and not menu_skip.has( path ):
+				skipped = true
 			if cfg != null and cfg.uses_enabled():
 				skipped = false
 			if skipped:

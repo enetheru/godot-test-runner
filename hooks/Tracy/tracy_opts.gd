@@ -11,11 +11,8 @@ extends TR_HookOpts
 ##[/codeblock]Settings for the Tracy capture hook.
 ##
 ## [method shared] is [code]user://addons/test-runner/tracy_opts.tres[/code].
-## The settings helper mirrors that resource while the hook script is in the options list.
 
 const Self = preload("tracy_opts.gd")
-
-const PREFIX:String = "plugin/test_runner/hooks/tracy"
 
 # File name under user://addons/test-runner.
 const _OPTS_PATH:String = "tracy_opts.tres"
@@ -63,7 +60,6 @@ const FEATURE_BITS:PackedInt32Array = [
 # ██      ██   ██  ██████  ██      ███████ ██   ██    ██    ██ ███████ ███████ #
 func                        ________PROPERTIES_______              ()->void:pass
 
-@export_category( "Tracy" )
 ## Run this hook for every case when its script is in the options list.
 @export var enabled:bool = false:
 	set( value ):
@@ -194,10 +190,6 @@ static var _shared:Self
 #     ██    ██  ██  ██  ██      ██   ██ ██   ██ ██ ██   ██ ██           ██     #
 #      ██████    ████   ███████ ██   ██ ██   ██ ██ ██████  ███████ ███████     #
 func                        ________OVERRIDES________              ()->void:pass
-
-func settings_prefix() -> String:
-	return PREFIX
-
 
 func uses_enabled() -> bool:
 	return true

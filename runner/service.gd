@@ -176,8 +176,8 @@ func set_lvl( level:int ) -> void:
 		flags_changed.emit()
 
 	var opts:TR_Opts = TR_Opts.shared()
-	if opts != null and opts.lvl != level:
-		opts.lvl = level
+	if opts != null and opts.logging_level != level:
+		opts.logging_level = level
 
 
 ## Rescan case folders and hook folders, then refresh [member case_scan] and [member groups].
@@ -390,7 +390,7 @@ static func editor_service() -> Node:
 
 
 ## Write one editor run into [method TR_Opts.output_folder]. A batch writes its own file.
-## [member TR_Opts.result_pattern] names the folders under the output folder.
+## [member TR_Opts.output_file_pattern] names the folders under the output folder.
 ## The stored path is absolute.
 func store_editor_run( script_path:String, row:TR_Result ) -> void:
 	var run_id:String = row.output_path
@@ -591,10 +591,10 @@ func _listen_opts() -> void:
 
 func _take_lvl() -> void:
 	var opts:TR_Opts = TR_Opts.shared()
-	if opts == null or lvl == opts.lvl:
+	if opts == null or lvl == opts.logging_level:
 		return
 
-	lvl = opts.lvl
+	lvl = opts.logging_level
 	flags_changed.emit()
 
 
